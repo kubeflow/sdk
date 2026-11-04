@@ -19,6 +19,7 @@ from kubeflow.spark.api.spark_client import SparkClient
 from kubeflow.spark.options import (
     Annotations,
     Dependencies,
+    DynamicAllocation,
     Labels,
     Name,
     NodeSelector,
@@ -50,6 +51,7 @@ __all__ = [
     # Options (KEP-107 extensibility pattern - callable pattern like trainer SDK)
     "Annotations",
     "Dependencies",
+    "DynamicAllocation",
     "Labels",
     "Name",
     "NodeSelector",

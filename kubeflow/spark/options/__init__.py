@@ -17,6 +17,7 @@
 from kubeflow.spark.options.kubernetes import (
     Annotations,
     Dependencies,
+    DynamicAllocation,
     Labels,
     Name,
     NodeSelector,
@@ -26,6 +27,7 @@ from kubeflow.spark.options.kubernetes import (
 __all__ = [
     "Annotations",
     "Dependencies",
+    "DynamicAllocation",
     "Labels",
     "Name",
     "NodeSelector",
