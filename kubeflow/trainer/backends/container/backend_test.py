@@ -971,6 +971,18 @@ def test_get_job_logs(container_backend, test_case):
             },
             expected_error=TimeoutError,
         ),
+        TestCase(
+            name="invalid status set",
+            expected_status=FAILED,
+            config={"status": {"InvalidStatus"}},
+            expected_error=ValueError,
+        ),
+        TestCase(
+            name="empty status set",
+            expected_status=FAILED,
+            config={"status": set()},
+            expected_error=ValueError,
+        ),
     ],
 )
 def test_wait_for_job_status(container_backend, test_case):
@@ -1028,6 +1040,10 @@ def test_wait_for_job_status(container_backend, test_case):
 
             assert test_case.expected_status == SUCCESS
 
+        else:
+            container_backend.wait_for_job_status(job_name, status=test_case.config["status"])
+            assert test_case.expected_status == SUCCESS
+
     except Exception as e:
         assert type(e) is test_case.expected_error
         if test_case.name == "job fails":
@@ -1035,6 +1051,10 @@ def test_wait_for_job_status(container_backend, test_case):
             assert f"TrainJob {job_name} is Failed" in msg
             assert "exit_code=1" in msg
             assert "Last logs:" in msg
+        elif test_case.name in ("invalid status set", "empty status set"):
+            assert (
+                f"Expected status {test_case.config['status']} must be a non-empty subset" in str(e)
+            )
     print("test execution complete")
 
 
