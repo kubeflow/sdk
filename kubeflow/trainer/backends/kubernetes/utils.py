@@ -18,9 +18,9 @@ from collections.abc import Callable
 from dataclasses import fields
 from datetime import datetime, timezone
 import inspect
-import json
 import logging
 import os
+import re
 import shlex
 import textwrap
 import threading
@@ -30,6 +30,7 @@ from urllib.parse import urlparse
 
 from kubeflow_trainer_api import models
 import requests
+import yaml
 
 from kubeflow.common.utils import validate_python_function
 from kubeflow.trainer.constants import constants
@@ -583,14 +584,23 @@ def _torchtune_string_override(key: str, value: str) -> str:
 
     torchtune splits each override on "=" and parses the value as YAML, so values such as
     "Summarize: be brief" or "Answer # briefly" would not reach the recipe unchanged.
-    A JSON string is a valid double-quoted YAML scalar, which OmegaConf reads back as-is.
+    torchtune's OmegaConf also treats "${...}" as an interpolation. It resolves the config
+    and then converts it to a plain object, and each pass removes one level of escaping.
     """
     if "=" in value:
         raise ValueError(
             f"{key} must not contain '=': torchtune splits command-line overrides on '=', "
             f"got {value!r}"
         )
-    return f"{key}={json.dumps(value)}"
+
+    # Escape "${" once per OmegaConf pass. Backslashes right before it are doubled.
+    for _ in range(2):
+        value = re.sub(r"(\\*)\$\{", r"\1\1\\${", value)
+
+    # PyYAML writes emoji as "\U0001F600". JSON would write a surrogate pair, which
+    # YAML loaders do not combine. An unlimited width keeps the value on one line.
+    quoted = yaml.safe_dump(value, default_style='"', width=float("inf")).rstrip("\n")
+    return f"{key}={quoted}"
 
 
 def get_args_from_dataset_preprocess_config(
