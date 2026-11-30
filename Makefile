@@ -84,12 +84,12 @@ release: ## Create a release commit. Usage: make release VERSION=X.Y.Z GITHUB_TO
 		echo "Error: VERSION must be set in X.Y.Z or X.Y.ZrcN format. Usage: make release VERSION=X.Y.Z[rcN]"; \
 		exit 1; \
 	fi
-	@SED=$(command -v gsed 2>/dev/null || command -v sed); \
-	if ! "$SED" --version 2>&1 | grep -q GNU; then \
+	@SED=$$(command -v gsed 2>/dev/null || command -v sed); \
+	if ! "$$SED" --version 2>&1 | grep -q GNU; then \
 		echo "Error: GNU sed is required for make release. On macOS, install it with 'brew install gnu-sed'."; \
 		exit 1; \
 	fi
-	@"$SED" -i 's/^__version__ = ".*"/__version__ = "$(VERSION)"/' kubeflow/__init__.py
+	@"$$SED" -i 's/^__version__ = ".*"/__version__ = "$(VERSION)"/' kubeflow/__init__.py
 	@if echo "$(VERSION)" | grep -E -q 'rc[0-9]+$$'; then \
 		echo "Skipping changelog generation for RC release $(VERSION)"; \
 	else \
