@@ -974,6 +974,9 @@ def test_get_args_from_dataset_preprocess_config(test_case: TestCase):
         "null",
         'He said "hi"',
         "line one\nline two",
+        "Reply \U0001f600",
+        "next\x85line\u2028separator\x7f",
+        "a long prompt " * 20,
     ],
 )
 def test_new_system_prompt_round_trips_through_yaml(prompt: str):
@@ -984,6 +987,24 @@ def test_new_system_prompt_round_trips_through_yaml(prompt: str):
     values = dict(arg.split("=", 1) for arg in args)
     assert yaml.safe_load(values["dataset.new_system_prompt"]) == prompt
     assert yaml.safe_load(values["dataset.split"]) == "train[:10%]"
+
+
+@pytest.mark.parametrize(
+    "prompt, escaped",
+    [
+        (r"Keep ${name}", r"Keep \\\${name}"),
+        (r"${oc.env:HOME}", r"\\\${oc.env:HOME}"),
+        (r"Keep \${name}", r"Keep \\\\\\\${name}"),
+        (r"cost $5 {x} \ back", r"cost $5 {x} \ back"),
+    ],
+)
+def test_new_system_prompt_escapes_omegaconf_interpolation(prompt: str, escaped: str):
+    """Two OmegaConf passes must leave "${" in the prompt as literal text."""
+    args = utils.get_args_from_dataset_preprocess_config(
+        types.TorchTuneInstructDataset(new_system_prompt=prompt)
+    )
+    values = dict(arg.split("=", 1) for arg in args)
+    assert yaml.safe_load(values["dataset.new_system_prompt"]) == escaped
 
 
 def _build_builtin_runtime() -> types.Runtime:
