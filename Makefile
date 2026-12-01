@@ -39,6 +39,13 @@ HOST_OS := $(shell uname -s | tr '[:upper:]' '[:lower:]')
 HOST_ARCH := $(shell uname -m | sed -e 's/x86_64/amd64/' -e 's/aarch64/arm64/')
 SHA256SUM := $(shell command -v sha256sum >/dev/null 2>&1 && echo sha256sum || echo "shasum -a 256")
 
+# Setting SED for compatibility with macOS
+ifeq ($(shell command -v gsed 2>/dev/null),)
+    SED ?= $(shell command -v sed 2>/dev/null)
+else
+    SED ?= $(shell command -v gsed 2>/dev/null)
+endif
+
 ##@ General
 
 # The help target prints out all targets with their descriptions organized
@@ -84,7 +91,7 @@ release: ## Create a release commit. Usage: make release VERSION=X.Y.Z GITHUB_TO
 		echo "Error: VERSION must be set in X.Y.Z or X.Y.ZrcN format. Usage: make release VERSION=X.Y.Z[rcN]"; \
 		exit 1; \
 	fi; \
-	SED="$$(command -v gsed 2>/dev/null || command -v sed 2>/dev/null || true)"; \
+	SED="$(SED)"; \
 	if [ -z "$$SED" ] || ! "$$SED" --version 2>&1 | grep -q GNU; then \
 		echo "Error: GNU sed is required for make release. On macOS, install it with 'brew install gnu-sed'."; \
 		exit 1; \
