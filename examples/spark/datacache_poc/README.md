@@ -17,8 +17,10 @@ raw reviews (S3) -> SparkClient enrichment -> Iceberg table (S3)
 them into one contiguous row range per worker. No Iceberg table is written.
 
 ```
-raw reviews (S3) -> SparkClient enrichment -> push to cache head
-  -> head splits rows in fixed order, each worker stores its range -> TrainJob
+TrainJob starts -> empty cache (no Iceberg table, no object storage)
+raw reviews (S3) -> SparkClient enrichment -> SparkClient.write_to_data_cache()
+  -> head splits rows in fixed order, each worker stores its range -> seal
+  -> cache initializer completes -> trainers start
 ```
 
 ## Files
@@ -27,7 +29,7 @@ raw reviews (S3) -> SparkClient enrichment -> push to cache head
 |---|---|
 | `01_create_raw_reviews.py` | Creates noisy synthetic reviews in S3 (HTML, missing text, spam, duplicates) |
 | `02_enrich_to_iceberg.py` | Baseline: enriches the reviews and writes an Iceberg table |
-| `03_push_to_cache.py` | Write path: enriches the reviews and pushes them to the cache head |
+| `03_push_to_cache.py` | Write path: enriches the reviews and writes them to a TrainJob's cache |
 | `spark_seaweed.py` | Shared Spark session settings for SeaweedFS and Iceberg |
 | `spark_to_trainer_data_cache.ipynb` | Baseline flow in one notebook |
 | `spark_push_to_data_cache.ipynb` | Write path in one notebook: creates its own data, pushes it to the cache, trains, and cleans up |
@@ -77,14 +79,14 @@ cleans up its Spark session and TrainJob at the end. The steps below are the sam
 flow with the scripts.
 
 1. Run `01_create_raw_reviews.py` once.
-2. Start a TrainJob with `DataCacheInitializer`. The cache still starts from a small
-   Iceberg table, and the push replaces its data.
+2. Start a TrainJob with `DataCacheInitializer(metadata_loc=None, ...)`. The cache
+   starts empty, and the cache initializer waits until the dataset is sealed.
 3. Open a connection to the cache head:
    `kubectl port-forward pod/<train-job>-cache-0 50051:50051`.
-4. `python 03_push_to_cache.py` enriches the data and pushes it to the head.
-5. The training function waits until the head has data, then trains on the pushed rows.
-   It polls the head and starts once it sees more rows than the placeholder table
-   (see `train_func` in the notebook).
+4. `python 03_push_to_cache.py <train-job>` enriches the data and writes it with
+   `SparkClient.write_to_data_cache()`, which pushes it to the head and seals it.
+5. The seal completes the cache initializer, and the trainers start and read the data.
+   The training function needs no waiting logic.
 
 ## Timing
 
@@ -108,6 +110,7 @@ Spark session already warm. The numbers are indicative, not a benchmark.
 - The head holds all pushed rows in memory while it splits them.
 - A push is not atomic: if a worker fails midway, some workers keep the new data while
   the head still has the old layout.
-- A second push replaces the first one.
-- The cache cannot start without an Iceberg table yet.
-- The push collects the data on the driver and goes through a port-forward.
+- Before the seal, a second write replaces the first one. After the seal, writes are
+  rejected.
+- The write collects the data in the calling process. With Spark Connect that is the
+  client (here the notebook), and outside the cluster it goes through a port-forward.

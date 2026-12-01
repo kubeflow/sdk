@@ -12,11 +12,14 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Enrich raw reviews with Spark and push them into the data cache head."""
+"""Enrich raw reviews with Spark and write them into a TrainJob's data cache.
 
+Usage: python 03_push_to_cache.py <train-job-name>
+"""
+
+import sys
 import time
 
-from data_cache_push import push_to_data_cache, to_arrow
 import pyarrow as pa
 from pyspark.sql import functions as fn
 from spark_seaweed import get_spark
@@ -24,6 +27,7 @@ from spark_seaweed import get_spark
 from kubeflow.spark import SparkClient
 
 HEAD_URL = "grpc://localhost:50051"  # kubectl port-forward to the cache head
+TRAIN_JOB_NAME = sys.argv[1]
 
 existing_sessions = {s.name for s in SparkClient().list_sessions()}
 client, spark = get_spark()
@@ -47,7 +51,7 @@ try:
     )
     # Collect to Arrow before the session is closed (the DataFrame is lazy).
     start = time.perf_counter()
-    table = to_arrow(clean).cast(pa.schema([("content", pa.string()), ("label", pa.int64())]))
+    table = clean.toArrow().cast(pa.schema([("content", pa.string()), ("label", pa.int64())]))
     collect_s = time.perf_counter() - start
 finally:
     spark.stop()
@@ -57,6 +61,6 @@ finally:
 print("enriched rows:", table.num_rows)
 
 start = time.perf_counter()
-pushed = push_to_data_cache(table, HEAD_URL)
-print(f"collect: {collect_s:.1f}s, push: {time.perf_counter() - start:.1f}s")
-print("pushed", pushed, "rows to the cache")
+pushed = client.write_to_data_cache(table, TRAIN_JOB_NAME, endpoint=HEAD_URL)
+print(f"collect: {collect_s:.1f}s, write and seal: {time.perf_counter() - start:.1f}s")
+print("wrote and sealed", pushed, "rows in the cache")

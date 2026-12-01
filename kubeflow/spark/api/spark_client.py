@@ -15,11 +15,13 @@
 """SparkClient for Kubeflow SDK."""
 
 from collections.abc import Iterator
+from typing import Any
 
 from pyspark.sql import SparkSession
 
 from kubeflow.common.types import KubernetesBackendConfig
 import kubeflow.common.utils as common_utils
+from kubeflow.spark.api import data_cache
 from kubeflow.spark.backends.kubernetes import KubernetesBackend
 from kubeflow.spark.backends.kubernetes.utils import validate_spark_connect_url
 from kubeflow.spark.types.types import (
@@ -311,4 +313,54 @@ class SparkClient:
         return self.backend.get_job_logs(
             name=name,
             follow=follow,
+        )
+
+    # ------------------------------------------------------------------
+    # Trainer data cache
+    # ------------------------------------------------------------------
+
+    def write_to_data_cache(
+        self,
+        data: Any,
+        train_job_name: str,
+        *,
+        endpoint: str | None = None,
+        seal: bool = True,
+        chunk_rows: int = 10_000,
+        timeout: float = 600,
+    ) -> int:
+        """Write a dataset into a TrainJob's data cache.
+
+        The TrainJob must use a `DataCacheInitializer` without `metadata_loc`, so its
+        cache starts empty. Its trainers start once the dataset is sealed.
+
+        Warning:
+            Experimental. The data is collected into the calling process and sent
+            through the cache head, so it must fit in the caller's memory.
+
+        Args:
+            data: A Spark DataFrame, pandas DataFrame or `pyarrow.Table`.
+            train_job_name: Name of the TrainJob that owns the cache.
+            endpoint: Flight address of the cache head. Defaults to the TrainJob's cache
+                Service, which is reachable only from inside the cluster. Outside the
+                cluster, port-forward the head and pass for example
+                `grpc://localhost:50051`.
+            seal: Mark the dataset complete after writing it.
+            chunk_rows: Maximum rows per record batch sent.
+            timeout: Seconds before a call to the cache fails instead of hanging.
+
+        Returns:
+            The number of rows written.
+
+        Raises:
+            ValueError: If there is no data to write.
+            RuntimeError: If the cache sealed a different number of rows than were sent.
+            pyarrow.flight.FlightError: If the cache rejects the write or the seal.
+        """
+        return data_cache.write_to_data_cache(
+            data,
+            endpoint or data_cache.cache_endpoint(train_job_name, self.backend.namespace),
+            seal=seal,
+            chunk_rows=chunk_rows,
+            timeout=timeout,
         )

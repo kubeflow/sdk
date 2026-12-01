@@ -378,7 +378,9 @@ class DataCacheInitializer(BaseInitializer):
         storage_uri (`str`): The URI for the cached data in the format
             'cache://<SCHEMA_NAME>/<TABLE_NAME>'. This specifies the location
             where the data cache will be stored and accessed.
-        metadata_loc (`str`): The metadata file path of an iceberg table.
+        metadata_loc (`Optional[str]`): The metadata file path of an iceberg table. Pass
+            `None` to start the cache empty and write the data with
+            `SparkClient.write_to_data_cache()`; the trainers start once it is sealed.
         num_data_nodes (`int`): The number of data nodes in the distributed cache
             system. Must be greater than 1.
         head_cpu (`Optional[str]`): The CPU resources to allocate for the cache head node.
@@ -388,7 +390,7 @@ class DataCacheInitializer(BaseInitializer):
         iam_role (`Optional[str]`): The IAM role to use for accessing metadata_loc file.
     """
 
-    metadata_loc: str
+    metadata_loc: str | None
     num_data_nodes: int
     head_cpu: str | None = None
     head_mem: str | None = None

@@ -653,8 +653,12 @@ def get_dataset_initializer(
     elif isinstance(dataset, types.DataCacheInitializer):
         envs = [
             models.IoK8sApiCoreV1EnvVar(name="CLUSTER_SIZE", value=str(dataset.num_data_nodes + 1)),
-            models.IoK8sApiCoreV1EnvVar(name="METADATA_LOC", value=dataset.metadata_loc),
         ]
+        # Without metadata_loc the cache starts empty and waits for written data.
+        if dataset.metadata_loc is not None:
+            envs.append(
+                models.IoK8sApiCoreV1EnvVar(name="METADATA_LOC", value=dataset.metadata_loc)
+            )
 
         # Add env vars from optional fields (skip required fields)
         envs += get_optional_initializer_envs(

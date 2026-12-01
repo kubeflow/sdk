@@ -634,6 +634,23 @@ def test_get_command_using_train_func(test_case: TestCase):
             },
         ),
         TestCase(
+            name="DataCacheInitializer without metadata_loc starts the cache empty",
+            expected_status=SUCCESS,
+            config={
+                "initializer": types.DataCacheInitializer(
+                    storage_uri="cache://schema/table",
+                    num_data_nodes=2,
+                    metadata_loc=None,
+                ),
+            },
+            expected_output={
+                "storage_uri": "cache://schema/table",
+                "env": {
+                    "CLUSTER_SIZE": "3",
+                },
+            },
+        ),
+        TestCase(
             name="HuggingFaceDatasetInitializer without access token",
             expected_status=SUCCESS,
             config={
