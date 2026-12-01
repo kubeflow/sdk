@@ -89,8 +89,8 @@ release: ## Create a release commit. Usage: make release VERSION=X.Y.Z GITHUB_TO
 		echo "Error: GNU sed is required for make release. On macOS, install it with 'brew install gnu-sed'."; \
 		exit 1; \
 	fi; \
-	"$$SED" -i 's/^__version__ = ".*"/__version__ = "$(VERSION)"/' kubeflow/__init__.py
-	@if echo "$(VERSION)" | grep -E -q 'rc[0-9]+$$'; then \
+	"$$SED" -i 's/^__version__ = ".*"/__version__ = "$(VERSION)"/' kubeflow/__init__.py; \
+	if echo "$(VERSION)" | grep -E -q 'rc[0-9]+$$'; then \
 		echo "Skipping changelog generation for RC release $(VERSION)"; \
 	else \
 		git fetch upstream --tags --prune; \
@@ -123,11 +123,12 @@ release: ## Create a release commit. Usage: make release VERSION=X.Y.Z GITHUB_TO
 			-v $(PROJECT_DIR):/app -w /app ghcr.io/orhun/git-cliff/git-cliff:latest \
 			"$$PREV_TAG..$$RELEASE_SHA" --tag $(VERSION) --prepend "$$CHANGELOG_PATH"; \
 		echo "Changelog generated at $$CHANGELOG_PATH"; \
-	fi
-	@echo ""
-	@echo "Release commit for $(VERSION) is ready."
-	@echo "Review the changelog changes if needed, then commit with:"
-	@echo "git add -A && git commit -s -m 'Prepare Release $(VERSION)'"
+	fi; \
+	echo ""; \
+	echo "Release commit for $(VERSION) is ready."; \
+	echo "Review the changelog changes if needed, then commit with:"; \
+	echo "git add -A && git commit -s -m 'Prepare Release $(VERSION)'"
+
 
 
  # make test-python will produce html coverage by default. Run with `make test-python report=xml` to produce xml report.
