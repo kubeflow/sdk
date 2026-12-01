@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import copy
 import os
 import tempfile
 import time
@@ -1005,6 +1006,38 @@ def test_new_system_prompt_escapes_omegaconf_interpolation(prompt: str, escaped:
     )
     values = dict(arg.split("=", 1) for arg in args)
     assert yaml.safe_load(values["dataset.new_system_prompt"]) == escaped
+
+
+@pytest.mark.parametrize(
+    "prompt",
+    [
+        "Reply \U0001f600",
+        "Keep ${name} here",
+        "Value ${dataset.x} here",
+        r"a \${b} c",
+        "${oc.env:HOME}",
+        r"cost $5 {x} \ back",
+        'Summarize: be brief # "now"\nline two',
+        "yes",
+    ],
+)
+def test_new_system_prompt_reaches_torchtune_dataset_unchanged(prompt: str):
+    """Run the override through torchtune's parse and instantiate steps with OmegaConf."""
+    oc = pytest.importorskip("omegaconf").OmegaConf
+
+    args = utils.get_args_from_dataset_preprocess_config(
+        types.TorchTuneInstructDataset(new_system_prompt=prompt)
+    )
+    arg = next(a for a in args if a.startswith("dataset.new_system_prompt="))
+
+    # torchtune's parse: CLI overrides become a dotlist merged onto the recipe config.
+    cfg = oc.merge(oc.create({"dataset": {"x": "from-config"}}), oc.from_dotlist([arg]))
+    # torchtune's config.instantiate: resolve the node, then convert it to an object.
+    node = copy.deepcopy(cfg.dataset)
+    node._set_flag(["allow_objects", "struct", "readonly"], [True, False, False])
+    node._set_parent(cfg.dataset._get_parent())
+    oc.resolve(node)
+    assert oc.to_object(node)["new_system_prompt"] == prompt
 
 
 def _build_builtin_runtime() -> types.Runtime:
