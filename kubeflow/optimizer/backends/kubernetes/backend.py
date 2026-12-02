@@ -47,6 +47,10 @@ from kubeflow.trainer.types.types import Event, TrainJobTemplate
 logger = logging.getLogger(__name__)
 
 
+class UnsupportedTrialKindError(ValueError):
+    """The Experiment's Trials aren't TrainJobs, so the SDK can't represent it."""
+
+
 class KubernetesBackend(RuntimeBackend):
     def __init__(self, cfg: KubernetesBackendConfig):
         if cfg.namespace is None:
@@ -499,17 +503,13 @@ class KubernetesBackend(RuntimeBackend):
             )
 
         # Trials are read back as TrainJobs, so other trial templates (e.g. batch Jobs)
-        # can't be represented. Check before listing the Trials.
+        # can't be represented. Check before listing the Trials. A template stored in a
+        # ConfigMap isn't part of the CR, so its kind is checked on the Trials instead.
         trial_template = optimization_job_cr.spec.trial_template
-        trial_kind = (
-            trial_template.trial_spec.get("kind")
-            if trial_template and trial_template.trial_spec
-            else None
-        )
-        if trial_kind != trainer_constants.TRAINJOB_KIND:
-            raise ValueError(
-                f"{constants.EXPERIMENT_KIND} {optimization_job_cr.metadata.name} must use "
-                f"{trainer_constants.TRAINJOB_KIND} trials, got: {trial_kind}"
+        if not (trial_template and trial_template.config_map):
+            self.__check_trial_kind(
+                optimization_job_cr.metadata.name,
+                trial_template.trial_spec if trial_template else None,
             )
 
         optimization_job = OptimizationJob(
@@ -543,6 +543,16 @@ class KubernetesBackend(RuntimeBackend):
 
         return optimization_job
 
+    def __check_trial_kind(
+        self, optimization_job_name: str, trial_resource: dict[str, Any] | None
+    ) -> None:
+        trial_kind = trial_resource.get("kind") if trial_resource else None
+        if trial_kind != trainer_constants.TRAINJOB_KIND:
+            raise UnsupportedTrialKindError(
+                f"{constants.EXPERIMENT_KIND} {optimization_job_name} must use "
+                f"{trainer_constants.TRAINJOB_KIND} trials, got: {trial_kind}"
+            )
+
     def __get_trials_from_job(self, optimization_job_name: str) -> list[Trial]:
         result = []
         try:
@@ -565,6 +575,9 @@ class KubernetesBackend(RuntimeBackend):
             for t in trial_list.items:
                 if not (t.metadata and t.metadata.name and t.spec and t.spec.parameter_assignments):
                     raise ValueError(f"{constants.TRIAL_KIND} CR is invalid: {t}")
+
+                if t.spec.run_spec:
+                    self.__check_trial_kind(optimization_job_name, t.spec.run_spec)
 
                 # Trial name is equal to the TrainJob name.
                 trial = Trial(
@@ -592,6 +605,8 @@ class KubernetesBackend(RuntimeBackend):
             raise TimeoutError(
                 f"Timeout to list {constants.TRIAL_KIND}s in namespace: {self.namespace}"
             ) from e
+        except UnsupportedTrialKindError:
+            raise
         except Exception as e:
             raise RuntimeError(
                 f"Failed to list {constants.TRIAL_KIND}s in namespace: {self.namespace}"

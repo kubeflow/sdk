@@ -74,6 +74,14 @@ BASIC_TRIAL_NAME = "basic-trial"
 BASIC_TRIAL_NAME_2 = "basic-trial-2"
 UNREADABLE_OPTIMIZATION_JOB_NAME = "katib-opt-job"
 UNREADABLE_TRIAL_NAME = "katib-trial"
+CONFIG_MAP_TRIAL_TEMPLATE = models.V1beta1TrialTemplate(
+    primaryContainerName=trainer_constants.NODE,
+    configMap=models.V1beta1ConfigMapSource(
+        configMapName="trial-templates",
+        configMapNamespace="kubeflow",
+        templatePath="template.yaml",
+    ),
+)
 
 # --------------------------
 # Fixtures
@@ -326,6 +334,7 @@ def create_unreadable_experiment_cr(**spec_changes: Any) -> models.V1beta1Experi
 def create_trial_cr(
     name: str = BASIC_TRIAL_NAME,
     namespace: str = DEFAULT_NAMESPACE,
+    run_spec: dict[str, Any] | None = None,
 ) -> models.V1beta1Trial:
     """Create a mock Trial CR."""
     return models.V1beta1Trial(
@@ -336,6 +345,7 @@ def create_trial_cr(
             namespace=namespace,
         ),
         spec=models.V1beta1TrialSpec(
+            runSpec=run_spec,
             parameterAssignments=[
                 models.V1beta1ParameterAssignment(name="lr", value="0.01"),
             ],
@@ -766,6 +776,13 @@ UNREADABLE_EXPERIMENT_TEST_CASES = [
         },
     ),
     TestCase(
+        name="batch Job trial template from a ConfigMap",
+        config={
+            "spec_changes": {"trial_template": CONFIG_MAP_TRIAL_TEMPLATE},
+            "run_spec": {"apiVersion": "batch/v1", "kind": "Job", "spec": {}},
+        },
+    ),
+    TestCase(
         name="missing maxTrialCount",
         config={"spec_changes": {"max_trial_count": None}},
     ),
@@ -804,7 +821,14 @@ def test_list_jobs_skips_unreadable_experiments(optimizer_backend, test_case, ca
             raise RuntimeError()
         if kwargs["label_selector"].endswith(f"={UNREADABLE_OPTIMIZATION_JOB_NAME}"):
             mock_thread.get.return_value = normalize_model(
-                models.V1beta1TrialList(items=[create_trial_cr(name=UNREADABLE_TRIAL_NAME)]),
+                models.V1beta1TrialList(
+                    items=[
+                        create_trial_cr(
+                            name=UNREADABLE_TRIAL_NAME,
+                            run_spec=test_case.config.get("run_spec"),
+                        )
+                    ]
+                ),
                 models.V1beta1TrialList,
             )
             return mock_thread
@@ -844,10 +868,76 @@ def test_get_job_rejects_unreadable_experiment(optimizer_backend, test_case):
         mock_thread.get.return_value = normalize_model(experiment, models.V1beta1Experiment)
         return mock_thread
 
+    def patched_list(*args, **kwargs):
+        mock_thread = Mock()
+        trial = create_trial_cr(
+            name=UNREADABLE_TRIAL_NAME, run_spec=test_case.config.get("run_spec")
+        )
+        mock_thread.get.return_value = normalize_model(
+            models.V1beta1TrialList(items=[trial]), models.V1beta1TrialList
+        )
+        return mock_thread
+
     optimizer_backend.custom_api.get_namespaced_custom_object.side_effect = patched_get
+    optimizer_backend.custom_api.list_namespaced_custom_object.side_effect = patched_list
 
     with pytest.raises(ValueError):
         optimizer_backend.get_job(name=UNREADABLE_OPTIMIZATION_JOB_NAME)
+    print("test execution complete")
+
+
+@pytest.mark.parametrize(
+    "test_case",
+    [
+        TestCase(
+            name="TrainJob trials",
+            config={
+                "run_spec": {
+                    "apiVersion": trainer_constants.API_VERSION,
+                    "kind": trainer_constants.TRAINJOB_KIND,
+                    "spec": {},
+                },
+                "trials": [BASIC_TRIAL_NAME, BASIC_TRIAL_NAME_2],
+            },
+        ),
+        TestCase(name="no trials yet", config={"trials": []}),
+    ],
+)
+def test_config_map_trial_template(optimizer_backend, test_case):
+    """Test get_job and list_jobs read Experiments with a TrainJob template in a ConfigMap."""
+    print("Executing test:", test_case.name)
+    experiment = create_experiment_cr()
+    experiment.spec.trial_template = CONFIG_MAP_TRIAL_TEMPLATE
+
+    def patched_get(*args, **kwargs):
+        mock_thread = Mock()
+        mock_thread.get.return_value = normalize_model(experiment, models.V1beta1Experiment)
+        return mock_thread
+
+    def patched_list(*args, **kwargs):
+        mock_thread = Mock()
+        if args[3] == constants.EXPERIMENT_PLURAL:
+            mock_thread.get.return_value = normalize_model(
+                models.V1beta1ExperimentList(items=[experiment]), models.V1beta1ExperimentList
+            )
+            return mock_thread
+        trials = [
+            create_trial_cr(name=name, run_spec=test_case.config["run_spec"])
+            for name in test_case.config["trials"]
+        ]
+        mock_thread.get.return_value = normalize_model(
+            models.V1beta1TrialList(items=trials), models.V1beta1TrialList
+        )
+        return mock_thread
+
+    optimizer_backend.custom_api.get_namespaced_custom_object.side_effect = patched_get
+    optimizer_backend.custom_api.list_namespaced_custom_object.side_effect = patched_list
+
+    job = optimizer_backend.get_job(name=BASIC_OPTIMIZATION_JOB_NAME)
+    jobs = optimizer_backend.list_jobs()
+
+    assert [t.name for t in job.trials] == test_case.config["trials"]
+    assert [asdict(j) for j in jobs] == [asdict(job)]
     print("test execution complete")
 
 
