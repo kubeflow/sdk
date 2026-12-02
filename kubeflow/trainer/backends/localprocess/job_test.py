@@ -298,6 +298,57 @@ def test_cancel_force_kills_when_wait_times_out(monkeypatch):
     assert "[JobCancelled]" in job.stdout
 
 
+def test_exception_after_cancel_force_kills_and_reaps_before_timer_cancel(monkeypatch):
+    """If run() errors after cancel(), finally must force-kill and reap before timer cancel."""
+    events: list[str] = []
+    fake_proc = Mock()
+    fake_proc.poll.return_value = None
+    fake_proc.stdout.closed = False
+    fake_proc.kill.side_effect = lambda: events.append("kill")
+    fake_proc.wait.side_effect = lambda **kwargs: events.append("wait") or -9
+
+    monkeypatch.setattr(subprocess, "Popen", Mock(return_value=fake_proc))
+
+    job = LocalJob(name="error-after-cancel-job", command=["fake"])
+    original_timer_cls = threading.Timer
+
+    class TrackedTimer:
+        def __init__(self, interval, fn):
+            self._inner = original_timer_cls(interval, fn)
+
+        @property
+        def daemon(self):
+            return self._inner.daemon
+
+        @daemon.setter
+        def daemon(self, value):
+            self._inner.daemon = value
+
+        def start(self):
+            self._inner.start()
+
+        def cancel(self):
+            events.append("cancel_timer")
+            self._inner.cancel()
+
+    monkeypatch.setattr(threading, "Timer", TrackedTimer)
+
+    def failing_readline():
+        job.cancel()
+        raise OSError("broken pipe")
+
+    fake_proc.stdout.readline.side_effect = failing_readline
+    job.run()
+
+    fake_proc.terminate.assert_called_once()
+    fake_proc.kill.assert_called_once()
+    fake_proc.wait.assert_called_once()
+    assert events == ["kill", "wait", "cancel_timer"]
+    assert job._force_kill_timer is None
+    assert job.status == constants.TRAINJOB_FAILED
+    assert job.success is False
+
+
 def test_cancel_force_kills_blocked_readline_via_timer(monkeypatch):
     """When stdout.readline() stays blocked after SIGTERM, cancel() timer escalates to kill()."""
     monkeypatch.setattr(job_module, "_CANCEL_GRACE_PERIOD_SECONDS", 0.1)
@@ -305,7 +356,6 @@ def test_cancel_force_kills_blocked_readline_via_timer(monkeypatch):
     killed = threading.Event()
     reading = threading.Event()
     fake_proc = Mock()
-    fake_proc.pid = 4321
     fake_proc.stdout.closed = False
 
     def fake_poll():

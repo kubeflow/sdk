@@ -139,6 +139,7 @@ class LocalJob(threading.Thread):
         current_dir = os.getcwd()
         process = None
         pgid: int | None = None
+        reaped = False
         try:
             with self._process_lock:
                 if self._cancel_requested.is_set():
@@ -204,11 +205,13 @@ class LocalJob(threading.Thread):
                 # Ensure any backgrounded descendants in the isolated process group are gone too.
                 if pgid is not None:
                     _terminate_process(process, pgid=pgid, force=True)
+                reaped = True
                 self._end_time = datetime.now()
                 self._mark_cancelled()
                 return
 
             self._returncode = process.wait()
+            reaped = True
             with self._process_lock:
                 self._process = None
                 self._process_pgid = None
@@ -237,6 +240,11 @@ class LocalJob(threading.Thread):
             if process is not None and process.stdout is not None and not process.stdout.closed:
                 with contextlib.suppress(OSError):
                     process.stdout.close()
+            if process is not None and not reaped:
+                _terminate_process(process, pgid=pgid, force=True)
+                if process.poll() is None:
+                    with contextlib.suppress(OSError, subprocess.SubprocessError):
+                        process.wait(timeout=_CANCEL_GRACE_PERIOD_SECONDS)
             with self._process_lock:
                 if self._force_kill_timer is not None:
                     self._force_kill_timer.cancel()
