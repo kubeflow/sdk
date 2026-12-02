@@ -37,6 +37,55 @@ from kubeflow.trainer.types import types
 
 logger = logging.getLogger(__name__)
 
+_TRACE_CONTEXT_ANNOTATION_PREFIX = "opentelemetry.io"
+_TRACE_CONTEXT_KEYS = ("traceparent", "tracestate")
+
+
+def _get_trace_context_annotations() -> dict[str, str]:
+    """Return W3C trace context annotations for the current span, if any.
+
+    OpenTelemetry is optional for the SDK. When it is not installed, or when
+    there is no active span context to propagate, this returns an empty
+    dictionary so TrainJob creation keeps its existing behavior.
+
+    Returns:
+        Annotation key/value pairs using the ``opentelemetry.io`` prefix.
+    """
+    try:
+        from opentelemetry.propagators import inject
+    except ImportError:
+        return {}
+
+    carrier: dict[str, str] = {}
+    inject(carrier)
+
+    return {
+        f"{_TRACE_CONTEXT_ANNOTATION_PREFIX}/{key}": carrier[key]
+        for key in _TRACE_CONTEXT_KEYS
+        if carrier.get(key)
+    }
+
+
+def _merge_trace_context_annotations(
+    annotations: dict[str, str] | None,
+) -> dict[str, str] | None:
+    """Merge current trace context annotations into TrainJob annotations.
+
+    Args:
+        annotations: User-provided TrainJob annotations, if any.
+
+    Returns:
+        The original annotations when no trace context is available, otherwise
+        a copied dictionary with trace context annotations added.
+    """
+    trace_context_annotations = _get_trace_context_annotations()
+    if not trace_context_annotations:
+        return annotations
+
+    merged_annotations = dict(annotations or {})
+    merged_annotations.update(trace_context_annotations)
+    return merged_annotations
+
 
 class KubernetesBackend(RuntimeBackend):
     def __init__(self, cfg: KubernetesBackendConfig):
@@ -331,6 +380,8 @@ class KubernetesBackend(RuntimeBackend):
             random.choice(string.ascii_lowercase)
             + uuid.uuid4().hex[: constants.JOB_NAME_UUID_LENGTH]
         )
+
+        annotations = _merge_trace_context_annotations(annotations)
 
         # Build the TrainJob spec using the common _get_trainjob_spec method
         trainjob_spec = self._get_trainjob_spec(
