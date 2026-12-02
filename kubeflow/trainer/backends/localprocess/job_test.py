@@ -24,6 +24,7 @@ from unittest.mock import Mock
 
 import pytest
 
+from kubeflow.trainer.backends.localprocess import job as job_module
 from kubeflow.trainer.backends.localprocess.backend import LocalProcessBackend
 from kubeflow.trainer.backends.localprocess.constants import LOCAL_RUNTIME_IMAGE
 from kubeflow.trainer.backends.localprocess.job import LocalJob, _terminate_process
@@ -258,15 +259,21 @@ def test_terminate_process_signals_child_pgid_only(monkeypatch):
 
     isolated_proc = Mock(pid=2000)
     isolated_proc.poll.return_value = None
-    _terminate_process(isolated_proc)
+    _terminate_process(isolated_proc, pgid=2000)
     assert len(killpg_calls) == 1 and killpg_calls[0][0] == 2000
     isolated_proc.terminate.assert_not_called()
+
+    # Even if the parent already exited (poll() is not None), an explicit isolated pgid is signalled.
+    exited_parent = Mock(pid=2000)
+    exited_parent.poll.return_value = 0
+    _terminate_process(exited_parent, pgid=2000, force=True)
+    assert len(killpg_calls) == 2 and killpg_calls[1][0] == 2000
 
     # Shared pgid must NOT call os.killpg(runner_pgid); falls back to process.terminate().
     shared_proc = Mock(pid=3000)
     shared_proc.poll.return_value = None
-    _terminate_process(shared_proc)
-    assert len(killpg_calls) == 1
+    _terminate_process(shared_proc, pgid=1000)
+    assert len(killpg_calls) == 2
     shared_proc.terminate.assert_called_once()
 
 
@@ -274,7 +281,7 @@ def test_cancel_force_kills_when_wait_times_out(monkeypatch):
     """If cancelled subprocess ignores SIGTERM beyond wait timeout, run() escalates to kill()."""
     fake_proc = Mock()
     fake_proc.poll.return_value = None
-    fake_proc.stdout.readline.return_value = ""
+    fake_proc.stdout.closed = False
     fake_proc.wait.side_effect = [subprocess.TimeoutExpired(cmd="fake", timeout=5), -9]
 
     monkeypatch.setattr(subprocess, "Popen", Mock(return_value=fake_proc))
@@ -289,3 +296,81 @@ def test_cancel_force_kills_when_wait_times_out(monkeypatch):
     assert job.status == constants.TRAINJOB_FAILED
     assert job.success is False
     assert "[JobCancelled]" in job.stdout
+
+
+def test_cancel_force_kills_blocked_readline_via_timer(monkeypatch):
+    """When stdout.readline() stays blocked after SIGTERM, cancel() timer escalates to kill()."""
+    monkeypatch.setattr(job_module, "_CANCEL_GRACE_PERIOD_SECONDS", 0.1)
+
+    killed = threading.Event()
+    reading = threading.Event()
+    fake_proc = Mock()
+    fake_proc.pid = 4321
+    fake_proc.stdout.closed = False
+
+    def fake_poll():
+        return -9 if killed.is_set() else None
+
+    def blocking_readline():
+        reading.set()
+        killed.wait(timeout=5.0)
+        return ""
+
+    def fake_kill():
+        killed.set()
+
+    fake_proc.poll.side_effect = fake_poll
+    fake_proc.stdout.readline.side_effect = blocking_readline
+    fake_proc.kill.side_effect = fake_kill
+    fake_proc.wait.return_value = -9
+
+    monkeypatch.setattr(subprocess, "Popen", Mock(return_value=fake_proc))
+
+    job = LocalJob(name="blocked-readline-job", command=["fake"])
+    job.start()
+    try:
+        assert reading.wait(timeout=5.0)
+        job.cancel()
+        job.join(timeout=5.0)
+
+        assert not job.is_alive()
+        fake_proc.terminate.assert_called()
+        fake_proc.kill.assert_called_once()
+        assert job.status == constants.TRAINJOB_FAILED
+        assert job.success is False
+        assert "[JobCancelled]" in job.stdout
+    finally:
+        killed.set()
+        if job.is_alive():
+            job.join(timeout=5.0)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="SIGTERM cannot be trapped cleanly on Windows")
+def test_cancel_force_kills_sigterm_ignoring_subprocess(monkeypatch):
+    """On POSIX, a child that traps SIGTERM must be killed by SIGKILL after grace period."""
+    monkeypatch.setattr(job_module, "_CANCEL_GRACE_PERIOD_SECONDS", 0.2)
+
+    script = (
+        "import signal, time; "
+        "signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+        "print('ready', flush=True); "
+        "time.sleep(60)"
+    )
+    job = LocalJob(name="sigterm-ignored-job", command=[sys.executable, "-c", script])
+    job.start()
+
+    try:
+        assert _wait_until(lambda: "ready" in job.stdout), "Subprocess did not become ready in time"
+        job.cancel()
+        job.join(timeout=5.0)
+
+        assert not job.is_alive()
+        assert job.status == constants.TRAINJOB_FAILED
+        assert job.success is False
+        assert "[JobCancelled]" in job.stdout
+        assert job.returncode is not None
+    finally:
+        if job.is_alive():
+            if job._process is not None and job._process.poll() is None:
+                job._process.kill()
+            job.join(timeout=5.0)

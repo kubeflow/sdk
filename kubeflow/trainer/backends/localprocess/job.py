@@ -24,9 +24,24 @@ from kubeflow.trainer.constants import constants
 
 logger = logging.getLogger(__name__)
 
+_CANCEL_GRACE_PERIOD_SECONDS = 5.0
 
-def _terminate_process(process: Any, *, force: bool = False) -> None:
-    """Terminate or forcibly kill a running subprocess and its POSIX process group."""
+
+def _terminate_process(process: Any, *, pgid: int | None = None, force: bool = False) -> None:
+    """Terminate or forcibly kill a running subprocess and any isolated POSIX process group."""
+    sig = getattr(signal, "SIGKILL", signal.SIGTERM) if force else signal.SIGTERM
+    if (
+        pgid is not None
+        and os.name != "nt"
+        and hasattr(os, "killpg")
+        and (not hasattr(os, "getpgrp") or pgid != os.getpgrp())
+    ):
+        try:
+            os.killpg(pgid, sig)
+            return
+        except (ProcessLookupError, PermissionError, OSError):
+            pass
+
     if process.poll() is not None:
         return
 
@@ -36,11 +51,10 @@ def _terminate_process(process: Any, *, force: bool = False) -> None:
         and isinstance(getattr(process, "pid", None), int)
         and not isinstance(process.pid, bool)
     ):
-        sig = getattr(signal, "SIGKILL", signal.SIGTERM) if force else signal.SIGTERM
         try:
-            pgid = os.getpgid(process.pid)
-            if pgid != os.getpgrp():
-                os.killpg(pgid, sig)
+            proc_pgid = os.getpgid(process.pid)
+            if proc_pgid != os.getpgrp():
+                os.killpg(proc_pgid, sig)
                 return
         except (ProcessLookupError, PermissionError, OSError):
             pass
@@ -82,6 +96,8 @@ class LocalJob(threading.Thread):
         self._lock = threading.Lock()
         self._process_lock = threading.Lock()
         self._process = None
+        self._process_pgid: int | None = None
+        self._force_kill_timer: threading.Timer | None = None
         self._output_updated = threading.Event()
         self._cancel_requested = threading.Event()
         self._start_time = None
@@ -96,6 +112,14 @@ class LocalJob(threading.Thread):
             self._status = constants.TRAINJOB_FAILED
             self._success = False
             self._output_updated.set()
+
+    def _force_terminate(self) -> None:
+        """Escalate cancellation to SIGKILL / kill() if the subprocess is still active."""
+        with self._process_lock:
+            process = self._process
+            pgid = self._process_pgid
+            if process is not None:
+                _terminate_process(process, pgid=pgid, force=True)
 
     def run(self):
         for dep in self.dependencies:
@@ -114,6 +138,7 @@ class LocalJob(threading.Thread):
 
         current_dir = os.getcwd()
         process = None
+        pgid: int | None = None
         try:
             with self._process_lock:
                 if self._cancel_requested.is_set():
@@ -141,13 +166,20 @@ class LocalJob(threading.Thread):
                     env=self.env,
                     **popen_kwargs,
                 )
+                if (
+                    os.name != "nt"
+                    and isinstance(getattr(process, "pid", None), int)
+                    and not isinstance(process.pid, bool)
+                ):
+                    pgid = process.pid
                 self._process = process
+                self._process_pgid = pgid
                 # set job status
                 self._status = constants.TRAINJOB_RUNNING
 
             while True:
                 if self._cancel_requested.is_set():
-                    _terminate_process(process)
+                    _terminate_process(process, pgid=pgid)
                     break
 
                 # Read output line by line (for streaming)
@@ -165,12 +197,13 @@ class LocalJob(threading.Thread):
 
             if self._cancel_requested.is_set():
                 try:
-                    self._returncode = process.wait(timeout=5)
+                    self._returncode = process.wait(timeout=_CANCEL_GRACE_PERIOD_SECONDS)
                 except subprocess.TimeoutExpired:
-                    _terminate_process(process, force=True)
+                    _terminate_process(process, pgid=pgid, force=True)
                     self._returncode = process.wait()
-                with self._process_lock:
-                    self._process = None
+                # Ensure any backgrounded descendants in the isolated process group are gone too.
+                if pgid is not None:
+                    _terminate_process(process, pgid=pgid, force=True)
                 self._end_time = datetime.now()
                 self._mark_cancelled()
                 return
@@ -178,6 +211,7 @@ class LocalJob(threading.Thread):
             self._returncode = process.wait()
             with self._process_lock:
                 self._process = None
+                self._process_pgid = None
             self._end_time = datetime.now()
             self._success = self._returncode == 0
             msg = (
@@ -204,7 +238,11 @@ class LocalJob(threading.Thread):
                 with contextlib.suppress(OSError):
                     process.stdout.close()
             with self._process_lock:
+                if self._force_kill_timer is not None:
+                    self._force_kill_timer.cancel()
+                    self._force_kill_timer = None
                 self._process = None
+                self._process_pgid = None
             os.chdir(current_dir)
 
     @property
@@ -225,8 +263,14 @@ class LocalJob(threading.Thread):
         with self._process_lock:
             self._cancel_requested.set()
             process = self._process
+            pgid = self._process_pgid
             if process is not None:
-                _terminate_process(process)
+                _terminate_process(process, pgid=pgid, force=False)
+                if self._force_kill_timer is None:
+                    timer = threading.Timer(_CANCEL_GRACE_PERIOD_SECONDS, self._force_terminate)
+                    timer.daemon = True
+                    self._force_kill_timer = timer
+                    timer.start()
 
     @property
     def returncode(self):
