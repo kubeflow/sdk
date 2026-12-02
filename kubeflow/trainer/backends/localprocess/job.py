@@ -11,15 +11,45 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
+import contextlib
 from datetime import datetime
 import logging
 import os
+import signal
 import subprocess
 import threading
+from typing import Any
 
 from kubeflow.trainer.constants import constants
 
 logger = logging.getLogger(__name__)
+
+
+def _terminate_process(process: Any, *, force: bool = False) -> None:
+    """Terminate or forcibly kill a running subprocess and its POSIX process group."""
+    if process.poll() is not None:
+        return
+
+    if (
+        os.name != "nt"
+        and hasattr(os, "killpg")
+        and isinstance(getattr(process, "pid", None), int)
+        and not isinstance(process.pid, bool)
+    ):
+        sig = getattr(signal, "SIGKILL", signal.SIGTERM) if force else signal.SIGTERM
+        try:
+            pgid = os.getpgid(process.pid)
+            if pgid != os.getpgrp():
+                os.killpg(pgid, sig)
+                return
+        except (ProcessLookupError, PermissionError, OSError):
+            pass
+
+    with contextlib.suppress(OSError):
+        if force:
+            process.kill()
+        else:
+            process.terminate()
 
 
 class LocalJob(threading.Thread):
@@ -50,6 +80,7 @@ class LocalJob(threading.Thread):
         self._success = False
         self._status = constants.TRAINJOB_CREATED
         self._lock = threading.Lock()
+        self._process_lock = threading.Lock()
         self._process = None
         self._output_updated = threading.Event()
         self._cancel_requested = threading.Event()
@@ -59,57 +90,96 @@ class LocalJob(threading.Thread):
         self.dependencies = dependencies or []
         self.execution_dir = execution_dir or os.getcwd()
 
+    def _mark_cancelled(self) -> None:
+        with self._lock:
+            self._stdout += "[JobCancelled]\n"
+            self._status = constants.TRAINJOB_FAILED
+            self._success = False
+            self._output_updated.set()
+
     def run(self):
         for dep in self.dependencies:
+            if self._cancel_requested.is_set():
+                self._mark_cancelled()
+                return
             dep.join()
             if not dep.success:
                 with self._lock:
                     self._stdout = f"Dependency {dep.name} failed. Skipping"
                 return
 
+        if self._cancel_requested.is_set():
+            self._mark_cancelled()
+            return
+
         current_dir = os.getcwd()
+        process = None
         try:
-            self._start_time = datetime.now()
-            _c = " ".join(self.command)
-            logger.debug(f"[{self.name}] Started at {self._start_time} with command: \n {_c}")
+            with self._process_lock:
+                if self._cancel_requested.is_set():
+                    self._mark_cancelled()
+                    return
 
-            # change working directory to venv before executing script
-            os.chdir(self.execution_dir)
+                self._start_time = datetime.now()
+                _c = " ".join(self.command)
+                logger.debug(f"[{self.name}] Started at {self._start_time} with command: \n {_c}")
 
-            self._process = subprocess.Popen(
-                self.command,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                text=True,
-                encoding="utf-8",
-                bufsize=1,
-                env=self.env,
-            )
-            # set job status
-            self._status = constants.TRAINJOB_RUNNING
+                # change working directory to venv before executing script
+                os.chdir(self.execution_dir)
+
+                popen_kwargs: dict[str, Any] = {}
+                if os.name != "nt":
+                    popen_kwargs["start_new_session"] = True
+
+                process = subprocess.Popen(
+                    self.command,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    text=True,
+                    encoding="utf-8",
+                    bufsize=1,
+                    env=self.env,
+                    **popen_kwargs,
+                )
+                self._process = process
+                # set job status
+                self._status = constants.TRAINJOB_RUNNING
 
             while True:
                 if self._cancel_requested.is_set():
-                    self._process.terminate()
-                    self._stdout += "[JobCancelled]\n"
-                    self._status = constants.TRAINJOB_FAILED
-                    self._success = False
-                    return
+                    _terminate_process(process)
+                    break
 
                 # Read output line by line (for streaming)
-                output_line = self._process.stdout.readline()
+                output_line = process.stdout.readline() if process.stdout is not None else ""
                 with self._lock:
                     if output_line:
                         self._stdout += output_line
                         self._output_updated.set()
 
-                if not output_line and self._process.poll() is not None:
+                if not output_line and process.poll() is not None:
                     break
 
-            self._process.stdout.close()
-            self._returncode = self._process.wait()
+            if process.stdout is not None:
+                process.stdout.close()
+
+            if self._cancel_requested.is_set():
+                try:
+                    self._returncode = process.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    _terminate_process(process, force=True)
+                    self._returncode = process.wait()
+                with self._process_lock:
+                    self._process = None
+                self._end_time = datetime.now()
+                self._mark_cancelled()
+                return
+
+            self._returncode = process.wait()
+            with self._process_lock:
+                self._process = None
             self._end_time = datetime.now()
-            self._success = self._process.returncode == 0
+            self._success = self._returncode == 0
             msg = (
                 f"[{self.name}] Completed with code {self._returncode}"
                 f" in {self._end_time - self._start_time} seconds."
@@ -118,7 +188,9 @@ class LocalJob(threading.Thread):
             self._status = (
                 constants.TRAINJOB_COMPLETE if self._success else (constants.TRAINJOB_FAILED)
             )
-            self._stdout += msg
+            with self._lock:
+                self._stdout += msg
+                self._output_updated.set()
             logger.debug("Job output: ", self._stdout)
 
         except Exception as e:
@@ -126,7 +198,13 @@ class LocalJob(threading.Thread):
                 self._stdout += f"Exception: {e}\n"
                 self._success = False
                 self._status = constants.TRAINJOB_FAILED
+                self._output_updated.set()
         finally:
+            if process is not None and process.stdout is not None and not process.stdout.closed:
+                with contextlib.suppress(OSError):
+                    process.stdout.close()
+            with self._process_lock:
+                self._process = None
             os.chdir(current_dir)
 
     @property
@@ -142,8 +220,13 @@ class LocalJob(threading.Thread):
     def status(self):
         return self._status
 
-    def cancel(self):
-        self._cancel_requested.set()
+    def cancel(self) -> None:
+        """Request cancellation and terminate any running subprocess."""
+        with self._process_lock:
+            self._cancel_requested.set()
+            process = self._process
+            if process is not None:
+                _terminate_process(process)
 
     @property
     def returncode(self):
