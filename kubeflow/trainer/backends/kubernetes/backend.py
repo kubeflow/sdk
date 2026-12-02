@@ -52,7 +52,7 @@ def _get_trace_context_annotations() -> dict[str, str]:
         Annotation key/value pairs using the ``opentelemetry.io`` prefix.
     """
     try:
-        from opentelemetry.propagators import inject
+        from opentelemetry.propagate import inject
     except ImportError:
         return {}
 

@@ -1556,7 +1556,7 @@ def test_get_trace_context_annotations_without_opentelemetry(monkeypatch):
 def test_get_trace_context_annotations_with_opentelemetry(monkeypatch):
     """Test trace context annotations only include W3C trace context keys."""
     opentelemetry = ModuleType("opentelemetry")
-    propagators = ModuleType("opentelemetry.propagators")
+    propagate = ModuleType("opentelemetry.propagate")
 
     def inject(carrier):
         carrier.update(
@@ -1567,10 +1567,10 @@ def test_get_trace_context_annotations_with_opentelemetry(monkeypatch):
             }
         )
 
-    propagators.inject = inject
-    opentelemetry.propagators = propagators
+    propagate.inject = inject
+    opentelemetry.propagate = propagate
     monkeypatch.setitem(sys.modules, "opentelemetry", opentelemetry)
-    monkeypatch.setitem(sys.modules, "opentelemetry.propagators", propagators)
+    monkeypatch.setitem(sys.modules, "opentelemetry.propagate", propagate)
 
     assert backend._get_trace_context_annotations() == {
         "opentelemetry.io/traceparent": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
