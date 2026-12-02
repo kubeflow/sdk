@@ -347,6 +347,8 @@ def test_exception_after_cancel_force_kills_and_reaps_before_timer_cancel(monkey
     assert job._force_kill_timer is None
     assert job.status == constants.TRAINJOB_FAILED
     assert job.success is False
+    assert "Exception: broken pipe" in job.stdout
+    assert "[JobCancelled]" in job.stdout
 
 
 def test_cancel_force_kills_blocked_readline_via_timer(monkeypatch):

@@ -236,6 +236,8 @@ class LocalJob(threading.Thread):
                 self._success = False
                 self._status = constants.TRAINJOB_FAILED
                 self._output_updated.set()
+            if self._cancel_requested.is_set():
+                self._mark_cancelled()
         finally:
             if process is not None and process.stdout is not None and not process.stdout.closed:
                 with contextlib.suppress(OSError):
