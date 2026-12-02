@@ -51,13 +51,13 @@ def _get_trace_context_annotations() -> dict[str, str]:
     Returns:
         Annotation key/value pairs using the ``opentelemetry.io`` prefix.
     """
-    try:
-        from opentelemetry.propagate import inject
-    except ImportError:
-        return {}
-
     carrier: dict[str, str] = {}
-    inject(carrier)
+    try:
+        from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
+
+        TraceContextTextMapPropagator().inject(carrier)
+    except (ImportError, ValueError):
+        return {}
 
     return {
         f"{_TRACE_CONTEXT_ANNOTATION_PREFIX}/{key}": carrier[key]
@@ -83,6 +83,8 @@ def _merge_trace_context_annotations(
         return annotations
 
     merged_annotations = dict(annotations or {})
+    if f"{_TRACE_CONTEXT_ANNOTATION_PREFIX}/traceparent" in trace_context_annotations:
+        merged_annotations.pop(f"{_TRACE_CONTEXT_ANNOTATION_PREFIX}/tracestate", None)
     merged_annotations.update(trace_context_annotations)
     return merged_annotations
 
