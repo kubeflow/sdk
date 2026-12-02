@@ -44,7 +44,7 @@ class ContainerPatch:
     env: list[dict] | None = None
     volume_mounts: list[dict] | None = None
     security_context: dict | None = None
-    resources: dict | None = dataclasses.field(default=None, kw_only=True)
+    resources: dict | None = None
 
     def __post_init__(self):
         """Validate the container patch configuration."""
@@ -135,8 +135,8 @@ class PodSpecPatch:
     tolerations: list[dict] | None = None
     scheduling_gates: list[dict] | None = None
     termination_grace_period_seconds: int | None = None
-    scheduler_name: str | None = dataclasses.field(default=None, kw_only=True)
-    resource_claims: list[dict] | None = dataclasses.field(default=None, kw_only=True)
+    scheduler_name: str | None = None
+    resource_claims: list[dict] | None = None
 
     def __post_init__(self):
         """Validate pod spec patch configuration."""
