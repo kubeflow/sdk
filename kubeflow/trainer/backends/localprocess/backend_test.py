@@ -16,6 +16,7 @@
 Unit tests for the LocalProcessBackend class in the Kubeflow Trainer SDK.
 """
 
+from datetime import datetime
 from unittest.mock import Mock, patch
 
 import pytest
@@ -23,7 +24,10 @@ import pytest
 from kubeflow.test.common import FAILED, SUCCESS, TestCase
 from kubeflow.trainer.backends.localprocess.backend import LocalProcessBackend
 from kubeflow.trainer.backends.localprocess.constants import LOCAL_RUNTIME_IMAGE
+from kubeflow.trainer.backends.localprocess.job import LocalJob
 from kubeflow.trainer.backends.localprocess.types import (
+    LocalBackendJobs,
+    LocalBackendStep,
     LocalProcessBackendConfig,
     LocalRuntimeTrainer,
 )
@@ -400,15 +404,88 @@ def test_get_job(local_backend, test_case):
         TestCase(
             name="list_jobs_empty",
             expected_status=SUCCESS,
-            config={"runtime": None},
+            config={"jobs": [], "runtime": None},
+            expected_output=[],
+        ),
+        TestCase(
+            name="list_jobs_without_runtime_filter_preserves_runtime_and_status",
+            expected_status=SUCCESS,
+            config={
+                "jobs": [
+                    ("job-1", TORCH_RUNTIME, constants.TRAINJOB_RUNNING),
+                    ("job-2", "custom-runtime", constants.TRAINJOB_COMPLETE),
+                ],
+                "runtime": None,
+            },
+            expected_output=[
+                ("job-1", TORCH_RUNTIME, constants.TRAINJOB_RUNNING),
+                ("job-2", "custom-runtime", constants.TRAINJOB_COMPLETE),
+            ],
+        ),
+        TestCase(
+            name="list_jobs_with_runtime_filter_skips_none_and_nonmatching",
+            expected_status=SUCCESS,
+            config={
+                "jobs": [
+                    ("job-1", TORCH_RUNTIME, constants.TRAINJOB_COMPLETE),
+                    ("job-2", "other-runtime", constants.TRAINJOB_RUNNING),
+                    ("job-3", None, constants.TRAINJOB_CREATED),
+                ],
+                "runtime": TORCH_RUNTIME,
+            },
+            expected_output=[
+                ("job-1", TORCH_RUNTIME, constants.TRAINJOB_COMPLETE),
+            ],
         ),
     ],
 )
 def test_list_jobs(local_backend, test_case):
     """Test LocalProcessBackend.list_jobs()."""
-    runtime = test_case.config.get("runtime")
-    jobs = local_backend.list_jobs(runtime=runtime)
+    for job_name, runtime_name, step_status in test_case.config["jobs"]:
+        job_runtime = (
+            types.Runtime(
+                name=runtime_name,
+                trainer=types.RuntimeTrainer(
+                    trainer_type=types.TrainerType.CUSTOM_TRAINER,
+                    framework="torch",
+                    image=LOCAL_RUNTIME_IMAGE,
+                ),
+                kind=types.RuntimeKind.TRAINING_RUNTIME,
+            )
+            if runtime_name is not None
+            else None
+        )
+        local_job = LocalJob(name=f"{job_name}-train", command=["echo"])
+        local_job._status = step_status
+        local_backend._LocalProcessBackend__local_jobs.append(
+            LocalBackendJobs(
+                name=job_name,
+                runtime=job_runtime,
+                created=datetime.now(),
+                steps=[LocalBackendStep(step_name="train", job=local_job)],
+            )
+        )
+
+    filter_runtime_name = test_case.config.get("runtime")
+    filter_runtime = (
+        types.Runtime(
+            name=filter_runtime_name,
+            trainer=types.RuntimeTrainer(
+                trainer_type=types.TrainerType.CUSTOM_TRAINER,
+                framework="torch",
+                image=LOCAL_RUNTIME_IMAGE,
+            ),
+            kind=types.RuntimeKind.TRAINING_RUNTIME,
+        )
+        if filter_runtime_name is not None
+        else None
+    )
+
+    jobs = local_backend.list_jobs(runtime=filter_runtime)
     assert isinstance(jobs, list)
+    assert [
+        (job.name, job.runtime.name if job.runtime else None, job.status) for job in jobs
+    ] == test_case.expected_output
 
 
 @pytest.mark.parametrize(
