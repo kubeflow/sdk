@@ -25,6 +25,8 @@ import logging
 import multiprocessing
 import random
 import string
+import sys
+from types import ModuleType
 from unittest.mock import Mock, patch
 import uuid
 
@@ -41,6 +43,7 @@ from kubeflow.test.common import (
     TIMEOUT,
     TestCase,
 )
+import kubeflow.trainer.backends.kubernetes.backend as backend
 from kubeflow.trainer.backends.kubernetes.backend import KubernetesBackend
 import kubeflow.trainer.backends.kubernetes.utils as utils
 from kubeflow.trainer.constants import constants
@@ -1634,6 +1637,115 @@ def test_train(kubernetes_backend, test_case):
     except Exception as e:
         assert type(e) is test_case.expected_error
     print("test execution complete")
+
+
+def _set_fake_trace_context_propagator(monkeypatch, propagator_class):
+    opentelemetry = ModuleType("opentelemetry")
+    trace = ModuleType("opentelemetry.trace")
+    propagation = ModuleType("opentelemetry.trace.propagation")
+    tracecontext = ModuleType("opentelemetry.trace.propagation.tracecontext")
+
+    tracecontext.TraceContextTextMapPropagator = propagator_class
+    propagation.tracecontext = tracecontext
+    trace.propagation = propagation
+    opentelemetry.trace = trace
+
+    monkeypatch.setitem(sys.modules, "opentelemetry", opentelemetry)
+    monkeypatch.setitem(sys.modules, "opentelemetry.trace", trace)
+    monkeypatch.setitem(sys.modules, "opentelemetry.trace.propagation", propagation)
+    monkeypatch.setitem(sys.modules, "opentelemetry.trace.propagation.tracecontext", tracecontext)
+
+
+def test_get_trace_context_annotations_without_opentelemetry(monkeypatch):
+    """Test trace context annotations are empty when OpenTelemetry is unavailable."""
+    monkeypatch.setitem(sys.modules, "opentelemetry", None)
+
+    assert backend._get_trace_context_annotations() == {}
+
+
+def test_get_trace_context_annotations_with_opentelemetry(monkeypatch):
+    """Test trace context annotations only include W3C trace context keys."""
+
+    class TraceContextTextMapPropagator:
+        def inject(self, carrier):
+            carrier.update(
+                {
+                    "traceparent": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
+                    "tracestate": "vendor=value",
+                    "baggage": "user=alice",
+                }
+            )
+
+    _set_fake_trace_context_propagator(monkeypatch, TraceContextTextMapPropagator)
+
+    assert backend._get_trace_context_annotations() == {
+        "opentelemetry.io/traceparent": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
+        "opentelemetry.io/tracestate": "vendor=value",
+    }
+
+
+def test_get_trace_context_annotations_handles_propagator_failure(monkeypatch):
+    """Test propagator setup failures do not block TrainJob creation."""
+
+    class TraceContextTextMapPropagator:
+        def __init__(self):
+            raise ValueError("invalid propagator")
+
+    _set_fake_trace_context_propagator(monkeypatch, TraceContextTextMapPropagator)
+
+    assert backend._get_trace_context_annotations() == {}
+
+
+def test_merge_trace_context_annotations_replaces_trace_context_pair():
+    """Test a new traceparent removes stale tracestate from user annotations."""
+    trace_context_annotations = {
+        "opentelemetry.io/traceparent": "00-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-bbbbbbbbbbbbbbbb-01",
+    }
+
+    with patch(
+        "kubeflow.trainer.backends.kubernetes.backend._get_trace_context_annotations",
+        return_value=trace_context_annotations,
+    ):
+        merged_annotations = backend._merge_trace_context_annotations(
+            {
+                "created-by": "sdk",
+                "opentelemetry.io/traceparent": "00-cccccccccccccccccccccccccccccccc-dddddddddddddddd-01",
+                "opentelemetry.io/tracestate": "vendor=old",
+            }
+        )
+
+    assert merged_annotations == {"created-by": "sdk", **trace_context_annotations}
+
+
+def test_train_injects_trace_context_annotations(kubernetes_backend):
+    """Test train merges active trace context into TrainJob annotations."""
+    runtime = kubernetes_backend.get_runtime(TORCH_RUNTIME)
+    trace_context_annotations = {
+        "opentelemetry.io/traceparent": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
+        "opentelemetry.io/tracestate": "vendor=value",
+    }
+
+    with patch(
+        "kubeflow.trainer.backends.kubernetes.backend._get_trace_context_annotations",
+        return_value=trace_context_annotations,
+    ):
+        train_job_name = kubernetes_backend.train(
+            runtime=runtime,
+            options=[Annotations({"created-by": "sdk"})],
+        )
+
+    expected_output = get_train_job(
+        runtime_name=TORCH_RUNTIME,
+        train_job_name=train_job_name,
+        annotations={"created-by": "sdk", **trace_context_annotations},
+    )
+    kubernetes_backend.custom_api.create_namespaced_custom_object.assert_called_with(
+        constants.GROUP,
+        constants.VERSION,
+        DEFAULT_NAMESPACE,
+        constants.TRAINJOB_PLURAL,
+        expected_output.to_dict(),
+    )
 
 
 @pytest.mark.parametrize(
