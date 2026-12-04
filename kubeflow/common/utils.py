@@ -115,7 +115,7 @@ def get_component_namespace(component_env_var: str, default: str = "kubeflow-sys
     """Get the namespace for a specific Kubeflow component control plane.
 
     Checks the component-specific environment variable first. If not found, falls back
-    to the deprecated KUBEFLOW_SYSTEM_NAMESPACE environment variable with a warning.
+    to the KUBEFLOW_SYSTEM_NAMESPACE environment variable.
     If neither is set, returns the provided default namespace.
 
     Args:
