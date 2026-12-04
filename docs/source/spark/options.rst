@@ -164,6 +164,15 @@ The same option works for batch jobs:
        options=[DynamicAllocation(max_executors=10)],
    )
 
+.. note::
+
+   Spark starts with the largest of ``num_executors`` (or ``Executor.num_instances``,
+   1 by default), ``min_executors`` and ``initial_executors``, then scales between
+   ``min_executors`` and ``max_executors``. ``max_executors`` must be at least that
+   starting count, or the SDK raises ``ValueError``; Spark would otherwise fail at
+   startup. Shuffle tracking is enabled when ``shuffle_tracking_enabled`` is unset,
+   so dynamic allocation works without an external shuffle service.
+
 Custom Name
 -----------
 

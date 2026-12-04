@@ -686,6 +686,30 @@ def test_build_service_url(test_case: TestCase) -> None:
             },
         ),
         TestCase(
+            name="spark connect cr with num executors greater than max executors",
+            expected_status=FAILED,
+            expected_error=ValueError,
+            expected_output=r"Executor instances \(5\) cannot be greater than max_executors \(3\)",
+            config={
+                "num_executors": 5,
+                "options": [
+                    DynamicAllocation(max_executors=3),
+                ],
+            },
+        ),
+        TestCase(
+            name="spark connect cr with executor num instances greater than max executors",
+            expected_status=FAILED,
+            expected_error=ValueError,
+            expected_output=r"Executor instances \(4\) cannot be greater than max_executors \(2\)",
+            config={
+                "executor": Executor(num_instances=4),
+                "options": [
+                    DynamicAllocation(max_executors=2),
+                ],
+            },
+        ),
+        TestCase(
             name="kep107 level3 advanced mode",
             expected_status=SUCCESS,
             config={
@@ -715,6 +739,20 @@ def test_build_spark_connect_cr(test_case: TestCase, mock_k8s_backend) -> None:
 
     if "options" in config:
         config["backend"] = mock_k8s_backend
+
+    if test_case.expected_status == FAILED:
+        with pytest.raises(
+            test_case.expected_error,
+            match=test_case.expected_output,
+        ):
+            build_spark_connect_cr(
+                name="test-session",
+                namespace="default",
+                **config,
+            )
+
+        print("test execution complete")
+        return
 
     spark_connect = build_spark_connect_cr(
         name="test-session",
@@ -1632,6 +1670,21 @@ def test_get_spark_job_executor_spec(test_case: TestCase) -> None:
                 ],
             },
         ),
+        TestCase(
+            name="file job with num executors greater than max executors",
+            expected_status=FAILED,
+            expected_error=ValueError,
+            expected_output=r"Executor instances \(5\) cannot be greater than max_executors \(3\)",
+            config={
+                "name": "test-job",
+                "namespace": "default",
+                "main_file": "s3://bucket/job.py",
+                "num_executors": 5,
+                "options": [
+                    DynamicAllocation(max_executors=3),
+                ],
+            },
+        ),
     ],
 )
 def test_get_spark_application_cr_from_file_job(test_case: TestCase, mock_k8s_backend) -> None:
@@ -1639,17 +1692,29 @@ def test_get_spark_application_cr_from_file_job(test_case: TestCase, mock_k8s_ba
 
     print("Executing test:", test_case.name)
 
-    app = get_spark_application_cr_from_file_job(
-        name=test_case.config["name"],
-        namespace=test_case.config["namespace"],
-        main_file=test_case.config["main_file"],
-        arguments=test_case.config.get("arguments"),
-        num_executors=test_case.config.get("num_executors"),
-        resources_per_executor=test_case.config.get("resources_per_executor"),
-        options=test_case.config.get("options"),
-        backend=mock_k8s_backend,
-        spark_conf=test_case.config.get("spark_conf"),
-    )
+    kwargs = {
+        "name": test_case.config["name"],
+        "namespace": test_case.config["namespace"],
+        "main_file": test_case.config["main_file"],
+        "arguments": test_case.config.get("arguments"),
+        "num_executors": test_case.config.get("num_executors"),
+        "resources_per_executor": test_case.config.get("resources_per_executor"),
+        "options": test_case.config.get("options"),
+        "backend": mock_k8s_backend,
+        "spark_conf": test_case.config.get("spark_conf"),
+    }
+
+    if test_case.expected_status == FAILED:
+        with pytest.raises(
+            test_case.expected_error,
+            match=test_case.expected_output,
+        ):
+            get_spark_application_cr_from_file_job(**kwargs)
+
+        print("test execution complete")
+        return
+
+    app = get_spark_application_cr_from_file_job(**kwargs)
     assert test_case.expected_status == SUCCESS
 
     assert app.metadata.name == test_case.config["name"]
