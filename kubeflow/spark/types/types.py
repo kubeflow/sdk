@@ -21,6 +21,8 @@ from enum import Enum
 import logging
 from typing import Any
 
+import kubeflow.common.constants as common_constants
+
 logger = logging.getLogger(__name__)
 
 
@@ -29,7 +31,6 @@ class SparkConnectState(str, Enum):
 
     PROVISIONING = "Provisioning"
     READY = "Ready"
-    RUNNING = "Running"  # Operator may set this when server is up; treated as ready
     NOT_READY = "NotReady"
     FAILED = "Failed"
 
@@ -51,7 +52,7 @@ class SparkConnectInfo:
 
     name: str
     namespace: str
-    state: SparkConnectState
+    state: str = common_constants.UNKNOWN
     driver_pod_name: str | None = None
     pod_ip: str | None = None
     service_name: str | None = None
@@ -87,7 +88,7 @@ class Driver:
     """
 
     image: str | None = None
-    resources: dict[str, str] | None = None
+    resources: dict | None = None
     java_options: str | None = None
     service_account: str | None = None
 
@@ -121,7 +122,7 @@ class Executor:
     """
 
     num_instances: int | None = None
-    resources_per_executor: dict[str, str] | None = None
+    resources_per_executor: dict | None = None
     java_options: str | None = None
 
 
@@ -206,7 +207,7 @@ class SparkJob:
 
     name: str
     namespace: str
-    status: SparkJobStatus | None = None
+    status: str = common_constants.UNKNOWN
     creation_timestamp: datetime | None = None
     num_executors: int | None = None
     driver_pod_name: str | None = None
