@@ -476,8 +476,9 @@ def _load_from_github_url(github_path: str) -> list[base_types.Runtime]:
 
     owner = parts[0]
     repo = parts[1]
-    # Custom path if provided (default to manifests/base/runtimes)
-    custom_path = "/".join(parts[2:]) if len(parts) > 2 else "manifests/base/runtimes"
+    # Custom path if provided (default to manifests/base/runtimes). Strip slashes so a
+    # trailing "/" still matches the runtime file links during discovery.
+    custom_path = "/".join(parts[2:]).strip("/") or "manifests/base/runtimes"
 
     # Discover runtime files from the specified GitHub repo
     logger.debug(f"Loading runtimes from GitHub: {owner}/{repo}/{custom_path}")

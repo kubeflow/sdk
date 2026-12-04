@@ -168,6 +168,28 @@ def test_parse_source_url(test_case):
             },
         ),
         TestCase(
+            name="load from github path with trailing slash",
+            expected_status=SUCCESS,
+            config={
+                "github_path": "kubeflow/trainer/manifests/base/runtimes/",
+                "discovered_files": ["torch_distributed.yaml"],
+                "expected_runtime_name": constants.DEFAULT_TRAINING_RUNTIME,
+                "expected_framework": "torch",
+                "expected_path": "manifests/base/runtimes",
+            },
+        ),
+        TestCase(
+            name="load from github repo with trailing slash uses default path",
+            expected_status=SUCCESS,
+            config={
+                "github_path": "kubeflow/trainer/",
+                "discovered_files": ["torch_distributed.yaml"],
+                "expected_runtime_name": constants.DEFAULT_TRAINING_RUNTIME,
+                "expected_framework": "torch",
+                "expected_path": "manifests/base/runtimes",
+            },
+        ),
+        TestCase(
             name="load from github no files",
             expected_status=SUCCESS,
             config={
@@ -215,6 +237,12 @@ def test_load_from_github_url(test_case):
                 mock_fetch.return_value = runtime_yaml
 
                 runtimes = runtime_loader._load_from_github_url(test_case.config["github_path"])
+
+                if "expected_path" in test_case.config:
+                    assert (
+                        mock_discover.call_args.kwargs["path"] == test_case.config["expected_path"]
+                    )
+                    assert mock_fetch.call_args.kwargs["path"] == test_case.config["expected_path"]
 
                 if "expected_count" in test_case.config:
                     assert len(runtimes) == test_case.config["expected_count"]
