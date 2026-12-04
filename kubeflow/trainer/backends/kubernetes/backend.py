@@ -461,8 +461,8 @@ class KubernetesBackend(RuntimeBackend):
         if pod_name is None:
             return
 
-        # Remove the number for the node step.
-        container_name = re.sub(r"-\d+$", "", step)
+        # Remove trailing numeric indices (e.g. node-0, node-1-0) for the node container.
+        container_name = re.sub(r"(?:-\d+)+$", "", step)
         yield from self._read_pod_logs(
             pod_name=pod_name, container_name=container_name, follow=follow
         )
@@ -717,9 +717,15 @@ class KubernetesBackend(RuntimeBackend):
                     raise Exception(f"TrainJob Pod is invalid: {pod}")
 
                 role = pod.metadata.labels[constants.JOBSET_RJOB_NAME_LABEL]
+                replicated_job_index = (
+                    pod.metadata.labels.get(constants.JOBSET_JOB_INDEX_LABEL, "0") or "0"
+                )
                 step_key = role
                 if role in {constants.LAUNCHER, constants.NODE}:
-                    step_key = f"{role}-{pod.metadata.labels[constants.JOB_INDEX_LABEL]}"
+                    step_key = (
+                        f"{role}-{replicated_job_index}-"
+                        f"{pod.metadata.labels[constants.JOB_INDEX_LABEL]}"
+                    )
 
                 if step_key in seen_step_keys:
                     continue
@@ -750,6 +756,7 @@ class KubernetesBackend(RuntimeBackend):
                             trainjob.runtime,
                             role,
                             int(pod.metadata.labels[constants.JOB_INDEX_LABEL]),
+                            replicated_job_index=int(replicated_job_index),
                         )
                     )
         except multiprocessing.TimeoutError as e:
