@@ -46,7 +46,7 @@ from kubeflow.spark.backends.kubernetes.utils import (
     read_pod_logs,
     validate_spark_connect_url,
 )
-from kubeflow.spark.options import Dependencies, Labels
+from kubeflow.spark.options import Dependencies, DynamicAllocation, Labels
 from kubeflow.spark.types.types import (
     Driver,
     Executor,
@@ -635,6 +635,81 @@ def test_build_service_url(test_case: TestCase) -> None:
             },
         ),
         TestCase(
+            name="spark connect cr without dynamic allocation",
+            expected_status=SUCCESS,
+            config={
+                "num_executors": 5,
+            },
+        ),
+        TestCase(
+            name="spark connect cr with dynamic allocation",
+            expected_status=SUCCESS,
+            config={
+                "options": [
+                    DynamicAllocation(max_executors=20),
+                ],
+            },
+        ),
+        TestCase(
+            name="spark connect cr with dynamic allocation min max and initial executors",
+            expected_status=SUCCESS,
+            config={
+                "options": [
+                    DynamicAllocation(
+                        max_executors=50,
+                        min_executors=1,
+                        initial_executors=2,
+                        shuffle_tracking_enabled=True,
+                        shuffle_tracking_timeout=60000,
+                    ),
+                ],
+            },
+        ),
+        TestCase(
+            name="spark connect cr with dynamic allocation keeps num executors",
+            expected_status=SUCCESS,
+            config={
+                "num_executors": 5,
+                "options": [
+                    DynamicAllocation(max_executors=20, min_executors=1),
+                ],
+            },
+        ),
+        TestCase(
+            name="spark connect cr with dynamic allocation keeps executor num instances",
+            expected_status=SUCCESS,
+            config={
+                "executor": Executor(num_instances=4),
+                "options": [
+                    DynamicAllocation(max_executors=20),
+                ],
+            },
+        ),
+        TestCase(
+            name="spark connect cr with num executors greater than max executors",
+            expected_status=FAILED,
+            expected_error=ValueError,
+            expected_output=r"Executor instances \(5\) cannot be greater than max_executors \(3\)",
+            config={
+                "num_executors": 5,
+                "options": [
+                    DynamicAllocation(max_executors=3),
+                ],
+            },
+        ),
+        TestCase(
+            name="spark connect cr with executor num instances greater than max executors",
+            expected_status=FAILED,
+            expected_error=ValueError,
+            expected_output=r"Executor instances \(4\) cannot be greater than max_executors \(2\)",
+            config={
+                "executor": Executor(num_instances=4),
+                "options": [
+                    DynamicAllocation(max_executors=2),
+                ],
+            },
+        ),
+        TestCase(
             name="kep107 level3 advanced mode",
             expected_status=SUCCESS,
             config={
@@ -664,6 +739,20 @@ def test_build_spark_connect_cr(test_case: TestCase, mock_k8s_backend) -> None:
 
     if "options" in config:
         config["backend"] = mock_k8s_backend
+
+    if test_case.expected_status == FAILED:
+        with pytest.raises(
+            test_case.expected_error,
+            match=test_case.expected_output,
+        ):
+            build_spark_connect_cr(
+                name="test-session",
+                namespace="default",
+                **config,
+            )
+
+        print("test execution complete")
+        return
 
     spark_connect = build_spark_connect_cr(
         name="test-session",
@@ -754,6 +843,35 @@ def test_build_spark_connect_cr(test_case: TestCase, mock_k8s_backend) -> None:
             "jars": ["local:///opt/spark/jars/my-plugin.jar"],
             "packages": ["org.postgresql:postgresql:42.7.4"],
         }
+
+    elif test_case.name == "spark connect cr without dynamic allocation":
+        assert spark_connect.spec.dynamic_allocation is None
+        assert spark_connect.spec.executor.instances == 5
+
+    elif test_case.name == "spark connect cr with dynamic allocation":
+        assert spark_connect.spec.dynamic_allocation.enabled is True
+        assert spark_connect.spec.dynamic_allocation.max_executors == 20
+        assert spark_connect.spec.dynamic_allocation.min_executors is None
+        assert spark_connect.spec.dynamic_allocation.initial_executors is None
+        assert spark_connect.spec.executor.instances == constants.DEFAULT_NUM_EXECUTORS
+
+    elif test_case.name == "spark connect cr with dynamic allocation min max and initial executors":
+        assert spark_connect.spec.dynamic_allocation.enabled is True
+        assert spark_connect.spec.dynamic_allocation.max_executors == 50
+        assert spark_connect.spec.dynamic_allocation.min_executors == 1
+        assert spark_connect.spec.dynamic_allocation.initial_executors == 2
+        assert spark_connect.spec.dynamic_allocation.shuffle_tracking_enabled is True
+        assert spark_connect.spec.dynamic_allocation.shuffle_tracking_timeout == 60000
+
+    elif test_case.name == "spark connect cr with dynamic allocation keeps num executors":
+        assert spark_connect.spec.dynamic_allocation.enabled is True
+        assert spark_connect.spec.dynamic_allocation.min_executors == 1
+        assert spark_connect.spec.dynamic_allocation.max_executors == 20
+        assert spark_connect.spec.executor.instances == 5
+
+    elif test_case.name == "spark connect cr with dynamic allocation keeps executor num instances":
+        assert spark_connect.spec.dynamic_allocation.enabled is True
+        assert spark_connect.spec.executor.instances == 4
 
     print("test execution complete")
 
@@ -1523,6 +1641,50 @@ def test_get_spark_job_executor_spec(test_case: TestCase) -> None:
                 ],
             },
         ),
+        TestCase(
+            name="file job without dynamic allocation",
+            expected_status=SUCCESS,
+            config={
+                "name": "test-job",
+                "namespace": "default",
+                "main_file": "s3://bucket/job.py",
+                "num_executors": 3,
+            },
+        ),
+        TestCase(
+            name="file job with dynamic allocation",
+            expected_status=SUCCESS,
+            config={
+                "name": "test-job",
+                "namespace": "default",
+                "main_file": "s3://bucket/job.py",
+                "num_executors": 3,
+                "options": [
+                    DynamicAllocation(
+                        max_executors=20,
+                        min_executors=1,
+                        initial_executors=2,
+                        shuffle_tracking_enabled=True,
+                        shuffle_tracking_timeout=60000,
+                    ),
+                ],
+            },
+        ),
+        TestCase(
+            name="file job with num executors greater than max executors",
+            expected_status=FAILED,
+            expected_error=ValueError,
+            expected_output=r"Executor instances \(5\) cannot be greater than max_executors \(3\)",
+            config={
+                "name": "test-job",
+                "namespace": "default",
+                "main_file": "s3://bucket/job.py",
+                "num_executors": 5,
+                "options": [
+                    DynamicAllocation(max_executors=3),
+                ],
+            },
+        ),
     ],
 )
 def test_get_spark_application_cr_from_file_job(test_case: TestCase, mock_k8s_backend) -> None:
@@ -1530,17 +1692,29 @@ def test_get_spark_application_cr_from_file_job(test_case: TestCase, mock_k8s_ba
 
     print("Executing test:", test_case.name)
 
-    app = get_spark_application_cr_from_file_job(
-        name=test_case.config["name"],
-        namespace=test_case.config["namespace"],
-        main_file=test_case.config["main_file"],
-        arguments=test_case.config.get("arguments"),
-        num_executors=test_case.config.get("num_executors"),
-        resources_per_executor=test_case.config.get("resources_per_executor"),
-        options=test_case.config.get("options"),
-        backend=mock_k8s_backend,
-        spark_conf=test_case.config.get("spark_conf"),
-    )
+    kwargs = {
+        "name": test_case.config["name"],
+        "namespace": test_case.config["namespace"],
+        "main_file": test_case.config["main_file"],
+        "arguments": test_case.config.get("arguments"),
+        "num_executors": test_case.config.get("num_executors"),
+        "resources_per_executor": test_case.config.get("resources_per_executor"),
+        "options": test_case.config.get("options"),
+        "backend": mock_k8s_backend,
+        "spark_conf": test_case.config.get("spark_conf"),
+    }
+
+    if test_case.expected_status == FAILED:
+        with pytest.raises(
+            test_case.expected_error,
+            match=test_case.expected_output,
+        ):
+            get_spark_application_cr_from_file_job(**kwargs)
+
+        print("test execution complete")
+        return
+
+    app = get_spark_application_cr_from_file_job(**kwargs)
     assert test_case.expected_status == SUCCESS
 
     assert app.metadata.name == test_case.config["name"]
@@ -1567,6 +1741,19 @@ def test_get_spark_application_cr_from_file_job(test_case: TestCase, mock_k8s_ba
 
     elif test_case.name == "file job with spark conf":
         assert app.spec.spark_conf == test_case.config["spark_conf"]
+
+    elif test_case.name == "file job without dynamic allocation":
+        assert app.spec.dynamic_allocation is None
+        assert app.spec.executor.instances == 3
+
+    elif test_case.name == "file job with dynamic allocation":
+        assert app.spec.dynamic_allocation.enabled is True
+        assert app.spec.dynamic_allocation.max_executors == 20
+        assert app.spec.dynamic_allocation.min_executors == 1
+        assert app.spec.dynamic_allocation.initial_executors == 2
+        assert app.spec.dynamic_allocation.shuffle_tracking_enabled is True
+        assert app.spec.dynamic_allocation.shuffle_tracking_timeout == 60000
+        assert app.spec.executor.instances == 3
 
     print("test execution complete")
 

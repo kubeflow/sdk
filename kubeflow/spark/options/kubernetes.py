@@ -310,6 +310,140 @@ class Toleration:
 
 
 @dataclass
+class DynamicAllocation:
+    """Enable dynamic allocation of Spark executors (.spec.dynamicAllocation).
+
+    With dynamic allocation, Spark scales the number of executors up and down
+    with the workload instead of running a fixed executor count.
+
+    Supported backends:
+        - Kubernetes
+
+    Args:
+        max_executors: Upper bound for the number of executors. Must be at least 1.
+        min_executors: Lower bound for the number of executors. Spark uses 0 when
+            unset.
+        initial_executors: Initial number of executors to request. Must be between
+            ``min_executors`` and ``max_executors``.
+        shuffle_tracking_enabled: Track shuffle files on executors so that
+            dynamic allocation works without an external shuffle service. When
+            unset, the Spark Operator enables it.
+        shuffle_tracking_timeout: Timeout in milliseconds after which executors
+            holding shuffle data can be removed when shuffle tracking is enabled.
+            When unset, such executors are kept as long as their shuffle data is
+            in use.
+
+    Raises:
+        TypeError: If a count or the timeout is not an integer.
+        ValueError: If the values are out of range or inconsistent.
+
+    Example::
+
+        options = [
+            DynamicAllocation(
+                max_executors=20,
+                min_executors=1,
+                initial_executors=2,
+            ),
+        ]
+        spark = client.connect(..., options=options)
+    """
+
+    max_executors: int
+    min_executors: int | None = None
+    initial_executors: int | None = None
+    shuffle_tracking_enabled: bool | None = None
+    shuffle_tracking_timeout: int | None = None
+
+    def __post_init__(self) -> None:
+        for field_name in (
+            "max_executors",
+            "min_executors",
+            "initial_executors",
+            "shuffle_tracking_timeout",
+        ):
+            value = getattr(self, field_name)
+            if value is not None and (isinstance(value, bool) or not isinstance(value, int)):
+                raise TypeError(f"{field_name} must be an integer, got {type(value).__name__}")
+
+        if self.max_executors < 1:
+            raise ValueError(f"max_executors must be at least 1, got {self.max_executors}")
+        if self.min_executors is not None:
+            if self.min_executors < 0:
+                raise ValueError(f"min_executors must be non-negative, got {self.min_executors}")
+            if self.min_executors > self.max_executors:
+                raise ValueError(
+                    f"min_executors ({self.min_executors}) cannot be greater than "
+                    f"max_executors ({self.max_executors})"
+                )
+        if self.initial_executors is not None:
+            if self.initial_executors < (self.min_executors or 0):
+                raise ValueError(
+                    f"initial_executors ({self.initial_executors}) cannot be less than "
+                    f"min_executors ({self.min_executors or 0})"
+                )
+            if self.initial_executors > self.max_executors:
+                raise ValueError(
+                    f"initial_executors ({self.initial_executors}) cannot be greater than "
+                    f"max_executors ({self.max_executors})"
+                )
+        if self.shuffle_tracking_timeout is not None and self.shuffle_tracking_timeout < 0:
+            raise ValueError(
+                f"shuffle_tracking_timeout must be non-negative, got {self.shuffle_tracking_timeout}"
+            )
+
+    def __call__(self, resource: SparkResource, backend: RuntimeBackend) -> None:
+        """Apply dynamic allocation to the Spark resource.
+
+        Args:
+            resource: Spark resource to modify.
+            backend: Backend instance for validation.
+
+        Raises:
+            ValueError: If backend does not support dynamic allocation, or if the
+                executor instances exceed ``max_executors``.
+
+            TypeError: If the resource is not a supported Spark resource.
+        """
+        from kubeflow.spark.backends.kubernetes.backend import KubernetesBackend
+
+        if not isinstance(backend, KubernetesBackend):
+            raise ValueError(
+                f"DynamicAllocation option is not compatible with {type(backend).__name__}. "
+                f"Supported backends: KubernetesBackend"
+            )
+
+        if not isinstance(
+            resource, (models.SparkV1alpha1SparkConnect, models.SparkV1beta2SparkApplication)
+        ):
+            raise TypeError(f"Unsupported Spark resource type: {type(resource).__name__}")
+
+        executor = resource.spec.executor
+        instances = executor.instances if executor is not None else None
+        if instances is not None and instances > self.max_executors:
+            raise ValueError(
+                f"Executor instances ({instances}) cannot be greater than max_executors "
+                f"({self.max_executors}): Spark starts with at least that many executors "
+                "and fails at startup. Lower num_executors or Executor.num_instances, "
+                "or raise max_executors."
+            )
+
+        fields = {
+            "enabled": True,
+            "initial_executors": self.initial_executors,
+            "min_executors": self.min_executors,
+            "max_executors": self.max_executors,
+            "shuffle_tracking_enabled": self.shuffle_tracking_enabled,
+            "shuffle_tracking_timeout": self.shuffle_tracking_timeout,
+        }
+
+        if isinstance(resource, models.SparkV1alpha1SparkConnect):
+            resource.spec.dynamic_allocation = models.SparkV1alpha1DynamicAllocation(**fields)
+        else:
+            resource.spec.dynamic_allocation = models.SparkV1beta2DynamicAllocation(**fields)
+
+
+@dataclass
 class Name:
     """Set a custom name for the Spark resource.
 

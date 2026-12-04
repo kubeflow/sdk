@@ -9,9 +9,10 @@ Overview
 
 Beyond ``num_executors``, ``resources_per_executor``, and ``spark_conf``, both
 ``connect()`` and ``submit_job()`` accept an ``options`` list for advanced resource
-configuration — labels, annotations, node placement, tolerations, dependencies, and naming.
-The options pattern is designed for extensibility: new option types can be added in
-future SDK versions without changing the core method signatures.
+configuration — labels, annotations, node placement, tolerations, dependencies,
+dynamic executor allocation, and naming. The options pattern is designed for
+extensibility: new option types can be added in future SDK versions without
+changing the core method signatures.
 
 Labels and Annotations
 ------------------------
@@ -131,6 +132,47 @@ default ``apache/spark:4.0.4`` image, already bundle Spark Connect.
    ``helm upgrade``. ``submit_job()`` works with any supported Spark Operator release,
    because ``SparkApplication`` has always had ``.spec.deps``.
 
+Dynamic Allocation
+------------------
+
+Scale the number of executors with the workload instead of running a fixed
+executor count:
+
+.. code-block:: python
+
+   from kubeflow.spark import DynamicAllocation, SparkClient
+
+   client = SparkClient()
+
+   spark = client.connect(
+       resources_per_executor={"cpu": "2", "memory": "4Gi"},
+       options=[
+           DynamicAllocation(
+               max_executors=20,
+               min_executors=1,
+               initial_executors=2,
+           ),
+       ],
+   )
+
+The same option works for batch jobs:
+
+.. code-block:: python
+
+   client.submit_job(
+       job=FileJob(file_source="https://raw.githubusercontent.com/<repo>/<branch>/etl.py"),
+       options=[DynamicAllocation(max_executors=10)],
+   )
+
+.. note::
+
+   Spark starts with the largest of ``num_executors`` (or ``Executor.num_instances``,
+   1 by default), ``min_executors`` and ``initial_executors``, then scales between
+   ``min_executors`` and ``max_executors``. ``max_executors`` must be at least that
+   starting count, or the SDK raises ``ValueError``; Spark would otherwise fail at
+   startup. Shuffle tracking is enabled when ``shuffle_tracking_enabled`` is unset,
+   so dynamic allocation works without an external shuffle service.
+
 Custom Name
 -----------
 
@@ -163,5 +205,6 @@ Composing Options
 ------------------
 
 Options are composable — production setups typically combine several at once
-(name, labels, annotations, node selection, tolerations, and dependencies together) to fully
-describe how a session or job should run and be scheduled.
+(name, labels, annotations, node selection, tolerations, dependencies, and dynamic
+allocation together) to fully describe how a session or job should run and be
+scheduled.

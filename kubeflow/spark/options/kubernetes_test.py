@@ -24,6 +24,7 @@ from kubeflow.spark.backends.kubernetes.backend import KubernetesBackend
 from kubeflow.spark.options import (
     Annotations,
     Dependencies,
+    DynamicAllocation,
     Labels,
     Name,
     NodeSelector,
@@ -567,6 +568,368 @@ def test_toleration_incompatible_backend(
         match=test_case.expected_output,
     ):
         option(resource, backend)
+
+    print("test execution complete")
+
+
+@pytest.mark.parametrize(
+    "test_case",
+    [
+        TestCase(
+            name="max executors only",
+            expected_status=SUCCESS,
+            config={
+                "kwargs": {
+                    "max_executors": 10,
+                },
+            },
+            expected_output={
+                "enabled": True,
+                "maxExecutors": 10,
+            },
+        ),
+        TestCase(
+            name="all fields",
+            expected_status=SUCCESS,
+            config={
+                "kwargs": {
+                    "max_executors": 20,
+                    "min_executors": 1,
+                    "initial_executors": 2,
+                    "shuffle_tracking_enabled": True,
+                    "shuffle_tracking_timeout": 60000,
+                },
+            },
+            expected_output={
+                "enabled": True,
+                "initialExecutors": 2,
+                "minExecutors": 1,
+                "maxExecutors": 20,
+                "shuffleTrackingEnabled": True,
+                "shuffleTrackingTimeout": 60000,
+            },
+        ),
+        TestCase(
+            name="min executors zero",
+            expected_status=SUCCESS,
+            config={
+                "kwargs": {
+                    "max_executors": 5,
+                    "min_executors": 0,
+                },
+            },
+            expected_output={
+                "enabled": True,
+                "minExecutors": 0,
+                "maxExecutors": 5,
+            },
+        ),
+        TestCase(
+            name="min executors equal to max executors",
+            expected_status=SUCCESS,
+            config={
+                "kwargs": {
+                    "max_executors": 5,
+                    "min_executors": 5,
+                },
+            },
+            expected_output={
+                "enabled": True,
+                "minExecutors": 5,
+                "maxExecutors": 5,
+            },
+        ),
+        TestCase(
+            name="initial executors at bounds",
+            expected_status=SUCCESS,
+            config={
+                "kwargs": {
+                    "max_executors": 5,
+                    "min_executors": 2,
+                    "initial_executors": 5,
+                },
+            },
+            expected_output={
+                "enabled": True,
+                "initialExecutors": 5,
+                "minExecutors": 2,
+                "maxExecutors": 5,
+            },
+        ),
+        TestCase(
+            name="zero shuffle tracking timeout",
+            expected_status=SUCCESS,
+            config={
+                "kwargs": {
+                    "max_executors": 5,
+                    "shuffle_tracking_timeout": 0,
+                },
+            },
+            expected_output={
+                "enabled": True,
+                "maxExecutors": 5,
+                "shuffleTrackingTimeout": 0,
+            },
+        ),
+        TestCase(
+            name="executor instances equal to max executors",
+            expected_status=SUCCESS,
+            config={
+                "kwargs": {
+                    "max_executors": 3,
+                },
+                "instances": 3,
+            },
+            expected_output={
+                "enabled": True,
+                "maxExecutors": 3,
+            },
+        ),
+        TestCase(
+            name="executor instances unset",
+            expected_status=SUCCESS,
+            config={
+                "kwargs": {
+                    "max_executors": 3,
+                    "min_executors": 1,
+                },
+                "instances": None,
+            },
+            expected_output={
+                "enabled": True,
+                "minExecutors": 1,
+                "maxExecutors": 3,
+            },
+        ),
+    ],
+)
+def test_dynamic_allocation_apply_to_crd(
+    test_case: TestCase,
+    mock_k8s_backend,
+    spark_connect_model,
+    spark_application_model,
+):
+    """Test DynamicAllocation option."""
+
+    print("Executing test:", test_case.name)
+
+    option = DynamicAllocation(**test_case.config["kwargs"])
+
+    for resource in [spark_connect_model, spark_application_model]:
+        if "instances" in test_case.config:
+            resource.spec.executor.instances = test_case.config["instances"]
+        instances = resource.spec.executor.instances
+
+        option(resource, mock_k8s_backend)
+
+        assert resource.to_dict()["spec"]["dynamicAllocation"] == test_case.expected_output
+        assert resource.spec.executor.instances == instances
+
+    assert isinstance(
+        spark_connect_model.spec.dynamic_allocation,
+        models.SparkV1alpha1DynamicAllocation,
+    )
+    assert isinstance(
+        spark_application_model.spec.dynamic_allocation,
+        models.SparkV1beta2DynamicAllocation,
+    )
+
+    assert test_case.expected_status == SUCCESS
+
+    print("test execution complete")
+
+
+@pytest.mark.parametrize(
+    "test_case",
+    [
+        TestCase(
+            name="incompatible backend",
+            expected_status=FAILED,
+            expected_error=ValueError,
+            expected_output="not compatible",
+            config={
+                "kwargs": {
+                    "max_executors": 10,
+                },
+                "backend": "non-k8s",
+            },
+        ),
+        TestCase(
+            name="unsupported resource type",
+            expected_status=FAILED,
+            expected_error=TypeError,
+            expected_output="Unsupported Spark resource type",
+            config={
+                "kwargs": {
+                    "max_executors": 10,
+                },
+                "resource": "unsupported",
+            },
+        ),
+        TestCase(
+            name="zero max executors",
+            expected_status=FAILED,
+            expected_error=ValueError,
+            expected_output="max_executors must be at least 1",
+            config={
+                "kwargs": {
+                    "max_executors": 0,
+                },
+            },
+        ),
+        TestCase(
+            name="negative max executors",
+            expected_status=FAILED,
+            expected_error=ValueError,
+            expected_output="max_executors must be at least 1",
+            config={
+                "kwargs": {
+                    "max_executors": -1,
+                },
+            },
+        ),
+        TestCase(
+            name="negative min executors",
+            expected_status=FAILED,
+            expected_error=ValueError,
+            expected_output="min_executors must be non-negative",
+            config={
+                "kwargs": {
+                    "max_executors": 5,
+                    "min_executors": -1,
+                },
+            },
+        ),
+        TestCase(
+            name="min executors greater than max executors",
+            expected_status=FAILED,
+            expected_error=ValueError,
+            expected_output=r"min_executors \(6\) cannot be greater than max_executors \(5\)",
+            config={
+                "kwargs": {
+                    "max_executors": 5,
+                    "min_executors": 6,
+                },
+            },
+        ),
+        TestCase(
+            name="initial executors less than min executors",
+            expected_status=FAILED,
+            expected_error=ValueError,
+            expected_output=r"initial_executors \(1\) cannot be less than min_executors \(2\)",
+            config={
+                "kwargs": {
+                    "max_executors": 5,
+                    "min_executors": 2,
+                    "initial_executors": 1,
+                },
+            },
+        ),
+        TestCase(
+            name="negative initial executors",
+            expected_status=FAILED,
+            expected_error=ValueError,
+            expected_output=r"initial_executors \(-1\) cannot be less than min_executors \(0\)",
+            config={
+                "kwargs": {
+                    "max_executors": 5,
+                    "initial_executors": -1,
+                },
+            },
+        ),
+        TestCase(
+            name="initial executors greater than max executors",
+            expected_status=FAILED,
+            expected_error=ValueError,
+            expected_output=r"initial_executors \(6\) cannot be greater than max_executors \(5\)",
+            config={
+                "kwargs": {
+                    "max_executors": 5,
+                    "initial_executors": 6,
+                },
+            },
+        ),
+        TestCase(
+            name="negative shuffle tracking timeout",
+            expected_status=FAILED,
+            expected_error=ValueError,
+            expected_output="shuffle_tracking_timeout must be non-negative",
+            config={
+                "kwargs": {
+                    "max_executors": 5,
+                    "shuffle_tracking_timeout": -1,
+                },
+            },
+        ),
+        TestCase(
+            name="string max executors",
+            expected_status=FAILED,
+            expected_error=TypeError,
+            expected_output="max_executors must be an integer",
+            config={
+                "kwargs": {
+                    "max_executors": "5",
+                },
+            },
+        ),
+        TestCase(
+            name="bool min executors",
+            expected_status=FAILED,
+            expected_error=TypeError,
+            expected_output="min_executors must be an integer",
+            config={
+                "kwargs": {
+                    "max_executors": 5,
+                    "min_executors": True,
+                },
+            },
+        ),
+        TestCase(
+            name="executor instances greater than max executors",
+            expected_status=FAILED,
+            expected_error=ValueError,
+            expected_output=r"Executor instances \(5\) cannot be greater than max_executors \(3\)",
+            config={
+                "kwargs": {
+                    "max_executors": 3,
+                },
+                "instances": 5,
+            },
+        ),
+    ],
+)
+def test_dynamic_allocation_incompatible_backend(
+    test_case: TestCase,
+    mock_k8s_backend,
+    mock_non_k8s_backend,
+    spark_connect_model,
+    spark_application_model,
+):
+    """Test DynamicAllocation option with invalid arguments or an incompatible backend."""
+
+    print("Executing test:", test_case.name)
+
+    backend = (
+        mock_non_k8s_backend if test_case.config.get("backend") == "non-k8s" else mock_k8s_backend
+    )
+
+    if test_case.config.get("resource") == "unsupported":
+        resources = [object()]
+    else:
+        resources = [spark_connect_model, spark_application_model]
+
+    for resource in resources:
+        if "instances" in test_case.config:
+            resource.spec.executor.instances = test_case.config["instances"]
+
+        with pytest.raises(
+            test_case.expected_error,
+            match=test_case.expected_output,
+        ):
+            DynamicAllocation(**test_case.config["kwargs"])(resource, backend)
+
+        if hasattr(resource, "spec"):
+            assert resource.spec.dynamic_allocation is None
 
     print("test execution complete")
 
