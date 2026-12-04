@@ -1685,6 +1685,124 @@ def test_get_job(kubernetes_backend, test_case):
     print("test execution complete")
 
 
+def _build_multislice_cr_and_pods(
+    kubernetes_backend, *, include_restarted_pod: bool = False
+) -> tuple[Mock, Mock]:
+    """Build mocked TrainJob CR and Pod list responses for a 2-slice x 2-node job."""
+    base_cr = create_train_job(train_job_name=BASIC_TRAIN_JOB_NAME)
+    base_cr.spec.trainer = models.TrainerV1alpha1Trainer(num_nodes=4)
+
+    base_pods = (
+        kubernetes_backend.core_api.list_namespaced_pod(
+            DEFAULT_NAMESPACE,
+            label_selector=constants.POD_LABEL_SELECTOR.format(trainjob_name=BASIC_TRAIN_JOB_NAME),
+        )
+        .get()
+        .items
+    )
+    template_pod = next(
+        p
+        for p in base_pods
+        if p.metadata.labels[constants.JOBSET_RJOB_NAME_LABEL] == constants.NODE
+    )
+
+    pods: list[models.IoK8sApiCoreV1Pod] = []
+    for replica_idx in (0, 1):
+        for job_idx in (0, 1):
+            pod = copy.deepcopy(template_pod)
+            pod.metadata.name = f"{BASIC_TRAIN_JOB_NAME}-node-{replica_idx}-{job_idx}-new"
+            pod.metadata.labels[constants.JOBSET_JOB_INDEX_LABEL] = str(replica_idx)
+            pod.metadata.labels[constants.JOB_INDEX_LABEL] = str(job_idx)
+            pod.metadata.creation_timestamp = datetime.datetime(
+                2025, 1, 2, tzinfo=datetime.timezone.utc
+            )
+            pod.status = models.IoK8sApiCoreV1PodStatus(phase="Running")
+            pods.append(pod)
+
+    if include_restarted_pod:
+        old_pod = copy.deepcopy(template_pod)
+        old_pod.metadata.name = f"{BASIC_TRAIN_JOB_NAME}-node-1-0-old"
+        old_pod.metadata.labels[constants.JOBSET_JOB_INDEX_LABEL] = "1"
+        old_pod.metadata.labels[constants.JOB_INDEX_LABEL] = "0"
+        old_pod.metadata.creation_timestamp = datetime.datetime(
+            2025, 1, 1, tzinfo=datetime.timezone.utc
+        )
+        old_pod.status = models.IoK8sApiCoreV1PodStatus(phase="Failed")
+        pods.append(old_pod)
+
+    mock_cr_thread = Mock()
+    mock_cr_thread.get.return_value = base_cr
+    mock_pods_thread = Mock()
+    mock_pods_thread.get.return_value = models.IoK8sApiCoreV1PodList(items=pods)
+
+    def _custom_object_side_effect(*args, **kwargs):
+        if args[3] == constants.TRAINJOB_PLURAL:
+            return mock_cr_thread
+        return get_namespaced_custom_object_response(*args, **kwargs)
+
+    return Mock(side_effect=_custom_object_side_effect), mock_pods_thread
+
+
+def test_get_job_multislice_pods(kubernetes_backend):
+    """Test that pods across multiple JobSet replicas are preserved as distinct steps."""
+    custom_object_mock, mock_pods_thread = _build_multislice_cr_and_pods(
+        kubernetes_backend, include_restarted_pod=True
+    )
+
+    with (
+        patch.object(
+            kubernetes_backend.custom_api,
+            "get_namespaced_custom_object",
+            custom_object_mock,
+        ),
+        patch.object(
+            kubernetes_backend.core_api,
+            "list_namespaced_pod",
+            return_value=mock_pods_thread,
+        ),
+    ):
+        job = kubernetes_backend.get_job(BASIC_TRAIN_JOB_NAME)
+
+    assert job.status == constants.TRAINJOB_RUNNING
+    assert [(s.name, s.pod_name) for s in job.steps] == [
+        ("node-0", f"{BASIC_TRAIN_JOB_NAME}-node-0-0-new"),
+        ("node-1", f"{BASIC_TRAIN_JOB_NAME}-node-0-1-new"),
+        ("node-1-0", f"{BASIC_TRAIN_JOB_NAME}-node-1-0-new"),
+        ("node-1-1", f"{BASIC_TRAIN_JOB_NAME}-node-1-1-new"),
+    ]
+
+
+def test_get_job_logs_multislice_step(kubernetes_backend):
+    """Test that get_job_logs resolves multi-slice step names like node-1-0."""
+    custom_object_mock, mock_pods_thread = _build_multislice_cr_and_pods(kubernetes_backend)
+
+    with (
+        patch.object(
+            kubernetes_backend.custom_api,
+            "get_namespaced_custom_object",
+            custom_object_mock,
+        ),
+        patch.object(
+            kubernetes_backend.core_api,
+            "list_namespaced_pod",
+            return_value=mock_pods_thread,
+        ),
+        patch.object(
+            kubernetes_backend.core_api,
+            "read_namespaced_pod_log",
+            return_value="slice 1 rank 0 log",
+        ) as mock_log,
+    ):
+        logs = list(kubernetes_backend.get_job_logs(BASIC_TRAIN_JOB_NAME, step="node-1-0"))
+
+    assert logs == ["slice 1 rank 0 log"]
+    mock_log.assert_called_once_with(
+        name=f"{BASIC_TRAIN_JOB_NAME}-node-1-0-new",
+        namespace=DEFAULT_NAMESPACE,
+        container=constants.NODE,
+    )
+
+
 @pytest.mark.parametrize(
     "test_case",
     [
