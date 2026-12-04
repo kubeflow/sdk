@@ -902,14 +902,14 @@ def _run_verify_backend_with_core_api(core_api: Mock) -> tuple[list[str], int]:
             },
         ),
         TestCase(
-            name="uses KUBEFLOW_TRAINER_NAMESPACE when set",
+            name="uses KUBEFLOW_SYSTEM_NAMESPACE when set",
             expected_status=SUCCESS,
             config={
                 "core_api": _build_core_api_mock({"kubeflow_trainer_version": "1.0.0"}),
                 "env_vars": {
-                    common_constants.KUBEFLOW_TRAINER_NAMESPACE_ENV_VAR: "custom-trainer-ns",
+                    common_constants.KUBEFLOW_SYSTEM_NAMESPACE_ENV_VAR: "custom-system-ns",
                 },
-                "expected_namespace": "custom-trainer-ns",
+                "expected_namespace": "custom-system-ns",
             },
         ),
     ],

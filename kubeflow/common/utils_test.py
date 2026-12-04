@@ -171,7 +171,7 @@ def test_validate_python_function(test_case):
             },
         ),
         TestCase(
-            name="deprecated system env var fallback emits warning",
+            name="system env var fallback resolves without warning",
             expected_status=SUCCESS,
             config={
                 "env": {
@@ -181,7 +181,7 @@ def test_validate_python_function(test_case):
                     "component_env_var": constants.KUBEFLOW_SPARK_NAMESPACE_ENV_VAR,
                 },
                 "expected_namespace": "system-ns",
-                "expect_warning": True,
+                "expect_warning": False,
             },
         ),
         TestCase(

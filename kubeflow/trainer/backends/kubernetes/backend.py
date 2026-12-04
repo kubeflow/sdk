@@ -68,7 +68,7 @@ class KubernetesBackend(RuntimeBackend):
         """
 
         system_namespace = common_utils.get_component_namespace(
-            common_constants.KUBEFLOW_TRAINER_NAMESPACE_ENV_VAR,
+            common_constants.KUBEFLOW_SYSTEM_NAMESPACE_ENV_VAR,
             default="kubeflow-system",
         )
         config_map_name = "kubeflow-trainer-public"
