@@ -74,6 +74,20 @@ Examples:
 - chore(ci): Remove unused scripts
 - feat(docs): Create guide for LLM Fine-Tuning
 
+### Requesting Pull Request Reviews
+
+Maintainers have limited availability and a large queue of PRs to review.
+Reviewers are notified of new PRs through GitHub, and your PR will be reviewed as capacity allows.
+
+Please do not reach out to maintainers directly (DMs, email, Slack, or repeated `@`-mentions)
+to ask for a review. Keep all discussion on the PR, and be patient.
+
+To help your PR get reviewed sooner:
+
+- Make sure CI passes.
+- Explain the what and why in the PR description.
+- Respond promptly to review feedback.
+
 ### Kubeflow Enhancement Proposal (KEP)
 
 For any significant features or enhancement for Kubeflow SDK project we follow the
