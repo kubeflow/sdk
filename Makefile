@@ -39,14 +39,11 @@ HOST_OS := $(shell uname -s | tr '[:upper:]' '[:lower:]')
 HOST_ARCH := $(shell uname -m | sed -e 's/x86_64/amd64/' -e 's/aarch64/arm64/')
 SHA256SUM := $(shell command -v sha256sum >/dev/null 2>&1 && echo sha256sum || echo "shasum -a 256")
 
-# Setting SED for compatibility with macos
+# Setting SED for compatibility with macOS
 ifeq ($(shell command -v gsed 2>/dev/null),)
-    SED ?= $(shell command -v sed)
+    SED ?= $(shell command -v sed 2>/dev/null)
 else
-    SED ?= $(shell command -v gsed)
-endif
-ifeq ($(shell ${SED} --version 2>&1 | grep -q GNU; echo $$?),1)
-    $(error !!! GNU sed is required. If on OS X, use 'brew install gnu-sed'.)
+    SED ?= $(shell command -v gsed 2>/dev/null)
 endif
 
 ##@ General
@@ -93,9 +90,14 @@ release: ## Create a release commit. Usage: make release VERSION=X.Y.Z GITHUB_TO
 	@if [ -z "$(VERSION)" ] || ! echo "$(VERSION)" | grep -E -q '^[0-9]+\.[0-9]+\.[0-9]+(rc[0-9]+)?$$'; then \
 		echo "Error: VERSION must be set in X.Y.Z or X.Y.ZrcN format. Usage: make release VERSION=X.Y.Z[rcN]"; \
 		exit 1; \
-	fi
-	@$(SED) -i 's/^__version__ = ".*"/__version__ = "$(VERSION)"/' kubeflow/__init__.py
-	@if echo "$(VERSION)" | grep -E -q 'rc[0-9]+$$'; then \
+	fi; \
+	SED="$(SED)"; \
+	if [ -z "$$SED" ] || ! "$$SED" --version 2>&1 | grep -q GNU; then \
+		echo "Error: GNU sed is required for make release. On macOS, install it with 'brew install gnu-sed'."; \
+		exit 1; \
+	fi; \
+	"$$SED" -i 's/^__version__ = ".*"/__version__ = "$(VERSION)"/' kubeflow/__init__.py; \
+	if echo "$(VERSION)" | grep -E -q 'rc[0-9]+$$'; then \
 		echo "Skipping changelog generation for RC release $(VERSION)"; \
 	else \
 		git fetch upstream --tags --prune; \
@@ -128,11 +130,12 @@ release: ## Create a release commit. Usage: make release VERSION=X.Y.Z GITHUB_TO
 			-v $(PROJECT_DIR):/app -w /app ghcr.io/orhun/git-cliff/git-cliff:latest \
 			"$$PREV_TAG..$$RELEASE_SHA" --tag $(VERSION) --prepend "$$CHANGELOG_PATH"; \
 		echo "Changelog generated at $$CHANGELOG_PATH"; \
-	fi
-	@echo ""
-	@echo "Release commit for $(VERSION) is ready."
-	@echo "Review the changelog changes if needed, then commit with:"
-	@echo "git add -A && git commit -s -m 'Prepare Release $(VERSION)'"
+	fi; \
+	echo ""; \
+	echo "Release commit for $(VERSION) is ready."; \
+	echo "Review the changelog changes if needed, then commit with:"; \
+	echo "git add -A && git commit -s -m 'Prepare Release $(VERSION)'"
+
 
 
  # make test-python will produce html coverage by default. Run with `make test-python report=xml` to produce xml report.
