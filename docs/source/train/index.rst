@@ -21,6 +21,22 @@ How It Works
 3. Kubeflow Trainer runs your code on the cluster
 4. You monitor progress and retrieve results
 
+.. note::
+
+   **Control Plane Version Discovery**
+
+   When initializing ``TrainerClient``, the SDK discovers the installed Kubeflow
+   Trainer control plane version via the ``kubeflow-trainer-public`` ConfigMap in
+   the control plane namespace. The target namespace is resolved using the following
+   order of precedence:
+
+   1. The ``KUBEFLOW_SYSTEM_NAMESPACE`` environment variable.
+   2. Defaults to **``kubeflow-system``**.
+
+   When deploying Kubeflow Trainer in a custom namespace, configure
+   ``KUBEFLOW_SYSTEM_NAMESPACE`` to point to your control plane namespace so version
+   discovery can locate the ConfigMap.
+
 Three Ways to Train
 -------------------
 
