@@ -235,6 +235,14 @@ class TestContainerPatch:
                 {"name": "trainer", "volume_mounts": [{"name": "vol"}]},
                 "Each volume_mounts entry must have a 'mountPath' key",
             ),
+            (
+                {"name": "trainer", "security_context": "invalid_type"},
+                "security_context must be a dictionary",
+            ),
+            (
+                {"name": "trainer", "resources": "invalid_type"},
+                "resources must be a dictionary",
+            ),
         ],
     )
     def test_container_patch_validation(self, kwargs, expected_error):
@@ -242,6 +250,103 @@ class TestContainerPatch:
         with pytest.raises(ValueError) as exc_info:
             ContainerPatch(**kwargs)
         assert expected_error in str(exc_info.value)
+
+
+class TestPodSpecPatch:
+    """Test PodSpecPatch validation."""
+
+    @pytest.mark.parametrize(
+        "kwargs,expected_error",
+        [
+            (
+                {"security_context": "invalid_type"},
+                "security_context must be a dictionary",
+            ),
+            (
+                {"node_selector": "invalid_type"},
+                "node_selector must be a dictionary",
+            ),
+            (
+                {"affinity": "invalid_type"},
+                "affinity must be a dictionary",
+            ),
+            (
+                {"volumes": "invalid_type"},
+                "volumes must be a list of dictionaries",
+            ),
+            (
+                {"volumes": ["not-a-dict"]},
+                "volumes must be a list of dictionaries",
+            ),
+            (
+                {"image_pull_secrets": "invalid_type"},
+                "image_pull_secrets must be a list of dictionaries",
+            ),
+            (
+                {"image_pull_secrets": ["regcred"]},
+                "image_pull_secrets must be a list of dictionaries",
+            ),
+            (
+                {"tolerations": "invalid_type"},
+                "tolerations must be a list of dictionaries",
+            ),
+            (
+                {"tolerations": ["x"]},
+                "tolerations must be a list of dictionaries",
+            ),
+            (
+                {"scheduling_gates": "invalid_type"},
+                "scheduling_gates must be a list of dictionaries",
+            ),
+            (
+                {"scheduling_gates": ["gate1"]},
+                "scheduling_gates must be a list of dictionaries",
+            ),
+            (
+                {"scheduler_name": 123},
+                "scheduler_name must be a non-empty string",
+            ),
+            (
+                {"scheduler_name": ""},
+                "scheduler_name must be a non-empty string",
+            ),
+            (
+                {"scheduler_name": "   "},
+                "scheduler_name must be a non-empty string",
+            ),
+            (
+                {"resource_claims": "invalid_type"},
+                "resource_claims must be a list of dictionaries",
+            ),
+            (
+                {"resource_claims": ["claim1"]},
+                "resource_claims must be a list of dictionaries",
+            ),
+            (
+                {"termination_grace_period_seconds": "3600"},
+                "termination_grace_period_seconds must be a non-negative integer",
+            ),
+            (
+                {"termination_grace_period_seconds": 3600.5},
+                "termination_grace_period_seconds must be a non-negative integer",
+            ),
+            (
+                {"termination_grace_period_seconds": -1},
+                "termination_grace_period_seconds must be a non-negative integer",
+            ),
+        ],
+    )
+    def test_pod_spec_patch_validation(self, kwargs, expected_error):
+        """Test PodSpecPatch validates field types correctly."""
+        with pytest.raises(ValueError) as exc_info:
+            PodSpecPatch(**kwargs)
+        assert expected_error in str(exc_info.value)
+
+    def test_pod_spec_patch_positional_compatibility(self):
+        """Test existing positional field order is preserved when new fields are keyword-only."""
+        patch = PodSpecPatch(*([None] * 10), 3600, scheduler_name="volcano")
+        assert patch.termination_grace_period_seconds == 3600
+        assert patch.scheduler_name == "volcano"
 
 
 class TestRuntimePatch:
@@ -327,7 +432,67 @@ class TestRuntimePatchApplication:
                                                         "spec": {
                                                             "nodeSelector": {
                                                                 "node-type": "gpu-a100"
-                                                            },
+                                                            }
+                                                        },
+                                                    },
+                                                },
+                                            },
+                                        },
+                                    ],
+                                },
+                            },
+                        },
+                    },
+                ],
+            },
+        }
+
+        assert job_spec == expected
+
+    def test_runtime_patch_with_termination_grace_period(self, mock_kubernetes_backend):
+        """Test RuntimePatch with termination grace period serializes to the CRD field."""
+        patch = RuntimePatch(
+            training_runtime_spec=TrainingRuntimeSpecPatch(
+                template=JobSetTemplatePatch(
+                    spec=JobSetSpecPatch(
+                        replicated_jobs=[
+                            ReplicatedJobPatch(
+                                name="node",
+                                template=JobTemplatePatch(
+                                    spec=JobSpecPatch(
+                                        template=PodTemplatePatch(
+                                            spec=PodSpecPatch(
+                                                termination_grace_period_seconds=3600,
+                                            ),
+                                        ),
+                                    ),
+                                ),
+                            ),
+                        ],
+                    ),
+                ),
+            ),
+        )
+
+        job_spec = {}
+        patch(job_spec, None, mock_kubernetes_backend)
+
+        expected = {
+            "spec": {
+                "runtimePatches": [
+                    {
+                        "manager": "trainer.kubeflow.org/kubeflow-sdk",
+                        "trainingRuntimeSpec": {
+                            "template": {
+                                "spec": {
+                                    "replicatedJobs": [
+                                        {
+                                            "name": "node",
+                                            "template": {
+                                                "spec": {
+                                                    "template": {
+                                                        "spec": {
+                                                            "terminationGracePeriodSeconds": 3600,
                                                         },
                                                     },
                                                 },
