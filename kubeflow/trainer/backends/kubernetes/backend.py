@@ -84,7 +84,7 @@ class KubernetesBackend(RuntimeBackend):
                 f"unable to read 'kubeflow_trainer_version' from ConfigMap "
                 f"'{config_map_name}' in namespace '{system_namespace}': {e}. "
                 "If your Trainer control-plane is installed in a different namespace, "
-                "set the KUBEFLOW_TRAINER_NAMESPACE or KUBEFLOW_SYSTEM_NAMESPACE environment variable accordingly."
+                "set the KUBEFLOW_SYSTEM_NAMESPACE environment variable accordingly."
             )
             return
 
