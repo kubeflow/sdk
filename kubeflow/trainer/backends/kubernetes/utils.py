@@ -20,6 +20,7 @@ from datetime import datetime, timezone
 import inspect
 import logging
 import os
+import re
 import shlex
 import textwrap
 import threading
@@ -29,6 +30,7 @@ from urllib.parse import urlparse
 
 from kubeflow_trainer_api import models
 import requests
+import yaml
 
 from kubeflow.common.utils import validate_python_function
 from kubeflow.trainer.constants import constants
@@ -576,6 +578,31 @@ def get_args_from_peft_config(peft_config: types.LoraConfig) -> list[str]:
     return args
 
 
+def _torchtune_string_override(key: str, value: str) -> str:
+    """
+    Build a torchtune CLI override for a free-form string value.
+
+    torchtune splits each override on "=" and parses the value as YAML, so values such as
+    "Summarize: be brief" or "Answer # briefly" would not reach the recipe unchanged.
+    torchtune's OmegaConf also treats "${...}" as an interpolation. It resolves the config
+    and then converts it to a plain object, and each pass removes one level of escaping.
+    """
+    if "=" in value:
+        raise ValueError(
+            f"{key} must not contain '=': torchtune splits command-line overrides on '=', "
+            f"got {value!r}"
+        )
+
+    # Escape "${" once per OmegaConf pass. Backslashes right before it are doubled.
+    for _ in range(2):
+        value = re.sub(r"(\\*)\$\{", r"\1\1\\${", value)
+
+    # PyYAML writes emoji as "\U0001F600". JSON would write a surrogate pair, which
+    # YAML loaders do not combine. An unlimited width keeps the value on one line.
+    quoted = yaml.safe_dump(value, default_style='"', width=float("inf")).rstrip("\n")
+    return f"{key}={quoted}"
+
+
 def get_args_from_dataset_preprocess_config(
     dataset_preprocess_config: types.TorchTuneInstructDataset,
 ) -> list[str]:
@@ -601,7 +628,7 @@ def get_args_from_dataset_preprocess_config(
 
     # Override the split field if it is provided.
     if dataset_preprocess_config.split:
-        args.append(f"dataset.split={dataset_preprocess_config.split}")
+        args.append(_torchtune_string_override("dataset.split", dataset_preprocess_config.split))
 
     # Override the train_on_input field if it is provided.
     if dataset_preprocess_config.train_on_input is not None:
@@ -609,7 +636,11 @@ def get_args_from_dataset_preprocess_config(
 
     # Override the new_system_prompt field if it is provided.
     if dataset_preprocess_config.new_system_prompt:
-        args.append(f"dataset.new_system_prompt={dataset_preprocess_config.new_system_prompt}")
+        args.append(
+            _torchtune_string_override(
+                "dataset.new_system_prompt", dataset_preprocess_config.new_system_prompt
+            )
+        )
 
     # Override the column_map field if it is provided.
     if dataset_preprocess_config.column_map:
