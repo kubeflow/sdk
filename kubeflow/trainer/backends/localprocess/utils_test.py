@@ -1,4 +1,4 @@
-# Copyright 2026 The Kubeflow Authors.
+# Copyright The Kubeflow Authors.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -16,6 +16,7 @@
 Unit tests for the LocalProcessBackend utils in the Kubeflow Trainer SDK.
 """
 
+from pathlib import Path
 import shutil
 import sys
 
@@ -30,7 +31,7 @@ TORCH_RUNTIME = constants.DEFAULT_TRAINING_RUNTIME
 BASIC_TRAIN_JOB_NAME = "test-job"
 
 
-def dummy_training_function():
+def dummy_training_function() -> None:
     """Dummy training function for testing."""
     print("Training started")
 
@@ -82,7 +83,9 @@ def dummy_training_function():
         ),
     ],
 )
-def test_get_local_train_job_script_python_bin(monkeypatch, tmp_path, test_case):
+def test_get_local_train_job_script_python_bin(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, test_case: TestCase
+) -> None:
     """Test which Python interpreter get_local_train_job_script() uses to create the venv."""
     print("Executing test:", test_case.name)
 
@@ -101,7 +104,7 @@ def test_get_local_train_job_script_python_bin(monkeypatch, tmp_path, test_case)
     )
     trainer = types.CustomTrainer(func=dummy_training_function)
 
-    def get_script():
+    def get_script() -> tuple[str, str, str]:
         return local_utils.get_local_train_job_script(
             train_job_name=BASIC_TRAIN_JOB_NAME,
             venv_dir=venv_dir,
@@ -110,6 +113,7 @@ def test_get_local_train_job_script_python_bin(monkeypatch, tmp_path, test_case)
         )
 
     if test_case.expected_status == FAILED:
+        assert test_case.expected_error is not None
         with pytest.raises(test_case.expected_error):
             get_script()
     else:
