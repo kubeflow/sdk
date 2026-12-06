@@ -82,14 +82,18 @@ Source = "https://github.com/kubeflow/sdk"
 path = "kubeflow/__init__.py"
 
 [tool.uv]
+# Security overrides - Review periodically and remove if parent constraints allow natural upgrade
+override-dependencies = [
+    # filelock==4.2.12 - Added 2026-12-06 for security fix - https://github.com/tox-dev/filelock/security/advisories/GHSA-386w-3w6q-9c53
+    "filelock==4.2.12",
+    "kubeflow-katib-api @ git+https://github.com/kubeflow/katib.git@master#subdirectory=api/python_api",
+    "kubeflow-spark-api @ git+https://github.com/kubeflow/spark-operator.git@master#subdirectory=api/python_api",
+    "kubeflow-trainer-api @ git+https://github.com/kubeflow/trainer.git@master#subdirectory=api/python_api",
+]
 package = true
 # Local development resolves the Kubeflow API packages from upstream `master` so contributors test
 # against unreleased changes. These overrides are not part of the published wheel metadata
-override-dependencies = [
-  "kubeflow-trainer-api @ git+https://github.com/kubeflow/trainer.git@master#subdirectory=api/python_api",
-  "kubeflow-katib-api @ git+https://github.com/kubeflow/katib.git@master#subdirectory=api/python_api",
-  "kubeflow-spark-api @ git+https://github.com/kubeflow/spark-operator.git@master#subdirectory=api/python_api",
-]
+
 
 [build-system]
 requires = ["hatchling"]
