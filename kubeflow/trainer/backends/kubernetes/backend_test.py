@@ -1821,7 +1821,49 @@ def test_wait_for_job_status_polls_for_full_timeout(
             polling_interval=2,
         )
 
-    assert poll_count == 3
+    assert poll_count == 4
+    assert fake_time[0] == 5.0
+
+
+def test_wait_for_job_status_catches_completion_at_deadline(
+    kubernetes_backend: KubernetesBackend,
+) -> None:
+    """Test completion within the trailing sub-interval before deadline is returned."""
+    original_get_job = kubernetes_backend.get_job
+    fake_time = [0.0]
+    poll_count = 0
+
+    def fake_monotonic() -> float:
+        return fake_time[0]
+
+    def fake_sleep(seconds: float) -> None:
+        fake_time[0] += seconds
+
+    def mock_get_job(name: str) -> types.TrainJob:
+        nonlocal poll_count
+        poll_count += 1
+        job = original_get_job(name)
+        job.status = (
+            constants.TRAINJOB_COMPLETE if fake_time[0] >= 4.5 else constants.TRAINJOB_RUNNING
+        )
+        return job
+
+    kubernetes_backend.get_job = mock_get_job
+
+    with (
+        patch("time.monotonic", side_effect=fake_monotonic),
+        patch("time.sleep", side_effect=fake_sleep),
+    ):
+        job = kubernetes_backend.wait_for_job_status(
+            name=BASIC_TRAIN_JOB_NAME,
+            status={constants.TRAINJOB_COMPLETE},
+            timeout=5,
+            polling_interval=2,
+        )
+
+    assert job.status == constants.TRAINJOB_COMPLETE
+    assert poll_count == 4
+    assert fake_time[0] == 5.0
 
 
 @pytest.mark.parametrize(

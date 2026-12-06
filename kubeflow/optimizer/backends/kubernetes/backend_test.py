@@ -1137,7 +1137,56 @@ def test_wait_for_job_status_polls_for_full_timeout(
             polling_interval=2,
         )
 
-    assert poll_count == 3
+    assert poll_count == 4
+    assert fake_time[0] == 5.0
+
+
+def test_wait_for_job_status_catches_completion_at_deadline(
+    optimizer_backend: KubernetesBackend,
+) -> None:
+    """Test completion within the trailing sub-interval before deadline is returned."""
+    fake_time = [0.0]
+    poll_count = 0
+
+    def fake_monotonic() -> float:
+        return fake_time[0]
+
+    def fake_sleep(seconds: float) -> None:
+        fake_time[0] += seconds
+
+    def patched_get(*args: Any, **kwargs: Any) -> Mock:
+        nonlocal poll_count
+        mock_thread = Mock()
+        if args[3] == constants.EXPERIMENT_PLURAL:
+            poll_count += 1
+            conditions = (
+                [{"type": constants.EXPERIMENT_SUCCEEDED, "status": "True"}]
+                if fake_time[0] >= 4.5
+                else None
+            )
+            experiment = create_experiment_cr(
+                name=BASIC_OPTIMIZATION_JOB_NAME,
+                status_conditions=conditions,
+            )
+            mock_thread.get.return_value = normalize_model(experiment, models.V1beta1Experiment)
+        return mock_thread
+
+    optimizer_backend.custom_api.get_namespaced_custom_object.side_effect = patched_get
+
+    with (
+        patch("time.monotonic", side_effect=fake_monotonic),
+        patch("time.sleep", side_effect=fake_sleep),
+    ):
+        job = optimizer_backend.wait_for_job_status(
+            name=BASIC_OPTIMIZATION_JOB_NAME,
+            status={constants.OPTIMIZATION_JOB_COMPLETE},
+            timeout=5,
+            polling_interval=2,
+        )
+
+    assert job.status == constants.OPTIMIZATION_JOB_COMPLETE
+    assert poll_count == 4
+    assert fake_time[0] == 5.0
 
 
 @pytest.mark.parametrize(
