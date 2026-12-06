@@ -102,22 +102,19 @@ def test_get_local_train_job_script_python_bin(
         ),
         kind=types.RuntimeKind.TRAINING_RUNTIME,
     )
-    trainer = types.CustomTrainer(func=dummy_training_function)
 
-    def get_script() -> tuple[str, str, str]:
-        return local_utils.get_local_train_job_script(
+    try:
+        _, _, script = local_utils.get_local_train_job_script(
             train_job_name=BASIC_TRAIN_JOB_NAME,
             venv_dir=venv_dir,
-            trainer=trainer,
+            trainer=types.CustomTrainer(func=dummy_training_function),
             runtime=runtime,
         )
 
-    if test_case.expected_status == FAILED:
-        assert test_case.expected_error is not None
-        with pytest.raises(test_case.expected_error):
-            get_script()
-    else:
-        _, _, script = get_script()
+        assert test_case.expected_status == SUCCESS
         assert f"{test_case.expected_output} -m venv --without-pip {venv_dir}" in script
 
+    except Exception as e:
+        assert test_case.expected_status == FAILED
+        assert type(e) is test_case.expected_error
     print("test execution complete")
