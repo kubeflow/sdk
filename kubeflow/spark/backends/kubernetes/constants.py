@@ -38,8 +38,8 @@ SPARK_APPLICATION_PLURAL = "sparkapplications"
 SPARK_APPLICATION_KIND = "SparkApplication"
 
 # Default values; keep major.minor aligned with pyspark-client in pyproject.toml
-DEFAULT_SPARK_VERSION = "4.0.4"
-DEFAULT_SPARK_IMAGE = "apache/spark:4.0.4"
+DEFAULT_SPARK_VERSION = "4.2.1"
+DEFAULT_SPARK_IMAGE = "apache/spark:4.2.1"
 DEFAULT_NUM_EXECUTORS = 1  # Kind-friendly: 1 driver + 1 executor = 2 cores
 
 # Minimal defaults for Kind / resource-constrained clusters (driver and executor)
@@ -48,7 +48,6 @@ DEFAULT_DRIVER_CPU = 1
 DEFAULT_DRIVER_MEMORY = "512Mi"
 DEFAULT_EXECUTOR_CPU = 1
 DEFAULT_EXECUTOR_MEMORY = "512Mi"
-DEFAULT_SERVICE_ACCOUNT = "spark-operator-spark"
 
 # Function-based Spark job script
 FUNC_JOB_VOLUME_NAME = "spark-app-source"

@@ -21,6 +21,7 @@ from unittest.mock import Mock, patch
 from kubeflow_spark_api import models
 import pytest
 
+from kubeflow.common import constants as common_constants
 from kubeflow.spark.backends.kubernetes import constants
 from kubeflow.spark.backends.kubernetes.backend import KubernetesBackend
 from kubeflow.spark.backends.kubernetes.utils import (
@@ -45,8 +46,7 @@ from kubeflow.spark.backends.kubernetes.utils import (
     read_pod_logs,
     validate_spark_connect_url,
 )
-from kubeflow.spark.options import Labels
-from kubeflow.spark.test.common import FAILED, SUCCESS, TestCase
+from kubeflow.spark.options import Dependencies, DynamicAllocation, Labels
 from kubeflow.spark.types.types import (
     Driver,
     Executor,
@@ -54,6 +54,7 @@ from kubeflow.spark.types.types import (
     SparkConnectState,
     SparkJobStatus,
 )
+from kubeflow.test.common import FAILED, SUCCESS, TestCase
 
 # --------------------------
 # Fixtures
@@ -97,11 +98,6 @@ def mock_k8s_backend():
     backend = Mock(spec=KubernetesBackend)
     backend.__class__ = KubernetesBackend
     return backend
-
-    def test_missing_hostname(self):
-        """U16: Missing hostname raises ValueError."""
-        with pytest.raises(ValueError, match="Host is required"):
-            validate_spark_connect_url("sc://:15002")
 
 
 @pytest.fixture
@@ -170,9 +166,79 @@ def sample_function_with_args(name: str, age: int):
             expected_output="512m",
         ),
         TestCase(
-            name="Normalize uppercase G",
+            name="Convert decimal M to MiB",
+            config={"k8s_memory": "512M"},
+            expected_output="488m",
+        ),
+        TestCase(
+            name="Convert decimal G to MiB",
             config={"k8s_memory": "2G"},
-            expected_output="2g",
+            expected_output="1907m",
+        ),
+        TestCase(
+            name="Convert larger decimal G to MiB",
+            config={"k8s_memory": "4G"},
+            expected_output="3814m",
+        ),
+        TestCase(
+            name="Convert decimal T to MiB",
+            config={"k8s_memory": "1T"},
+            expected_output="953674m",
+        ),
+        TestCase(
+            name="Convert decimal P to MiB",
+            config={"k8s_memory": "1P"},
+            expected_output="953674316m",
+        ),
+        TestCase(
+            name="Convert decimal E to MiB",
+            config={"k8s_memory": "1E"},
+            expected_output="953674316406m",
+        ),
+        TestCase(
+            name="Convert binary Ei to MiB",
+            config={"k8s_memory": "1Ei"},
+            expected_output="1099511627776m",
+        ),
+        TestCase(
+            name="Lowercase k is decimal kilo",
+            config={"k8s_memory": "512k"},
+            expected_output="1m",
+        ),
+        TestCase(
+            name="Uppercase K is Spark binary k",
+            config={"k8s_memory": "512K"},
+            expected_output="512k",
+        ),
+        TestCase(
+            name="Convert fractional decimal G to MiB",
+            config={"k8s_memory": "1.5G"},
+            expected_output="1430m",
+        ),
+        TestCase(
+            name="Convert fractional Gi to MiB rounding down",
+            config={"k8s_memory": "1.3Gi"},
+            expected_output="1331m",
+        ),
+        TestCase(
+            name="Sub-MiB value rounds up to 1m",
+            config={"k8s_memory": "500k"},
+            expected_output="1m",
+        ),
+        TestCase(
+            name="Uppercase GB is Spark binary",
+            config={"k8s_memory": "1.5GB"},
+            expected_output="1536m",
+        ),
+        TestCase(
+            name="Mixed-case Gb is Spark binary",
+            config={"k8s_memory": "1.5Gb"},
+            expected_output="1536m",
+        ),
+        TestCase(
+            name="Fractional MB rounds down to whole MiB",
+            config={"k8s_memory": "1.5MB"},
+            expected_output="1m",
         ),
         TestCase(
             name="Convert fractional Gi to Mi",
@@ -441,7 +507,7 @@ def test_validate_spark_connect_url(test_case: TestCase) -> None:
                     service_name="my-session-server",
                 ),
             },
-            expected_output="sc://my-session-server.spark.svc.cluster.local:15002",
+            expected_output="sc://my-session-server.spark.svc:15002",
         ),
         TestCase(
             name="build service url from custom service name",
@@ -454,7 +520,7 @@ def test_validate_spark_connect_url(test_case: TestCase) -> None:
                     service_name="custom-endpoint",
                 ),
             },
-            expected_output="sc://custom-endpoint.spark.svc.cluster.local:15002",
+            expected_output="sc://custom-endpoint.spark.svc:15002",
         ),
         TestCase(
             name="build service url without service name raises",
@@ -552,6 +618,20 @@ def test_build_service_url(test_case: TestCase) -> None:
             },
         ),
         TestCase(
+            name="spark connect cr with fractional driver cpu",
+            expected_status=SUCCESS,
+            config={
+                "driver": Driver(resources={"cpu": "500m"}),
+            },
+        ),
+        TestCase(
+            name="spark connect cr with fractional executor cpu",
+            expected_status=SUCCESS,
+            config={
+                "resources_per_executor": {"cpu": "0.5"},
+            },
+        ),
+        TestCase(
             name="spark connect cr with service account",
             expected_status=SUCCESS,
             config={
@@ -627,6 +707,93 @@ def test_build_service_url(test_case: TestCase) -> None:
             },
         ),
         TestCase(
+            name="spark connect cr with dependencies option",
+            expected_status=SUCCESS,
+            config={
+                "options": [
+                    Dependencies(
+                        jars=["local:///opt/spark/jars/my-plugin.jar"],
+                        packages=["org.postgresql:postgresql:42.7.4"],
+                    ),
+                ],
+            },
+        ),
+        TestCase(
+            name="spark connect cr without dynamic allocation",
+            expected_status=SUCCESS,
+            config={
+                "num_executors": 5,
+            },
+        ),
+        TestCase(
+            name="spark connect cr with dynamic allocation",
+            expected_status=SUCCESS,
+            config={
+                "options": [
+                    DynamicAllocation(max_executors=20),
+                ],
+            },
+        ),
+        TestCase(
+            name="spark connect cr with dynamic allocation min max and initial executors",
+            expected_status=SUCCESS,
+            config={
+                "options": [
+                    DynamicAllocation(
+                        max_executors=50,
+                        min_executors=1,
+                        initial_executors=2,
+                        shuffle_tracking_enabled=True,
+                        shuffle_tracking_timeout=60000,
+                    ),
+                ],
+            },
+        ),
+        TestCase(
+            name="spark connect cr with dynamic allocation keeps num executors",
+            expected_status=SUCCESS,
+            config={
+                "num_executors": 5,
+                "options": [
+                    DynamicAllocation(max_executors=20, min_executors=1),
+                ],
+            },
+        ),
+        TestCase(
+            name="spark connect cr with dynamic allocation keeps executor num instances",
+            expected_status=SUCCESS,
+            config={
+                "executor": Executor(num_instances=4),
+                "options": [
+                    DynamicAllocation(max_executors=20),
+                ],
+            },
+        ),
+        TestCase(
+            name="spark connect cr with num executors greater than max executors",
+            expected_status=FAILED,
+            expected_error=ValueError,
+            expected_output=r"Executor instances \(5\) cannot be greater than max_executors \(3\)",
+            config={
+                "num_executors": 5,
+                "options": [
+                    DynamicAllocation(max_executors=3),
+                ],
+            },
+        ),
+        TestCase(
+            name="spark connect cr with executor num instances greater than max executors",
+            expected_status=FAILED,
+            expected_error=ValueError,
+            expected_output=r"Executor instances \(4\) cannot be greater than max_executors \(2\)",
+            config={
+                "executor": Executor(num_instances=4),
+                "options": [
+                    DynamicAllocation(max_executors=2),
+                ],
+            },
+        ),
+        TestCase(
             name="kep107 level3 advanced mode",
             expected_status=SUCCESS,
             config={
@@ -657,6 +824,20 @@ def test_build_spark_connect_cr(test_case: TestCase, mock_k8s_backend) -> None:
     if "options" in config:
         config["backend"] = mock_k8s_backend
 
+    if test_case.expected_status == FAILED:
+        with pytest.raises(
+            test_case.expected_error,
+            match=test_case.expected_output,
+        ):
+            build_spark_connect_cr(
+                name="test-session",
+                namespace="default",
+                **config,
+            )
+
+        print("test execution complete")
+        return
+
     spark_connect = build_spark_connect_cr(
         name="test-session",
         namespace="default",
@@ -676,18 +857,33 @@ def test_build_spark_connect_cr(test_case: TestCase, mock_k8s_backend) -> None:
         assert spark_connect.spec.spark_version == constants.DEFAULT_SPARK_VERSION
         assert spark_connect.spec.executor.instances == constants.DEFAULT_NUM_EXECUTORS
         assert spark_connect.spec.executor.cores == constants.DEFAULT_EXECUTOR_CPU
+        assert spark_connect.spec.executor.core_request is not None
+        assert spark_connect.spec.executor.core_limit is not None
+        assert spark_connect.spec.executor.core_request.actual_instance == "1"
+        assert spark_connect.spec.executor.core_limit.actual_instance == "1"
         assert spark_connect.spec.executor.memory == "512m"
-        assert spark_connect.spec.server.cores == constants.DEFAULT_DRIVER_CPU
+        assert spark_connect.spec.server.cores is None
+        assert spark_connect.spec.server.core_request is not None
+        assert spark_connect.spec.server.core_limit is not None
+        assert spark_connect.spec.server.core_request.actual_instance == "1"
+        assert spark_connect.spec.server.core_limit.actual_instance == "1"
         assert spark_connect.spec.server.memory == "512m"
         assert spark_connect.spec.spark_conf["spark.connect.grpc.binding.address"] == "0.0.0.0"
         assert "spark.jars" not in spark_connect.spec.spark_conf
+        assert spark_connect.spec.deps is None
 
     elif test_case.name == "spark connect cr with num executors":
         assert spark_connect.spec.executor.instances == 3
 
     elif test_case.name == "spark connect cr with executor resources":
         assert spark_connect.spec.executor.cores == 2
+        assert spark_connect.spec.executor.core_request is not None
+        assert spark_connect.spec.executor.core_limit is not None
+        assert spark_connect.spec.executor.core_request.actual_instance == "2"
+        assert spark_connect.spec.executor.core_limit.actual_instance == "2"
         assert spark_connect.spec.executor.memory == "4g"
+        assert spark_connect.spec.server.core_request.actual_instance == "1"
+        assert spark_connect.spec.server.core_limit.actual_instance == "1"
 
     elif test_case.name == "spark connect cr with spark conf":
         assert spark_connect.spec.spark_conf["spark.jars"] == "local:///opt/spark/jars/my.jar"
@@ -700,8 +896,28 @@ def test_build_spark_connect_cr(test_case: TestCase, mock_k8s_backend) -> None:
         assert spark_connect.spec.image == "custom-spark:v1"
 
     elif test_case.name == "spark connect cr with driver resources":
-        assert spark_connect.spec.server.cores == 2
+        assert spark_connect.spec.server.cores is None
+        assert spark_connect.spec.server.core_request is not None
+        assert spark_connect.spec.server.core_limit is not None
+        assert spark_connect.spec.server.core_request.actual_instance == "2"
+        assert spark_connect.spec.server.core_limit.actual_instance == "2"
         assert spark_connect.spec.server.memory == "2g"
+        assert spark_connect.spec.executor.core_request.actual_instance == "1"
+        assert spark_connect.spec.executor.core_limit.actual_instance == "1"
+
+    elif test_case.name == "spark connect cr with fractional driver cpu":
+        assert spark_connect.spec.server.cores is None
+        assert spark_connect.spec.server.core_request is not None
+        assert spark_connect.spec.server.core_limit is not None
+        assert spark_connect.spec.server.core_request.actual_instance == "500m"
+        assert spark_connect.spec.server.core_limit.actual_instance == "500m"
+
+    elif test_case.name == "spark connect cr with fractional executor cpu":
+        assert spark_connect.spec.executor.cores == 1
+        assert spark_connect.spec.executor.core_request is not None
+        assert spark_connect.spec.executor.core_limit is not None
+        assert spark_connect.spec.executor.core_request.actual_instance == "0.5"
+        assert spark_connect.spec.executor.core_limit.actual_instance == "0.5"
 
     elif test_case.name == "spark connect cr with service account":
         assert spark_connect.spec.server.template.spec.service_account_name == "spark-sa"
@@ -709,6 +925,10 @@ def test_build_spark_connect_cr(test_case: TestCase, mock_k8s_backend) -> None:
     elif test_case.name == "spark connect cr with executor config":
         assert spark_connect.spec.executor.instances == 5
         assert spark_connect.spec.executor.cores == 4
+        assert spark_connect.spec.executor.core_request is not None
+        assert spark_connect.spec.executor.core_limit is not None
+        assert spark_connect.spec.executor.core_request.actual_instance == "4"
+        assert spark_connect.spec.executor.core_limit.actual_instance == "4"
         assert spark_connect.spec.executor.memory == "8g"
 
     elif test_case.name == "spark connect cr with app name":
@@ -719,23 +939,77 @@ def test_build_spark_connect_cr(test_case: TestCase, mock_k8s_backend) -> None:
 
     elif test_case.name == "executor config overrides executor resources":
         assert spark_connect.spec.executor.cores == 8
+        assert spark_connect.spec.executor.core_request is not None
+        assert spark_connect.spec.executor.core_limit is not None
+        assert spark_connect.spec.executor.core_request.actual_instance == "8"
+        assert spark_connect.spec.executor.core_limit.actual_instance == "8"
         assert spark_connect.spec.executor.memory == "16g"
 
     elif test_case.name == "kep107 level2 simple mode":
         assert spark_connect.spec.executor.instances == 5
         assert spark_connect.spec.executor.cores == 5
+        assert spark_connect.spec.executor.core_request is not None
+        assert spark_connect.spec.executor.core_limit is not None
+        assert spark_connect.spec.executor.core_request.actual_instance == "5"
+        assert spark_connect.spec.executor.core_limit.actual_instance == "5"
         assert spark_connect.spec.executor.memory == "10g"
 
     elif test_case.name == "kep107 level3 advanced mode":
-        assert spark_connect.spec.server.cores == 4
+        assert spark_connect.spec.server.cores is None
+        assert spark_connect.spec.server.core_request is not None
+        assert spark_connect.spec.server.core_limit is not None
+        assert spark_connect.spec.server.core_request.actual_instance == "4"
+        assert spark_connect.spec.server.core_limit.actual_instance == "4"
         assert spark_connect.spec.server.memory == "8g"
         assert spark_connect.spec.server.template.spec.service_account_name == "spark-driver-prod"
         assert spark_connect.spec.executor.instances == 20
         assert spark_connect.spec.executor.cores == 8
+        assert spark_connect.spec.executor.core_request is not None
+        assert spark_connect.spec.executor.core_limit is not None
+        assert spark_connect.spec.executor.core_request.actual_instance == "8"
+        assert spark_connect.spec.executor.core_limit.actual_instance == "8"
         assert spark_connect.spec.executor.memory == "32g"
 
     elif test_case.name == "spark connect cr with options":
         assert spark_connect.metadata.labels["team"] == "ml"
+
+    elif test_case.name == "spark connect cr with dependencies option":
+        assert spark_connect.spec.deps.jars == ["local:///opt/spark/jars/my-plugin.jar"]
+        assert spark_connect.spec.deps.packages == ["org.postgresql:postgresql:42.7.4"]
+        assert "spark.jars" not in spark_connect.spec.spark_conf
+        assert spark_connect.to_dict()["spec"]["deps"] == {
+            "jars": ["local:///opt/spark/jars/my-plugin.jar"],
+            "packages": ["org.postgresql:postgresql:42.7.4"],
+        }
+
+    elif test_case.name == "spark connect cr without dynamic allocation":
+        assert spark_connect.spec.dynamic_allocation is None
+        assert spark_connect.spec.executor.instances == 5
+
+    elif test_case.name == "spark connect cr with dynamic allocation":
+        assert spark_connect.spec.dynamic_allocation.enabled is True
+        assert spark_connect.spec.dynamic_allocation.max_executors == 20
+        assert spark_connect.spec.dynamic_allocation.min_executors is None
+        assert spark_connect.spec.dynamic_allocation.initial_executors is None
+        assert spark_connect.spec.executor.instances == constants.DEFAULT_NUM_EXECUTORS
+
+    elif test_case.name == "spark connect cr with dynamic allocation min max and initial executors":
+        assert spark_connect.spec.dynamic_allocation.enabled is True
+        assert spark_connect.spec.dynamic_allocation.max_executors == 50
+        assert spark_connect.spec.dynamic_allocation.min_executors == 1
+        assert spark_connect.spec.dynamic_allocation.initial_executors == 2
+        assert spark_connect.spec.dynamic_allocation.shuffle_tracking_enabled is True
+        assert spark_connect.spec.dynamic_allocation.shuffle_tracking_timeout == 60000
+
+    elif test_case.name == "spark connect cr with dynamic allocation keeps num executors":
+        assert spark_connect.spec.dynamic_allocation.enabled is True
+        assert spark_connect.spec.dynamic_allocation.min_executors == 1
+        assert spark_connect.spec.dynamic_allocation.max_executors == 20
+        assert spark_connect.spec.executor.instances == 5
+
+    elif test_case.name == "spark connect cr with dynamic allocation keeps executor num instances":
+        assert spark_connect.spec.dynamic_allocation.enabled is True
+        assert spark_connect.spec.executor.instances == 4
 
     print("test execution complete")
 
@@ -816,6 +1090,19 @@ def test_build_spark_connect_cr(test_case: TestCase, mock_k8s_backend) -> None:
             },
         ),
         TestCase(
+            name="unknown status",
+            expected_status=SUCCESS,
+            config={
+                "metadata": {
+                    "name": "unknown-session",
+                    "namespace": "default",
+                },
+                "status": models.SparkV1alpha1SparkConnectStatus(
+                    state="InvalidOrUnknownState",
+                ),
+            },
+        ),
+        TestCase(
             name="missing name",
             expected_status=FAILED,
             config={
@@ -856,21 +1143,23 @@ def test_get_spark_connect_info_from_cr(
             assert info.service_name == "my-session-svc"
             assert info.creation_timestamp is not None
 
-        elif test_case.name == "provisioning status":
-            assert info.name == "new-session"
-            assert info.namespace == "spark"
+        elif test_case.name == "empty status":
             assert info.state == SparkConnectState.PROVISIONING
+            assert info.driver_pod_name is None
 
         elif test_case.name == "failed status":
             assert info.state == SparkConnectState.FAILED
 
         elif test_case.name == "running status":
-            assert info.state == SparkConnectState.RUNNING
+            assert info.state == common_constants.UNKNOWN
             assert info.service_name == "run-session-svc"
-
-        elif test_case.name == "empty status":
+        elif test_case.name == "provisioning status":
+            assert info.name == "new-session"
+            assert info.namespace == "spark"
             assert info.state == SparkConnectState.PROVISIONING
-            assert info.driver_pod_name is None
+
+        elif test_case.name == "unknown status":
+            assert info.state == common_constants.UNKNOWN
 
     else:
         with pytest.raises(
@@ -961,6 +1250,19 @@ def test_generate_job_name(test_case: TestCase) -> None:
             },
             expected_error=ValueError,
         ),
+        TestCase(
+            name="invalid cpu types",
+            expected_status=FAILED,
+            config={
+                "cases": [
+                    True,
+                    False,
+                    [1],
+                    {"cpu": 1},
+                ],
+            },
+            expected_error=ValueError,
+        ),
     ],
 )
 def test_validate_cpu_value(test_case: TestCase) -> None:
@@ -1019,24 +1321,24 @@ def test_resolve_driver_resources(test_case: TestCase) -> None:
 
     print("Executing test:", test_case.name)
 
-    cores, memory = _resolve_driver_resources(
+    cpu, memory = _resolve_driver_resources(
         test_case.config.get("driver"),
     )
 
     assert test_case.expected_status == SUCCESS
 
     if test_case.name == "default driver resources":
-        assert cores == constants.DEFAULT_DRIVER_CPU
+        assert cpu == str(constants.DEFAULT_DRIVER_CPU)
         assert memory == _memory_kubernetes_to_spark(
             constants.DEFAULT_DRIVER_MEMORY,
         )
 
     elif test_case.name == "custom driver resources":
-        assert cores == 2
+        assert cpu == "2"
         assert memory == "4g"
 
     elif test_case.name == "fractional driver memory":
-        assert cores == 2
+        assert cpu == "2"
         assert memory == "1536m"
 
     print("test execution complete")
@@ -1096,7 +1398,7 @@ def test_resolve_executor_resources(test_case: TestCase) -> None:
 
     print("Executing test:", test_case.name)
 
-    instances, cores, memory = _resolve_executor_resources(
+    instances, cpu, memory = _resolve_executor_resources(
         executor=test_case.config.get("executor"),
         num_executors=test_case.config.get("num_executors"),
         resources_per_executor=test_case.config.get("resources_per_executor"),
@@ -1106,24 +1408,24 @@ def test_resolve_executor_resources(test_case: TestCase) -> None:
 
     if test_case.name == "default executor resources":
         assert instances == constants.DEFAULT_NUM_EXECUTORS
-        assert cores == constants.DEFAULT_EXECUTOR_CPU
+        assert cpu == str(constants.DEFAULT_EXECUTOR_CPU)
         assert memory == _memory_kubernetes_to_spark(
             constants.DEFAULT_EXECUTOR_MEMORY,
         )
 
     elif test_case.name == "simple executor parameters":
         assert instances == 3
-        assert cores == 2
+        assert cpu == "2"
         assert memory == "4g"
 
     elif test_case.name == "executor configuration precedence":
         assert instances == 5
-        assert cores == 8
+        assert cpu == "8"
         assert memory == "16g"
 
     elif test_case.name == "fractional executor memory":
         assert instances == constants.DEFAULT_NUM_EXECUTORS
-        assert cores == 2
+        assert cpu == "2"
         assert memory == "1536m"
 
     print("test execution complete")
@@ -1240,7 +1542,7 @@ def test_read_pod_logs(test_case: TestCase) -> None:
     "test_case",
     [
         TestCase(
-            name="default spark job driver spec",
+            name="default spark job driver spec leaves service account unset",
             expected_status=SUCCESS,
             config={},
         ),
@@ -1255,11 +1557,13 @@ def test_get_spark_job_driver_spec(test_case: TestCase) -> None:
 
     assert test_case.expected_status == SUCCESS
 
-    assert spec.cores == constants.DEFAULT_DRIVER_CPU
+    assert spec.cores is None
+    assert spec.core_request == str(constants.DEFAULT_DRIVER_CPU)
+    assert spec.core_limit == str(constants.DEFAULT_DRIVER_CPU)
     assert spec.memory == _memory_kubernetes_to_spark(
         constants.DEFAULT_DRIVER_MEMORY,
     )
-    assert spec.service_account == constants.DEFAULT_SERVICE_ACCOUNT
+    assert spec.service_account is None
 
     print("test execution complete")
 
@@ -1403,6 +1707,8 @@ def test_get_spark_job_executor_spec(test_case: TestCase) -> None:
 
     assert spec.instances == constants.DEFAULT_NUM_EXECUTORS
     assert spec.cores == constants.DEFAULT_EXECUTOR_CPU
+    assert spec.core_request == str(constants.DEFAULT_EXECUTOR_CPU)
+    assert spec.core_limit == str(constants.DEFAULT_EXECUTOR_CPU)
     assert spec.memory == _memory_kubernetes_to_spark(
         constants.DEFAULT_EXECUTOR_MEMORY,
     )
@@ -1477,6 +1783,50 @@ def test_get_spark_job_executor_spec(test_case: TestCase) -> None:
                 ],
             },
         ),
+        TestCase(
+            name="file job without dynamic allocation",
+            expected_status=SUCCESS,
+            config={
+                "name": "test-job",
+                "namespace": "default",
+                "main_file": "s3://bucket/job.py",
+                "num_executors": 3,
+            },
+        ),
+        TestCase(
+            name="file job with dynamic allocation",
+            expected_status=SUCCESS,
+            config={
+                "name": "test-job",
+                "namespace": "default",
+                "main_file": "s3://bucket/job.py",
+                "num_executors": 3,
+                "options": [
+                    DynamicAllocation(
+                        max_executors=20,
+                        min_executors=1,
+                        initial_executors=2,
+                        shuffle_tracking_enabled=True,
+                        shuffle_tracking_timeout=60000,
+                    ),
+                ],
+            },
+        ),
+        TestCase(
+            name="file job with num executors greater than max executors",
+            expected_status=FAILED,
+            expected_error=ValueError,
+            expected_output=r"Executor instances \(5\) cannot be greater than max_executors \(3\)",
+            config={
+                "name": "test-job",
+                "namespace": "default",
+                "main_file": "s3://bucket/job.py",
+                "num_executors": 5,
+                "options": [
+                    DynamicAllocation(max_executors=3),
+                ],
+            },
+        ),
     ],
 )
 def test_get_spark_application_cr_from_file_job(test_case: TestCase, mock_k8s_backend) -> None:
@@ -1484,17 +1834,29 @@ def test_get_spark_application_cr_from_file_job(test_case: TestCase, mock_k8s_ba
 
     print("Executing test:", test_case.name)
 
-    app = get_spark_application_cr_from_file_job(
-        name=test_case.config["name"],
-        namespace=test_case.config["namespace"],
-        main_file=test_case.config["main_file"],
-        arguments=test_case.config.get("arguments"),
-        num_executors=test_case.config.get("num_executors"),
-        resources_per_executor=test_case.config.get("resources_per_executor"),
-        options=test_case.config.get("options"),
-        backend=mock_k8s_backend,
-        spark_conf=test_case.config.get("spark_conf"),
-    )
+    kwargs = {
+        "name": test_case.config["name"],
+        "namespace": test_case.config["namespace"],
+        "main_file": test_case.config["main_file"],
+        "arguments": test_case.config.get("arguments"),
+        "num_executors": test_case.config.get("num_executors"),
+        "resources_per_executor": test_case.config.get("resources_per_executor"),
+        "options": test_case.config.get("options"),
+        "backend": mock_k8s_backend,
+        "spark_conf": test_case.config.get("spark_conf"),
+    }
+
+    if test_case.expected_status == FAILED:
+        with pytest.raises(
+            test_case.expected_error,
+            match=test_case.expected_output,
+        ):
+            get_spark_application_cr_from_file_job(**kwargs)
+
+        print("test execution complete")
+        return
+
+    app = get_spark_application_cr_from_file_job(**kwargs)
     assert test_case.expected_status == SUCCESS
 
     assert app.metadata.name == test_case.config["name"]
@@ -1503,7 +1865,9 @@ def test_get_spark_application_cr_from_file_job(test_case: TestCase, mock_k8s_ba
     if test_case.name == "minimal file job":
         assert app.spec.main_application_file == test_case.config["main_file"]
 
-        assert app.spec.driver.cores == constants.DEFAULT_DRIVER_CPU
+        assert app.spec.driver.cores is None
+        assert app.spec.driver.core_request == str(constants.DEFAULT_DRIVER_CPU)
+        assert app.spec.driver.core_limit == str(constants.DEFAULT_DRIVER_CPU)
         assert app.spec.driver.memory == _memory_kubernetes_to_spark(
             constants.DEFAULT_DRIVER_MEMORY,
         )
@@ -1514,6 +1878,8 @@ def test_get_spark_application_cr_from_file_job(test_case: TestCase, mock_k8s_ba
     elif test_case.name == "file job with executor configuration":
         assert app.spec.executor.instances == 3
         assert app.spec.executor.cores == 2
+        assert app.spec.executor.core_request == "2"
+        assert app.spec.executor.core_limit == "2"
         assert app.spec.executor.memory == "4g"
 
     elif test_case.name == "build spark application with options":
@@ -1521,6 +1887,19 @@ def test_get_spark_application_cr_from_file_job(test_case: TestCase, mock_k8s_ba
 
     elif test_case.name == "file job with spark conf":
         assert app.spec.spark_conf == test_case.config["spark_conf"]
+
+    elif test_case.name == "file job without dynamic allocation":
+        assert app.spec.dynamic_allocation is None
+        assert app.spec.executor.instances == 3
+
+    elif test_case.name == "file job with dynamic allocation":
+        assert app.spec.dynamic_allocation.enabled is True
+        assert app.spec.dynamic_allocation.max_executors == 20
+        assert app.spec.dynamic_allocation.min_executors == 1
+        assert app.spec.dynamic_allocation.initial_executors == 2
+        assert app.spec.dynamic_allocation.shuffle_tracking_enabled is True
+        assert app.spec.dynamic_allocation.shuffle_tracking_timeout == 60000
+        assert app.spec.executor.instances == 3
 
     print("test execution complete")
 
@@ -1646,6 +2025,8 @@ def test_get_spark_application_cr_from_func_job(
     elif test_case.name == "function job with executor configuration":
         assert app.spec.executor.instances == 3
         assert app.spec.executor.cores == 2
+        assert app.spec.executor.core_request == "2"
+        assert app.spec.executor.core_limit == "2"
         assert app.spec.executor.memory == "4g"
 
     elif test_case.name == "build spark application from function with options":

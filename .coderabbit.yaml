@@ -11,3 +11,25 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
+
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+language: en-US
+
+knowledge_base:
+  code_guidelines:
+    enabled: true
+    filePatterns:
+      - ".github/copilot-instructions.md"
+      - "AGENTS.md"
+
+reviews:
+  auto_review:
+    labels:
+      - "!do-not-merge/work-in-progress"
+      - "!do-not-merge/hold"
+
+  path_filters:
+    # Lock files.
+    - "!**/uv.lock"
+    # Release changelogs.
+    - "!CHANGELOG/**"
