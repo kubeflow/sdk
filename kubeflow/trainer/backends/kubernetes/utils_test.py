@@ -1421,6 +1421,23 @@ def _make_ca_file() -> str:
             expected_output={"result": True, "post_count": 2},
         ),
         TestCase(
+            name="terminal report is never throttled",
+            expected_status=SUCCESS,
+            config={"progress_percent": 100, "pre_send_progress": 90},
+            expected_output={
+                "result": True,
+                "post_called": True,
+                "post_count": 2,
+                "progress": 100,
+            },
+        ),
+        TestCase(
+            name="throttle still applies after a terminal report",
+            expected_status=SUCCESS,
+            config={"progress_percent": 10, "pre_send_progress": 100},
+            expected_output={"result": False, "post_count": 1},
+        ),
+        TestCase(
             name="token cache hit avoids re-read",
             expected_status=SUCCESS,
             config={"test_token_cache_hit": True},
