@@ -32,7 +32,10 @@ echo "Deploying SeaweedFS in namespace '${NAMESPACE}'..." >&2
 kubectl apply -n "${NAMESPACE}" -f "${MANIFEST_FILE}" >&2
 
 echo "Waiting for SeaweedFS deployment to become ready..." >&2
-kubectl rollout status deployment/seaweedfs -n "${NAMESPACE}" --timeout=300s >&2 || (kubectl describe pod -l app=seaweedfs -n "${NAMESPACE}" >&2; exit 1)
+kubectl rollout status deployment/seaweedfs -n "${NAMESPACE}" --timeout=300s >&2 || (
+  kubectl describe pod -l app=seaweedfs -n "${NAMESPACE}" >&2
+  exit 1
+)
 
 echo "Configuring SeaweedFS user via admin shell..." >&2
 kubectl -n "${NAMESPACE}" exec deploy/seaweedfs -- sh -c "

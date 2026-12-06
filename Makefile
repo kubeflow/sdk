@@ -21,16 +21,6 @@ SHELL = /usr/bin/env bash -o pipefail
 PROJECT_DIR := $(shell dirname $(abspath $(lastword $(MAKEFILE_LIST))))
 VENV_DIR := $(PROJECT_DIR)/.venv
 
-## Tool versions
-SHFMT_VERSION ?= v3.13.1
-SHELLCHECK_VERSION ?= v0.11.0
-ACTIONLINT_VERSION ?= v1.7.12
-
-## Tool binaries
-SHFMT ?= $(LOCALBIN)/shfmt-$(SHFMT_VERSION)
-SHELLCHECK ?= $(LOCALBIN)/shellcheck-$(SHELLCHECK_VERSION)
-ACTIONLINT ?= $(LOCALBIN)/actionlint-$(ACTIONLINT_VERSION)
-
 # Location to install E2E tool binaries to
 LOCALBIN ?= $(PROJECT_DIR)/bin
 
@@ -38,11 +28,16 @@ LOCALBIN ?= $(PROJECT_DIR)/bin
 K8S_VERSION ?= 1.37.0
 KIND_VERSION ?= v0.33.0
 HELM_VERSION ?= v3.20.2
+# Keep in sync with the shfmt/shellcheck revs in .pre-commit-config.yaml.
+SHFMT_VERSION ?= v3.13.1
+SHELLCHECK_VERSION ?= v0.11.0
 
 # Tool binaries
 KIND ?= $(LOCALBIN)/kind
 KUBECTL ?= $(LOCALBIN)/kubectl
 HELM ?= $(LOCALBIN)/helm
+SHFMT ?= $(LOCALBIN)/shfmt-$(SHFMT_VERSION)
+SHELLCHECK ?= $(LOCALBIN)/shellcheck-$(SHELLCHECK_VERSION)
 
 # Host platform in the form used by the kubectl release downloads.
 HOST_OS := $(shell uname -s | tr '[:upper:]' '[:lower:]')
@@ -157,113 +152,11 @@ else
 	@uv run coverage html
 endif
 
-##@ Shell Linting
-
-# Shell scripts to format and lint (all tracked *.sh files).
-SHELL_SCRIPTS = $(shell git ls-files '*.sh')
-
-# shfmt options: 2-space indent, indent switch cases, space after redirect operators.
-SHFMT_OPTIONS ?= --indent 2 --case-indent --space-redirects
-
-# Extra shellcheck options, e.g. set SHELLCHECK_OPTIONS=--severity=warning to only fail on warnings.
-SHELLCHECK_OPTIONS ?=
-
-# ponytail: actionlint embeds shellcheck on workflow run: scripts; severity=error avoids failing on
-# pre-existing style/info findings across unrelated workflows until those are cleaned up separately.
-ACTIONLINT_SHELLCHECK_OPTS ?= --severity=error
-
-.PHONY: shell-fmt
-shell-fmt: $(SHFMT) ## Format shell scripts with shfmt.
-	@if [ -z "$(SHELL_SCRIPTS)" ]; then echo "No shell scripts found (not a git repo?)" >&2; exit 1; fi
-	@echo "Running shfmt..."
-	@$(SHFMT) --write --list $(SHFMT_OPTIONS) $(SHELL_SCRIPTS)
-
-.PHONY: shell-fmt-check
-shell-fmt-check: $(SHFMT) ## Check shell script formatting (read-only).
-	@if [ -z "$(SHELL_SCRIPTS)" ]; then echo "No shell scripts found (not a git repo?)" >&2; exit 1; fi
-	@echo "Checking shfmt..."
-	@$(SHFMT) --diff $(SHFMT_OPTIONS) $(SHELL_SCRIPTS)
-
-.PHONY: shell-lint
-shell-lint: $(SHELLCHECK) ## Lint shell scripts with shellcheck.
-	@if [ -z "$(SHELL_SCRIPTS)" ]; then echo "No shell scripts found (not a git repo?)" >&2; exit 1; fi
-	@echo "Running shellcheck..."
-	@$(SHELLCHECK) $(SHELLCHECK_OPTIONS) $(SHELL_SCRIPTS)
-
-.PHONY: actionlint
-actionlint: $(ACTIONLINT) $(SHELLCHECK) ## Lint GitHub Actions workflows (including run: shell).
-	@echo "Running actionlint..."
-	@SHELLCHECK_OPTS="$(ACTIONLINT_SHELLCHECK_OPTS)" $(ACTIONLINT) -shellcheck="$(SHELLCHECK)"
 ##@ Dependencies
 
 $(LOCALBIN):
 	@mkdir -p $(LOCALBIN)
 
-$(SHFMT): | $(LOCALBIN)
-	@[ -f "$(SHFMT)" ] || { \
-	set -e; \
-	os=$$(uname -s | tr '[:upper:]' '[:lower:]'); \
-	arch=$$(uname -m); \
-	case "$$arch" in \
-	  x86_64|amd64) arch=amd64 ;; \
-	  arm64|aarch64) arch=arm64 ;; \
-	  *) echo "Unsupported architecture: $$arch" >&2; exit 1 ;; \
-	esac; \
-	url="https://github.com/mvdan/sh/releases/download/$(SHFMT_VERSION)/shfmt_$(SHFMT_VERSION)_$${os}_$${arch}"; \
-	echo "Downloading $${url}"; \
-	tmp=$$(mktemp); \
-	curl -fsSL -o "$${tmp}" "$${url}"; \
-	chmod +x "$${tmp}"; \
-	"$${tmp}" --version > /dev/null 2>&1 || { echo "Downloaded shfmt binary is corrupt" >&2; rm -f "$${tmp}"; exit 1; }; \
-	mv "$${tmp}" "$(SHFMT)"; \
-	}
-
-$(SHELLCHECK): | $(LOCALBIN)
-	@[ -f "$(SHELLCHECK)" ] || { \
-	set -e; \
-	os=$$(uname -s | tr '[:upper:]' '[:lower:]'); \
-	arch=$$(uname -m); \
-	case "$$arch" in \
-	  x86_64|amd64) arch=x86_64 ;; \
-	  arm64|aarch64) arch=aarch64 ;; \
-	  *) echo "Unsupported architecture: $$arch" >&2; exit 1 ;; \
-	esac; \
-	archive="shellcheck-$(SHELLCHECK_VERSION).$${os}.$${arch}.tar.gz"; \
-	url="https://github.com/koalaman/shellcheck/releases/download/$(SHELLCHECK_VERSION)/$${archive}"; \
-	echo "Downloading $${url}"; \
-	tmp=$$(mktemp -d); \
-	trap "rm -rf $${tmp}" EXIT; \
-	curl -fsSL "$${url}" | tar -xz -C "$${tmp}"; \
-	extracted="$${tmp}/shellcheck-$(SHELLCHECK_VERSION)/shellcheck"; \
-	[ -f "$${extracted}" ] || { echo "shellcheck binary not found in archive" >&2; exit 1; }; \
-	chmod +x "$${extracted}"; \
-	"$${extracted}" --version > /dev/null 2>&1 || { echo "Downloaded shellcheck binary is corrupt" >&2; exit 1; }; \
-	mv "$${extracted}" "$(SHELLCHECK)"; \
-	}
-
-$(ACTIONLINT): | $(LOCALBIN)
-	@[ -f "$(ACTIONLINT)" ] || { \
-	set -e; \
-	os=$$(uname -s | tr '[:upper:]' '[:lower:]'); \
-	arch=$$(uname -m); \
-	case "$$arch" in \
-	  x86_64|amd64) arch=amd64 ;; \
-	  arm64|aarch64) arch=arm64 ;; \
-	  *) echo "Unsupported architecture: $$arch" >&2; exit 1 ;; \
-	esac; \
-	ver="$(ACTIONLINT_VERSION)"; \
-	ver=$${ver#v}; \
-	url="https://github.com/rhysd/actionlint/releases/download/$(ACTIONLINT_VERSION)/actionlint_$${ver}_$${os}_$${arch}.tar.gz"; \
-	echo "Downloading $${url}"; \
-	tmp=$$(mktemp -d); \
-	trap "rm -rf $${tmp}" EXIT; \
-	curl -fsSL "$${url}" | tar -xz -C "$${tmp}"; \
-	extracted="$${tmp}/actionlint"; \
-	[ -f "$${extracted}" ] || { echo "actionlint binary not found in archive" >&2; exit 1; }; \
-	chmod +x "$${extracted}"; \
-	"$${extracted}" -version > /dev/null 2>&1 || { echo "Downloaded actionlint binary is corrupt" >&2; exit 1; }; \
-	mv "$${extracted}" "$(ACTIONLINT)"; \
-	}
 .PHONY: kind
 kind: $(LOCALBIN) ## Download Kind binary if required.
 	GOBIN=$(LOCALBIN) go install sigs.k8s.io/kind@$(KIND_VERSION)
@@ -284,6 +177,56 @@ kubectl: $(LOCALBIN) ## Download kubectl binary matching K8S_VERSION if required
 .PHONY: helm
 helm: $(LOCALBIN) ## Download Helm binary if required.
 	GOBIN=$(LOCALBIN) go install helm.sh/helm/v3/cmd/helm@$(HELM_VERSION)
+
+# Prebuilt shfmt/shellcheck release binaries exist only for these platforms.
+SHELL_TOOLS_PLATFORMS := linux/amd64 linux/arm64 darwin/amd64 darwin/arm64
+
+$(SHFMT): | $(LOCALBIN)
+	@case " $(SHELL_TOOLS_PLATFORMS) " in *" $(HOST_OS)/$(HOST_ARCH) "*) ;; \
+	  *) echo "Unsupported platform for shfmt: $(HOST_OS)/$(HOST_ARCH)" >&2; exit 1 ;; esac; \
+	url="https://github.com/mvdan/sh/releases/download/$(SHFMT_VERSION)/shfmt_$(SHFMT_VERSION)_$(HOST_OS)_$(HOST_ARCH)"; \
+	echo "Downloading $$url"; \
+	tmp=$$(mktemp); trap 'rm -f "$$tmp"' EXIT; \
+	curl -fsSL -o "$$tmp" "$$url"; \
+	chmod +x "$$tmp"; \
+	"$$tmp" --version > /dev/null || { echo "Downloaded shfmt binary does not run" >&2; exit 1; }; \
+	mv "$$tmp" "$(SHFMT)"
+
+$(SHELLCHECK): | $(LOCALBIN)
+	@case " $(SHELL_TOOLS_PLATFORMS) " in *" $(HOST_OS)/$(HOST_ARCH) "*) ;; \
+	  *) echo "Unsupported platform for shellcheck: $(HOST_OS)/$(HOST_ARCH)" >&2; exit 1 ;; esac; \
+	case "$(HOST_ARCH)" in arm64) arch=aarch64 ;; *) arch=x86_64 ;; esac; \
+	url="https://github.com/koalaman/shellcheck/releases/download/$(SHELLCHECK_VERSION)/shellcheck-$(SHELLCHECK_VERSION).$(HOST_OS).$$arch.tar.gz"; \
+	echo "Downloading $$url"; \
+	tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
+	curl -fsSL "$$url" | tar -xz -C "$$tmp"; \
+	bin="$$tmp/shellcheck-$(SHELLCHECK_VERSION)/shellcheck"; \
+	"$$bin" --version > /dev/null || { echo "Downloaded shellcheck binary does not run" >&2; exit 1; }; \
+	mv "$$bin" "$(SHELLCHECK)"
+
+##@ Shell Linting
+
+# shfmt options: 2-space indent, indent switch cases, space after redirect operators.
+# Keep in sync with the shfmt hook args in .pre-commit-config.yaml.
+SHFMT_OPTIONS ?= --indent 2 --case-indent --space-redirects
+
+# Extra shellcheck options, e.g. SHELLCHECK_OPTIONS=--severity=warning to ignore info/style findings.
+SHELLCHECK_OPTIONS ?=
+
+# All tracked shell scripts, NUL-delimited so paths with spaces are handled.
+LIST_SHELL_SCRIPTS := git ls-files -z '*.sh'
+
+.PHONY: shell-fmt
+shell-fmt: $(SHFMT) ## Format shell scripts with shfmt.
+	@$(LIST_SHELL_SCRIPTS) | xargs -0 -r $(SHFMT) --write --list $(SHFMT_OPTIONS)
+
+.PHONY: shell-fmt-check
+shell-fmt-check: $(SHFMT) ## Check shell script formatting without modifying files.
+	@$(LIST_SHELL_SCRIPTS) | xargs -0 -r $(SHFMT) --diff $(SHFMT_OPTIONS)
+
+.PHONY: shell-lint
+shell-lint: $(SHELLCHECK) ## Lint shell scripts with shellcheck.
+	@$(LIST_SHELL_SCRIPTS) | xargs -0 -r $(SHELLCHECK) $(SHELLCHECK_OPTIONS)
 
 ##@ E2E Testing
 

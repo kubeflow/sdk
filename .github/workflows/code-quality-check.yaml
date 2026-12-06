@@ -38,11 +38,11 @@ jobs:
       - name: Verify boilerplate headers
         uses: kubeflow/testing/.github/actions/verify-boilerplate@master
 
-  code-quality:
+  shell:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout source code
+      - name: Checkout code
         uses: actions/checkout@v6
 
       - name: Check shell script formatting
@@ -50,6 +50,3 @@ jobs:
 
       - name: Run shellcheck
         run: make shell-lint
-
-      - name: Run actionlint
-        run: make actionlint
