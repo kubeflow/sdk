@@ -37,7 +37,7 @@ def sum_ids(server_url: str, row_count: int) -> int:
 
     spark = SparkClient().connect(base_url=server_url)
     try:
-        return spark.range(row_count).groupBy().sum("id").first()[0]
+        return spark.range(row_count).groupBy().sum("id").collect()[0][0]
     finally:
         spark.stop()
 
