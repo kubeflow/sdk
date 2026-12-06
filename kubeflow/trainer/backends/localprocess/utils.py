@@ -17,6 +17,7 @@ import inspect
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 from string import Template
 import sys
@@ -303,7 +304,7 @@ def get_local_train_job_script(
     cleanup_script = get_cleanup_venv_script(cleanup_venv=cleanup_venv, venv_dir=venv_dir)
 
     mapping = {
-        "OS_PYTHON_BIN": python_bin,
+        "OS_PYTHON_BIN": shlex.quote(python_bin),
         "PYENV_LOCATION": venv_dir,
         "DEPENDENCIES_SCRIPT": dependency_script,
         "ENTRYPOINT": entrypoint,

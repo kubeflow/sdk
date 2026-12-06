@@ -48,6 +48,15 @@ def dummy_training_function():
             expected_output="/sdk/.venv/bin/python",
         ),
         TestCase(
+            name="interpreter path with a space is shell-quoted",
+            expected_status=SUCCESS,
+            config={
+                "sys_executable": "/Users/John Doe/sdk/.venv/bin/python",
+                "path": {"python": "/usr/bin/python"},
+            },
+            expected_output="'/Users/John Doe/sdk/.venv/bin/python'",
+        ),
+        TestCase(
             name="fall back to python on PATH when the interpreter is unknown",
             expected_status=SUCCESS,
             config={
