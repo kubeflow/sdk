@@ -28,11 +28,9 @@ import kubeflow.trainer.backends.kubernetes.utils as utils
 from kubeflow.trainer.constants import constants
 from kubeflow.trainer.types import types
 
-MPI_FUNCTION_FILE = os.path.join(constants.DEFAULT_MPI_USER_HOME, "utils_test.py")
-MPI_INSTALLATION_LOG_FILE = os.path.join(
-    constants.DEFAULT_MPI_USER_HOME,
-    "pip_install.log",
-)
+# Container paths are POSIX regardless of the client platform, matching utils.py.
+MPI_FUNCTION_FILE = f"{constants.DEFAULT_MPI_USER_HOME}/utils_test.py"
+MPI_INSTALLATION_LOG_FILE = f"{constants.DEFAULT_MPI_USER_HOME}/pip_install.log"
 NON_MPI_IMPORT_PATH_PRELUDE = constants.PYTHON_IMPORT_PATH_PRELUDE
 
 # --------------------------
