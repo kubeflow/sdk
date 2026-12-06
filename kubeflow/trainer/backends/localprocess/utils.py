@@ -228,11 +228,10 @@ def get_command_using_train_func(
     if train_func_parameters is None:
         func_code = f"{func_code}\n{train_func.__name__}()\n"
     else:
-        func_code = f"{func_code}\n{train_func.__name__}({train_func_parameters})\n"
+        func_code = f"{func_code}\n{train_func.__name__}(**{train_func_parameters})\n"
 
     with open(func_file, "w") as f:
         f.write(func_code)
-    f.close()
 
     t = Template(local_exec_constants.LOCAL_EXEC_ENTRYPOINT)
     mapping = {
@@ -278,7 +277,7 @@ def get_local_train_job_script(
     if isinstance(runtime.trainer, LocalRuntimeTrainer):
         runtime_trainer: LocalRuntimeTrainer = runtime.trainer
     else:
-        raise ValueError("Invalid Runtime Trainer type: {type(runtime.trainer)}")
+        raise ValueError(f"Invalid Runtime Trainer type: {type(runtime.trainer)}")
     dependency_script = "\n"
     if trainer.packages_to_install:
         dependency_script = get_dependencies_command(
