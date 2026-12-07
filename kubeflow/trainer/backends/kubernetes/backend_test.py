@@ -1972,18 +1972,30 @@ def test_get_job_events(kubernetes_backend, test_case):
 class MockWSClient:
     """Simulate the kubernetes.stream.WSClient returned by exec-based streaming."""
 
-    def __init__(self, stdout: str = "", stderr: str = "", returncode: int | None = 0):
+    def __init__(
+        self,
+        stdout: str = "",
+        stderr: str = "",
+        returncode: int | None = 0,
+        run_forever_error: Exception | None = None,
+    ):
         self._stdout = stdout
         self._stderr = stderr
         self._returncode = returncode
+        self._run_forever_error = run_forever_error
+        self.closed = False
+        self.read_channels: list[str] = []
 
     def run_forever(self, timeout=None):
-        pass
+        if self._run_forever_error is not None:
+            raise self._run_forever_error
 
-    def read_stdout(self) -> str:
+    def read_stdout(self, timeout=None) -> str:
+        self.read_channels.append("stdout")
         return self._stdout
 
-    def read_stderr(self) -> str:
+    def read_stderr(self, timeout=None) -> str:
+        self.read_channels.append("stderr")
         return self._stderr
 
     @property
@@ -1991,7 +2003,7 @@ class MockWSClient:
         return self._returncode
 
     def close(self):
-        pass
+        self.closed = True
 
 
 GPU_CSV_ROW_0 = "0, GPU-12345, NVIDIA A100, 40, 50, 20, 40000, 2000, 150, P0"
@@ -2195,4 +2207,41 @@ def test_get_gpu_status(
             assert status == test_case.expected_output
         except Exception as e:
             assert type(e) is test_case.expected_error
+
+    # The exec request must name the training container, otherwise the API server
+    # rejects it for pods that also run sidecar containers.
+    assert mock_stream.call_args.kwargs["container"] == constants.NODE
     print("test execution complete")
+
+
+def test_get_gpu_status_checks_timeout_before_reading_channels(kubernetes_backend):
+    """A timed out exec reports TimeoutError without blocking on channel reads."""
+    kubernetes_backend.get_job = Mock(
+        return_value=get_train_job_data_type(TORCH_RUNTIME, BASIC_TRAIN_JOB_NAME)
+    )
+    ws = MockWSClient(returncode=None)
+
+    with (
+        patch("kubeflow.trainer.backends.kubernetes.backend.stream", new=Mock(return_value=ws)),
+        pytest.raises(TimeoutError),
+    ):
+        kubernetes_backend.get_gpu_status(name=BASIC_TRAIN_JOB_NAME)
+
+    assert ws.read_channels == []
+    assert ws.closed
+
+
+def test_get_gpu_status_closes_exec_stream_on_error(kubernetes_backend):
+    """The exec stream is closed even when streaming raises."""
+    kubernetes_backend.get_job = Mock(
+        return_value=get_train_job_data_type(TORCH_RUNTIME, BASIC_TRAIN_JOB_NAME)
+    )
+    ws = MockWSClient(run_forever_error=RuntimeError("stream failed"))
+
+    with (
+        patch("kubeflow.trainer.backends.kubernetes.backend.stream", new=Mock(return_value=ws)),
+        pytest.raises(RuntimeError),
+    ):
+        kubernetes_backend.get_gpu_status(name=BASIC_TRAIN_JOB_NAME)
+
+    assert ws.closed

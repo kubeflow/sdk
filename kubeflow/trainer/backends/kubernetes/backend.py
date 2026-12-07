@@ -345,6 +345,7 @@ class KubernetesBackend(RuntimeBackend):
                 self.core_api.connect_get_namespaced_pod_exec,
                 pod_name,
                 self.namespace,
+                container=constants.NODE,
                 command=command,
                 stdin=False,
                 stdout=True,
@@ -358,14 +359,19 @@ class KubernetesBackend(RuntimeBackend):
                 f"Failed to exec {constants.TRAINJOB_KIND} {command[0]} in pod {pod_name}"
             ) from e
 
-        ws.run_forever(timeout=common_constants.DEFAULT_TIMEOUT)
-        stdout, stderr = ws.read_stdout(), ws.read_stderr()
-        returncode = ws.returncode
-        ws.close()
-
-        if returncode is None:
-            raise TimeoutError(f"Timeout to run {command[0]} in pod {self.namespace}/{pod_name}")
-        return stdout, stderr, returncode
+        try:
+            ws.run_forever(timeout=common_constants.DEFAULT_TIMEOUT)
+            # Check for a timeout before reading the channels: when the command
+            # is still running, a channel read with the default timeout blocks
+            # until data arrives, so the timeout would never be reported.
+            returncode = ws.returncode
+            if returncode is None:
+                raise TimeoutError(
+                    f"Timeout to run {command[0]} in pod {self.namespace}/{pod_name}"
+                )
+            return ws.read_stdout(timeout=0), ws.read_stderr(timeout=0), returncode
+        finally:
+            ws.close()
 
     def __parse_gpu_status(self, stdout: str, node_name: str) -> list[dict[str, str]]:
         """Parse nvidia-smi CSV output into a list of GPU status dicts."""
