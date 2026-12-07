@@ -1202,6 +1202,8 @@ def test_wait_for_job_status_honors_deadline_and_monotonic_clock(container_backe
     """Test wait_for_job_status uses monotonic clock and checks at the exact deadline."""
     import time
 
+    # Avoid network calls to the default GitHub runtime source in unit tests.
+    container_backend.cfg.runtime_source.sources = []
     trainer = types.CustomTrainer(func=simple_train_func, num_nodes=1)
     runtime = container_backend.get_runtime(constants.DEFAULT_TRAINING_RUNTIME)
     job_name = container_backend.train(runtime=runtime, trainer=trainer)
