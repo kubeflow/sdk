@@ -949,8 +949,6 @@ def test_wait_for_job_status(container_backend, test_case):
             )
 
         elif test_case.name == "unknown node blocks complete":
-            # node-0 finishes successfully, node-1 sits in a state that maps to
-            # Unknown. The job must not be reported Complete on node-0 alone.
             node_0, node_1 = container_backend._adapter.containers_created[:2]
             container_backend._adapter.set_container_status(node_0["id"], "exited", 0)
             container_backend._adapter.set_container_status(node_1["id"], "paused")
