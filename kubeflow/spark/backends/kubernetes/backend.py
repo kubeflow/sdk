@@ -428,20 +428,25 @@ class KubernetesBackend(RuntimeBackend):
         Args:
             host: Hostname or IP address of the Spark Connect server.
             port: TCP port of the Spark Connect server.
-            timeout_sec: Maximum time in seconds to wait.
+            timeout_sec: Maximum time in seconds for connection attempts and retry sleeps.
             interval_sec: Time in seconds between connection attempts.
 
         Returns:
             True if the server becomes reachable before the timeout, otherwise False.
         """
         deadline = time.monotonic() + timeout_sec
-        while time.monotonic() < deadline:
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return False
             try:
-                with socket.create_connection((host, port), timeout=2):
+                with socket.create_connection((host, port), timeout=min(2.0, remaining)):
                     return True
             except OSError:
-                time.sleep(interval_sec)
-        return False
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return False
+                time.sleep(min(interval_sec, remaining))
 
     def get_connect_url(
         self, info: SparkConnectInfo, local_port: int | None = None
