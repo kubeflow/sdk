@@ -17,6 +17,7 @@ For the full documentation, see [Interactive Sessions](https://sdk.kubeflow.org/
 - **spark_advanced_options.ipynb** - Advanced configuration with Driver/Executor objects
 - **demo_existing_sparkconnect.ipynb** - Create, inspect, list, read logs from, and delete SparkConnect sessions
 - **connect_existing_session.ipynb** - Connect to an existing Spark Connect session through `base_url`
+- **iceberg_seaweedfs.ipynb** - Read and write Iceberg tables in the shared SeaweedFS object store (experimental with Spark 4.2)
 
 ### Batch Jobs
 
@@ -61,6 +62,23 @@ Interactive session examples use `SparkClient` and `connect()`:
 - `delete_session()` - Delete a Spark Connect session when you are done with it
 
 See the [Spark SDK API reference](https://sdk.kubeflow.org/en/latest/spark/api.html) for the current API surface.
+
+### Iceberg with SeaweedFS
+
+`iceberg_seaweedfs.ipynb` uses the shared E2E object-store fixture and a Hadoop Iceberg
+catalog, so it does not need a separate REST catalog. Set up the Kind cluster and create
+the `e2e` bucket before running the notebook:
+
+```bash
+E2E_OBJECT_STORE=seaweedfs E2E_S3_BUCKETS=e2e make test-e2e-setup-cluster
+uv run papermill examples/spark/iceberg_seaweedfs.ipynb /tmp/iceberg_seaweedfs.ipynb
+```
+
+The notebook accepts `S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET`, and `S3_SECRET_NAME`
+Papermill parameters. The current SDK uses Spark 4.2.1, while Iceberg 1.12.0 publishes
+a Spark 4.1 runtime as its newest artifact. This example uses that artifact on Spark 4.2.1
+as an experimental combination; it needs an end-to-end run before it can be considered
+verified. The cluster must also be able to reach Maven Central to resolve the JARs.
 
 ## Batch Job APIs
 
