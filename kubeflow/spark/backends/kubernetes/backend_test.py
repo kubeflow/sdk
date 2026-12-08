@@ -930,6 +930,59 @@ def test_create_and_connect(kubernetes_backend, test_case):
     print("test execution complete")
 
 
+def _fake_spark_session() -> MagicMock:
+    """Mimic SparkSession.builder: getOrCreate() reuses the process's session, create() doesn't."""
+    sessions: dict[str, MagicMock] = {}
+
+    def remote(url: str) -> MagicMock:
+        builder = MagicMock()
+        builder.create.side_effect = lambda: MagicMock(url=url)
+        builder.getOrCreate.side_effect = lambda: sessions.setdefault("active", MagicMock(url=url))
+        return builder
+
+    fake = MagicMock()
+    fake.builder.remote.side_effect = remote
+    return fake
+
+
+@pytest.mark.parametrize(
+    "test_case",
+    [
+        TestCase(
+            name="one session",
+            expected_status=SUCCESS,
+            config={"service_names": ["session-a-server"]},
+        ),
+        TestCase(
+            name="second session in the same process",
+            expected_status=SUCCESS,
+            config={"service_names": ["session-a-server", "session-b-server"]},
+        ),
+    ],
+)
+def test_connect_returns_session_for_each_url(kubernetes_backend, monkeypatch, test_case):
+    """Test that connect() returns a session for the requested server every time."""
+    print("Executing test:", test_case.name)
+    monkeypatch.setenv("KUBERNETES_SERVICE_HOST", "10.0.0.1")
+
+    with patch(
+        "kubeflow.spark.backends.kubernetes.backend.SparkSession",
+        _fake_spark_session(),
+    ):
+        for service_name in test_case.config["service_names"]:
+            info = SparkConnectInfo(
+                name=service_name.removesuffix("-server"),
+                namespace=DEFAULT_NAMESPACE,
+                state=SparkConnectState.READY,
+                service_name=service_name,
+            )
+            session = kubernetes_backend.connect(info, grpc_ready_delay=0)
+            assert session.url == (
+                f"sc://{service_name}.{DEFAULT_NAMESPACE}.svc:{constants.SPARK_CONNECT_PORT}"
+            )
+    print("test execution complete")
+
+
 @pytest.mark.parametrize(
     "test_case",
     [
