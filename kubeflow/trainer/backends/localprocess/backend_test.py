@@ -474,6 +474,52 @@ def test_wait_for_job_status(local_backend, test_case):
             local_backend.wait_for_job_status(**test_case.config)
 
 
+def test_wait_for_job_status_failed_job(local_backend, mock_train_environment):
+    """Test wait_for_job_status raises RuntimeError on Failed unless expected."""
+    from datetime import datetime
+    from unittest.mock import patch
+
+    from kubeflow.trainer.backends.localprocess.types import LocalBackendJobs
+
+    job_name = "failed-job"
+    runtime = types.Runtime(
+        name=TORCH_RUNTIME,
+        trainer=types.RuntimeTrainer(
+            trainer_type=types.TrainerType.CUSTOM_TRAINER,
+            framework="torch",
+            image=LOCAL_RUNTIME_IMAGE,
+        ),
+        kind=types.RuntimeKind.TRAINING_RUNTIME,
+    )
+    local_backend._LocalProcessBackend__local_jobs.append(
+        LocalBackendJobs(name=job_name, steps=[], runtime=runtime)
+    )
+    failed_trainjob = types.TrainJob(
+        name=job_name,
+        creation_timestamp=datetime.now(),
+        runtime=runtime,
+        steps=[],
+        num_nodes=1,
+        status=constants.TRAINJOB_FAILED,
+    )
+
+    with (
+        patch.object(local_backend, "get_job", return_value=failed_trainjob),
+        patch("kubeflow.trainer.backends.localprocess.backend.time.sleep") as mock_sleep,
+    ):
+        with pytest.raises(RuntimeError, match=f"TrainJob {job_name} is Failed"):
+            local_backend.wait_for_job_status(name=job_name, timeout=10, polling_interval=2)
+        mock_sleep.assert_not_called()
+
+        result = local_backend.wait_for_job_status(
+            name=job_name,
+            status={constants.TRAINJOB_COMPLETE, constants.TRAINJOB_FAILED},
+            timeout=10,
+            polling_interval=2,
+        )
+        assert result is failed_trainjob
+
+
 @pytest.mark.parametrize(
     "test_case",
     [
