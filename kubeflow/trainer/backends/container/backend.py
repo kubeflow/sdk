@@ -779,9 +779,6 @@ class ContainerBackend(RuntimeBackend):
         for container in sorted(containers, key=lambda c: c["name"]):
             container_step = container["labels"].get(f"{self.label_prefix}/step", "")
 
-            # Match the requested step exactly. The default step is "node-0", so by
-            # default only the node-0 container's logs are returned (consistent
-            # with the Kubernetes backend and TrainerClient's documented contract).
             if container_step != step:
                 continue
 

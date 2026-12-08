@@ -22,7 +22,7 @@ import uuid
 
 from kubeflow.trainer.backends.base import RuntimeBackend
 from kubeflow.trainer.backends.localprocess import utils as local_utils
-from kubeflow.trainer.backends.localprocess.constants import local_runtimes
+from kubeflow.trainer.backends.localprocess.constants import DEFAULT_TRAIN_STEP_NAME, local_runtimes
 from kubeflow.trainer.backends.localprocess.job import LocalJob
 from kubeflow.trainer.backends.localprocess.types import (
     LocalBackendJobs,
@@ -33,10 +33,6 @@ from kubeflow.trainer.constants import constants
 from kubeflow.trainer.types import types
 
 logger = logging.getLogger(__name__)
-
-# Name under which the single training step is registered in the local process
-# backend. Used to map the public default step ("node-0") to the actual step.
-_DEFAULT_TRAIN_STEP_NAME = "train"
 
 
 class LocalProcessBackend(RuntimeBackend):
@@ -141,7 +137,7 @@ class LocalProcessBackend(RuntimeBackend):
 
         self.__register_job(
             train_job_name=trainjob_name,
-            step_name=_DEFAULT_TRAIN_STEP_NAME,
+            step_name=DEFAULT_TRAIN_STEP_NAME,
             job=train_job,
             runtime=runtime,
         )
@@ -209,7 +205,7 @@ class LocalProcessBackend(RuntimeBackend):
         resolved_step = step
         steps = _job[0].steps or []
         if step == constants.NODE + "-0" and not any(_s.step_name == step for _s in steps):
-            resolved_step = _DEFAULT_TRAIN_STEP_NAME
+            resolved_step = DEFAULT_TRAIN_STEP_NAME
 
         for _step in steps:
             if _step.step_name != resolved_step:
