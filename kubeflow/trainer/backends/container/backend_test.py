@@ -1263,6 +1263,18 @@ def test_create_adapter_error_message_format():
             config={"chunks": ["", "a\n", ""]},
             expected_output=["a"],
         ),
+        TestCase(
+            name="standalone carriage returns end lines, like splitlines",
+            expected_status=SUCCESS,
+            config={"chunks": ["first\rsecond\n"]},
+            expected_output=["first", "second"],
+        ),
+        TestCase(
+            name="carriage return at a chunk boundary followed by text",
+            expected_status=SUCCESS,
+            config={"chunks": ["a\r", "b\n"]},
+            expected_output=["a", "b"],
+        ),
     ],
 )
 def test_get_job_logs_yields_lines(

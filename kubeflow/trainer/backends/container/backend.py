@@ -897,16 +897,26 @@ def _iter_log_lines(chunks: Iterator[str]) -> Iterator[str]:
     buffer = ""
     try:
         for chunk in chunks:
-            # Split each chunk once and keep only the unfinished tail, so a whole log
-            # returned as one string is processed in linear time.
-            *lines, buffer = (buffer + chunk).split("\n")
-            for line in lines:
-                yield line.rstrip("\r")
+            # Split with str.splitlines, like the Kubernetes backend, and keep only the
+            # unfinished tail, so a whole log returned as one string is processed in
+            # linear time. A trailing carriage return is held back too, because the
+            # next chunk may start with the matching line feed.
+            pieces = (buffer + chunk).splitlines(keepends=True)
+            buffer = ""
+            if pieces and (_strip_line_end(pieces[-1]) == pieces[-1] or pieces[-1].endswith("\r")):
+                buffer = pieces.pop()
+            for piece in pieces:
+                yield _strip_line_end(piece)
     except Exception:
         # Emit the partial line read before the stream failed, then let the caller
         # report the error.
         if buffer:
-            yield buffer.rstrip("\r")
+            yield _strip_line_end(buffer)
         raise
     if buffer:
-        yield buffer.rstrip("\r")
+        yield _strip_line_end(buffer)
+
+
+def _strip_line_end(line: str) -> str:
+    """Return the line without its line terminator."""
+    return line.splitlines()[0] if line else line
