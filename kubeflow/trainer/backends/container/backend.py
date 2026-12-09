@@ -895,11 +895,18 @@ def _iter_log_lines(chunks: Iterator[str]) -> Iterator[str]:
     item without the line terminator, matching the Kubernetes backend.
     """
     buffer = ""
-    for chunk in chunks:
-        # Split each chunk once and keep only the unfinished tail, so a whole log
-        # returned as one string is processed in linear time.
-        *lines, buffer = (buffer + chunk).split("\n")
-        for line in lines:
-            yield line.rstrip("\r")
+    try:
+        for chunk in chunks:
+            # Split each chunk once and keep only the unfinished tail, so a whole log
+            # returned as one string is processed in linear time.
+            *lines, buffer = (buffer + chunk).split("\n")
+            for line in lines:
+                yield line.rstrip("\r")
+    except Exception:
+        # Emit the partial line read before the stream failed, then let the caller
+        # report the error.
+        if buffer:
+            yield buffer.rstrip("\r")
+        raise
     if buffer:
         yield buffer.rstrip("\r")

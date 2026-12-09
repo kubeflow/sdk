@@ -1281,3 +1281,23 @@ def test_get_job_logs_yields_lines(
         logs = list(container_backend.get_job_logs(job_name, follow=follow))
         assert logs == test_case.expected_output
     print("test execution complete")
+
+
+def test_get_job_logs_keeps_partial_line_when_stream_fails(
+    container_backend: ContainerBackend,
+) -> None:
+    """Test that a partial line read before a stream failure is still yielded."""
+    print("Executing test: partial line before a stream failure")
+    trainer = types.CustomTrainer(func=simple_train_func, num_nodes=1)
+    runtime = container_backend.get_runtime(constants.DEFAULT_TRAINING_RUNTIME)
+    job_name = container_backend.train(runtime=runtime, trainer=trainer)
+
+    def failing_logs(container_id: str, follow: bool) -> Iterator[str]:
+        yield "epoch 1\nepoch 2 lo"
+        raise RuntimeError("stream closed")
+
+    container_backend._adapter.container_logs = failing_logs
+
+    logs = list(container_backend.get_job_logs(job_name, follow=True))
+    assert logs == ["epoch 1", "epoch 2 lo", "Error getting logs: stream closed\n"]
+    print("test execution complete")
