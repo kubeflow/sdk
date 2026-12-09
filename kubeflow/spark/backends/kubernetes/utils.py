@@ -231,6 +231,11 @@ def _memory_kubernetes_to_spark(memory: str) -> str:
     if not memory[-1].isalpha():
         return _memory_quantity_to_spark_mebibytes(memory)
 
+    # Spark's own byte suffix. Not a Kubernetes suffix, so the parser below
+    # would reject it; it reached Spark untouched before and still does.
+    if re.fullmatch(r"\d+(?:\.\d+)?\s*b", memory, re.IGNORECASE):
+        return memory
+
     match = re.match(
         r"^(\d+(?:\.\d+)?)\s*([KMGTPE]i?|[kmgtp]b?)$",
         memory,
@@ -314,7 +319,9 @@ def _memory_quantity_to_spark_mebibytes(memory: str) -> str:
             f"for example '512Mi', '1.5Gi', '1e9', or a plain number of bytes."
         ) from error
 
-    if quantity_bytes <= 0:
+    # parse_quantity accepts "NaN" and "Infinity" and returns them as Decimal,
+    # where a comparison raises InvalidOperation instead of returning a verdict.
+    if not quantity_bytes.is_finite() or quantity_bytes <= 0:
         raise ValueError(f"Invalid memory value '{memory}'. Memory must be greater than zero.")
 
     # Floor to whole MiB, but never to zero: Spark rejects "0m".

@@ -275,6 +275,16 @@ def sample_function_with_args(name: str, age: int):
             config={"k8s_memory": "  512Mi  "},
             expected_output="512m",
         ),
+        TestCase(
+            name="Spark byte suffix still passes through",
+            config={"k8s_memory": "1073741824b"},
+            expected_output="1073741824b",
+        ),
+        TestCase(
+            name="Uppercase Spark byte suffix still passes through",
+            config={"k8s_memory": "1024B"},
+            expected_output="1024B",
+        ),
     ],
 )
 def test_memory_kubernetes_to_spark(test_case: TestCase) -> None:
@@ -338,6 +348,20 @@ def test_memory_kubernetes_to_spark(test_case: TestCase) -> None:
             name="Zero memory is rejected",
             expected_status=FAILED,
             config={"k8s_memory": "0"},
+            expected_output="Memory must be greater than zero",
+            expected_error=ValueError,
+        ),
+        TestCase(
+            name="NaN is rejected rather than raising InvalidOperation",
+            expected_status=FAILED,
+            config={"k8s_memory": "NaN"},
+            expected_output="Memory must be greater than zero",
+            expected_error=ValueError,
+        ),
+        TestCase(
+            name="Infinity is rejected",
+            expected_status=FAILED,
+            config={"k8s_memory": "Infinity"},
             expected_output="Memory must be greater than zero",
             expected_error=ValueError,
         ),
