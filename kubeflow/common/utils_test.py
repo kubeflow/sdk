@@ -99,6 +99,15 @@ def test_validate_wait_for_job_status(test_case):
         utils.validate_wait_for_job_status(polling_interval, timeout)
 
 
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+def test_wait_for_job_status_rejects_nonfinite_values(value: float) -> None:
+    """Nonfinite times should fail validation before a backend starts polling."""
+    with pytest.raises(ValueError, match="Timeout must be a positive number"):
+        utils.validate_wait_for_job_status(polling_interval=2, timeout=value)
+    with pytest.raises(ValueError, match="Polling interval must be a positive number"):
+        utils.validate_wait_for_job_status(polling_interval=value, timeout=600)
+
+
 @pytest.mark.parametrize(
     "test_case",
     [
