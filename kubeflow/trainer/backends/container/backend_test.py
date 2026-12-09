@@ -1265,7 +1265,9 @@ def test_create_adapter_error_message_format():
         ),
     ],
 )
-def test_get_job_logs_yields_lines(container_backend, test_case):
+def test_get_job_logs_yields_lines(
+    container_backend: ContainerBackend, test_case: TestCase
+) -> None:
     """Test that get_job_logs yields one log line per item, like the Kubernetes backend."""
     print("Executing test:", test_case.name)
     trainer = types.CustomTrainer(func=simple_train_func, num_nodes=1)

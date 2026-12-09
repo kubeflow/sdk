@@ -896,9 +896,10 @@ def _iter_log_lines(chunks: Iterator[str]) -> Iterator[str]:
     """
     buffer = ""
     for chunk in chunks:
-        buffer += chunk
-        while "\n" in buffer:
-            line, buffer = buffer.split("\n", 1)
+        # Split each chunk once and keep only the unfinished tail, so a whole log
+        # returned as one string is processed in linear time.
+        *lines, buffer = (buffer + chunk).split("\n")
+        for line in lines:
             yield line.rstrip("\r")
     if buffer:
         yield buffer.rstrip("\r")
