@@ -28,6 +28,7 @@ import uuid
 
 from kubeflow_spark_api import models
 from kubernetes import client
+from kubernetes.utils.quantity import parse_quantity
 
 from kubeflow.common import constants as common_constants
 from kubeflow.common.utils import validate_python_function
@@ -202,14 +203,33 @@ def _memory_kubernetes_to_spark(memory: str) -> str:
     quantities (e.g. ``1.5Gi``) are also resolved to MiB, since Spark rejects
     fractional byte strings.
 
+    A quantity carrying no suffix Spark understands -- a bare number of bytes,
+    or a decimal exponent such as ``1e9`` -- is resolved to MiB as well. Spark
+    declares ``spark.{driver,executor}.memory`` with ``.bytesConf(ByteUnit.MiB)``
+    and ``JavaUtils.byteStringAs`` only accepts ``<digits>[k|m|g|t|p]``, so an
+    unsuffixed Kubernetes quantity would otherwise be read as MiB (1 GiB of
+    bytes becoming 1 PiB) or rejected outright at driver start.
+
     Args:
         memory: Memory value using Kubernetes or Spark notation.
 
     Returns:
         Memory value formatted using Spark-compatible units.
+
+    Raises:
+        ValueError: If the memory value is not a string, is empty, is not a
+            valid Kubernetes quantity, or is not greater than zero.
     """
-    if not memory or not memory[-1].isalpha():
-        return memory
+    if isinstance(memory, bool) or not isinstance(memory, str):
+        raise ValueError(f"Invalid memory type '{type(memory).__name__}'. Expected str.")
+
+    memory = memory.strip()
+
+    if not memory:
+        raise ValueError("Memory value cannot be empty")
+
+    if not memory[-1].isalpha():
+        return _memory_quantity_to_spark_mebibytes(memory)
 
     match = re.match(
         r"^(\d+(?:\.\d+)?)\s*([KMGTPE]i?|[kmgtp]b?)$",
@@ -217,7 +237,7 @@ def _memory_kubernetes_to_spark(memory: str) -> str:
         re.IGNORECASE,
     )
     if not match:
-        return memory
+        return _memory_quantity_to_spark_mebibytes(memory)
 
     # Keep the original case: Kubernetes decimal kilo is "k", while "K" is not a
     # valid Kubernetes suffix and is treated as Spark's binary "k".
@@ -244,7 +264,7 @@ def _memory_kubernetes_to_spark(memory: str) -> str:
     }
 
     if suffix.lower() not in exponent_by_suffix:
-        return memory
+        return _memory_quantity_to_spark_mebibytes(memory)
 
     exponent = exponent_by_suffix[suffix.lower()]
 
@@ -266,6 +286,39 @@ def _memory_kubernetes_to_spark(memory: str) -> str:
 
     mebibytes = scaled_coefficient * (2**exponent) // (scale * 2**20)
     return f"{max(mebibytes, 1)}m"
+
+
+def _memory_quantity_to_spark_mebibytes(memory: str) -> str:
+    """Resolve a Kubernetes quantity Spark cannot read directly to MiB.
+
+    Covers the forms the suffix table above does not: a bare number of bytes
+    (``"1073741824"``), a decimal exponent (``"1e9"``), and fractional bytes
+    (``"1.5"``). Parsing uses the Kubernetes client's own grammar, so a value
+    this SDK would send to the cluster is accepted here and anything else is
+    rejected at submit time rather than inside the driver.
+
+    Args:
+        memory: Kubernetes quantity with no Spark-compatible suffix.
+
+    Returns:
+        The quantity in whole MiB, floored, with a floor of ``1m``.
+
+    Raises:
+        ValueError: If the quantity cannot be parsed, or is not positive.
+    """
+    try:
+        quantity_bytes = parse_quantity(memory)
+    except ValueError as error:
+        raise ValueError(
+            f"Invalid memory value '{memory}'. Expected a Kubernetes quantity, "
+            f"for example '512Mi', '1.5Gi', '1e9', or a plain number of bytes."
+        ) from error
+
+    if quantity_bytes <= 0:
+        raise ValueError(f"Invalid memory value '{memory}'. Memory must be greater than zero.")
+
+    # Floor to whole MiB, but never to zero: Spark rejects "0m".
+    return f"{max(int(quantity_bytes) // 2**20, 1)}m"
 
 
 def _validate_cpu_value(cpu: str | int | None) -> int:
