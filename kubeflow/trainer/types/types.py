@@ -17,6 +17,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
+from urllib.parse import urlsplit
 
 import kubeflow.common.constants as common_constants
 from kubeflow.trainer.constants import constants
@@ -342,6 +343,13 @@ class HuggingFaceDatasetInitializer(BaseInitializer):
     access_token: str | None = None
 
 
+def _validate_s3_storage_uri(storage_uri: str) -> None:
+    if not storage_uri.startswith("s3://"):
+        raise ValueError(f"storage_uri must start with 's3://', got {storage_uri}")
+    if not urlsplit(storage_uri).netloc.strip():
+        raise ValueError("storage_uri must include an S3 bucket name")
+
+
 @dataclass
 class S3DatasetInitializer(BaseInitializer):
     """Configuration for downloading datasets from S3-compatible storage.
@@ -366,8 +374,7 @@ class S3DatasetInitializer(BaseInitializer):
     def __post_init__(self):
         """Validate S3DatasetInitializer parameters."""
 
-        if not self.storage_uri.startswith("s3://"):
-            raise ValueError(f"storage_uri must start with 's3://', got {self.storage_uri}")
+        _validate_s3_storage_uri(self.storage_uri)
 
 
 @dataclass
@@ -459,8 +466,7 @@ class S3ModelInitializer(BaseInitializer):
     def __post_init__(self):
         """Validate S3ModelInitializer parameters."""
 
-        if not self.storage_uri.startswith("s3://"):
-            raise ValueError(f"storage_uri must start with 's3://', got {self.storage_uri}")
+        _validate_s3_storage_uri(self.storage_uri)
 
 
 @dataclass
