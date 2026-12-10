@@ -808,7 +808,12 @@ class KubernetesBackend(RuntimeBackend):
                 )
             )
 
-            if trainjob.num_nodes == num_running_nodes:
+            # Without a runtime num_nodes is unknown, so expect every node Pod.
+            num_nodes = trainjob.num_nodes or sum(
+                1 for step in trainjob.steps if step.name.startswith(constants.NODE)
+            )
+
+            if num_running_nodes and num_nodes == num_running_nodes:
                 trainjob.status = constants.TRAINJOB_RUNNING
 
         return trainjob
