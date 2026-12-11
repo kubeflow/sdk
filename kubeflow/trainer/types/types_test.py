@@ -18,6 +18,19 @@ from kubeflow.test.common import FAILED, SUCCESS, TestCase
 from kubeflow.trainer.types import types
 
 
+@pytest.mark.parametrize("initializer", [types.S3DatasetInitializer, types.S3ModelInitializer])
+def test_s3_initializer_requires_bucket(
+    initializer: type[types.S3DatasetInitializer] | type[types.S3ModelInitializer],
+) -> None:
+    """Require a bucket while allowing bucket-only and object URIs."""
+    for uri in ("s3://", "s3:///artifacts/model"):
+        with pytest.raises(ValueError, match="must include an S3 bucket name"):
+            initializer(storage_uri=uri)
+
+    for uri in ("s3://bucket", "s3://bucket/artifacts/model"):
+        assert initializer(storage_uri=uri).storage_uri == uri
+
+
 @pytest.mark.parametrize(
     "test_case",
     [
