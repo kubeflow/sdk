@@ -74,7 +74,8 @@ Next, we configure the search space, trial constraints, objective goals, and sub
    trial_template = TrainJobTemplate(
        trainer=CustomTrainer(
            func=trial_train_fn,
-           func_args={"lr": 0.01, "batch_size": 32}
+           func_args={"lr": 0.01, "batch_size": 32},
+           packages_to_install=["kubeflow"],
        )
    )
 
@@ -176,6 +177,7 @@ Once we retrieve the optimal hyperparameters from the best trial, we use :class:
                "batch_size": best_batch_size,
                "output_uri": model_artifact_uri,
            },
+           packages_to_install=["kubeflow"],
        )
    )
    trainer_client.wait_for_job_status(final_job_name)

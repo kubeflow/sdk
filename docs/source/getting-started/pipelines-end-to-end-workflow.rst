@@ -20,6 +20,8 @@ Before you begin, make sure you have the SDK installed with all the required ext
 
    pip install "kubeflow[pipelines,spark,hub]"
 
+Additionally, ensure the KFP component service account (``pipeline-runner`` in the ``kubeflow`` namespace) has a namespace-scoped ``Role`` and ``RoleBinding`` granting ``create``, ``get``, ``list``, ``watch``, and ``delete`` permissions on ``trainjobs`` (``trainer.kubeflow.org``) and ``sparkconnects`` / ``sparkapplications`` (``sparkoperator.k8s.io``) so the in-pod ``SparkClient`` and ``TrainerClient`` calls succeed.
+
 Step 1: Define Components
 -------------------------
 
@@ -36,21 +38,22 @@ This step prepares raw data using Spark:
 
    @dsl.component(packages_to_install=["kubeflow[spark]"])
    def preprocess_data(input_path: str, output_path: str) -> str:
-       import os
+       import uuid
+       from kubeflow.spark import Name, SparkClient
+
        print(f"Reading raw data from {input_path}")
+       session_name = f"spark-preprocess-{uuid.uuid4().hex[:8]}"
+       client = SparkClient()
+       spark = None
        try:
-           from kubeflow.spark import SparkClient
-           client = SparkClient()
-           spark = client.connect()
+           spark = client.connect(options=[Name(session_name)])
            df = spark.read.parquet(input_path)
            df_clean = df.dropna()
            df_clean.write.parquet(output_path)
-           spark.stop()
-       except Exception as e:
-           print(f"Spark Connect not available ({e}). Falling back to local cleaning.")
-           os.makedirs(output_path, exist_ok=True)
-           with open(os.path.join(output_path, "cleaned_data.txt"), "w") as f:
-               f.write("Simulated Spark-preprocessed dataset\n")
+       finally:
+           if spark is not None:
+               spark.stop()
+               client.delete_session(session_name)
        return output_path
 
 Component 2: Hyperparameter Tuning (Katib)
@@ -89,33 +92,31 @@ This step searches for the best hyperparameters using Katib:
            print(f"loss={loss:.4f}")
            update_trainjob_status(progress_percent=100, metrics={"loss": loss})
 
-       try:
-           from kubeflow.trainer import TrainJobTemplate, CustomTrainer
-           from kubeflow.optimizer import OptimizerClient, Search, TrialConfig, Objective, Direction
+       from kubeflow.trainer import TrainJobTemplate, CustomTrainer
+       from kubeflow.optimizer import OptimizerClient, Search, TrialConfig, Objective, Direction
 
-           optimizer_client = OptimizerClient()
-           trial_template = TrainJobTemplate(
-               trainer=CustomTrainer(
-                   func=trial_train,
-                   func_args={"lr": 0.01, "data_path": data_path},
-               )
+       optimizer_client = OptimizerClient()
+       trial_template = TrainJobTemplate(
+           trainer=CustomTrainer(
+               func=trial_train,
+               func_args={"lr": 0.01, "data_path": data_path},
            )
-           search_space = {"lr": Search.uniform(min=0.001, max=0.05)}
-           objectives = [Objective(metric="loss", direction=Direction.MINIMIZE)]
-           trial_config = TrialConfig(num_trials=2, parallel_trials=1)
+       )
+       search_space = {"lr": Search.uniform(min=0.001, max=0.05)}
+       objectives = [Objective(metric="loss", direction=Direction.MINIMIZE)]
+       trial_config = TrialConfig(num_trials=2, parallel_trials=1)
 
-           opt_job_name = optimizer_client.optimize(
-               trial_template=trial_template,
-               search_space=search_space,
-               objectives=objectives,
-               trial_config=trial_config,
-           )
-           optimizer_client.wait_for_job_status(opt_job_name)
-           best_results = optimizer_client.get_best_results(opt_job_name)
-           best_lr = best_results.parameters["lr"] if best_results else "0.01"
-       except Exception as e:
-           print(f"Katib/OptimizerClient not available ({e}). Using default hyperparameter.")
-           best_lr = "0.012"
+       opt_job_name = optimizer_client.optimize(
+           trial_template=trial_template,
+           search_space=search_space,
+           objectives=objectives,
+           trial_config=trial_config,
+       )
+       optimizer_client.wait_for_job_status(opt_job_name)
+       best_results = optimizer_client.get_best_results(opt_job_name)
+       if not best_results or not getattr(best_results, "parameters", None) or "lr" not in best_results.parameters:
+           raise RuntimeError(f"Optimization job {opt_job_name} did not return a best 'lr' parameter.")
+       best_lr = str(best_results.parameters["lr"])
 
        return best_lr
 
@@ -235,10 +236,15 @@ We connect these components into a Directed Acyclic Graph (DAG) using the ``@dsl
    def orchestrator_pipeline(
        input_path: str = "s3://raw-data",
        output_path: str = "s3://processed-data",
-       checkpoint_uri: str = "s3://my-org-models/orchestrated-model/checkpoint.txt",
+       checkpoint_uri: str = "",
        model_name: str = "mnist-pipeline-model",
        version: str = "v1.0.0"
    ):
+       target_checkpoint_uri = (
+           checkpoint_uri
+           or f"s3://my-org-models/orchestrated-model/{version}/{dsl.PIPELINE_JOB_ID_PLACEHOLDER}/checkpoint.txt"
+       )
+
        # 1. Preprocess raw data
        preprocess_task = preprocess_data(input_path=input_path, output_path=output_path)
 
@@ -250,7 +256,7 @@ We connect these components into a Directed Acyclic Graph (DAG) using the ``@dsl
        train_task = train_final_model(
            best_lr=tune_task.output,
            data_path=preprocess_task.output,
-           checkpoint_uri=checkpoint_uri,
+           checkpoint_uri=target_checkpoint_uri,
        )
        train_task.after(tune_task)
 
@@ -277,7 +283,6 @@ Use the :class:`~kubeflow.pipelines.PipelinesClient` to submit the pipeline to t
        params={
            "input_path": "s3://my-raw-data-bucket",
            "output_path": "s3://my-processed-data-bucket",
-           "checkpoint_uri": "s3://my-org-models/orchestrated-model/checkpoint.txt",
            "model_name": "mnist-pipeline-model",
            "version": "v1.0.0"
        }
@@ -286,3 +291,5 @@ Use the :class:`~kubeflow.pipelines.PipelinesClient` to submit the pipeline to t
    # Wait for completion
    completed_run = pipelines_client.wait_for_run_status(run)
    print(f"Orchestrated pipeline run completed with state: {completed_run.state}")
+   if str(completed_run.state).lower() != "succeeded":
+       raise RuntimeError(f"Orchestrated pipeline run failed with state: {completed_run.state}")

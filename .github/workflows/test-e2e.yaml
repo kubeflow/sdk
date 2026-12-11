@@ -83,6 +83,44 @@ jobs:
             exit 1
           }
 
+          echo "Granting pipeline-runner RBAC for Trainer and Spark Operator resources..."
+          cat <<'EOF' | kubectl apply -f -
+          apiVersion: rbac.authorization.k8s.io/v1
+          kind: Role
+          metadata:
+            name: pipeline-runner-sdk-tutorials
+            namespace: kubeflow
+          rules:
+            - apiGroups: ["trainer.kubeflow.org"]
+              resources: ["trainjobs"]
+              verbs: ["create", "get", "list", "watch", "delete"]
+            - apiGroups: ["sparkoperator.k8s.io"]
+              resources: ["sparkconnects", "sparkapplications"]
+              verbs: ["create", "get", "list", "watch", "delete"]
+          ---
+          apiVersion: rbac.authorization.k8s.io/v1
+          kind: RoleBinding
+          metadata:
+            name: pipeline-runner-sdk-tutorials
+            namespace: kubeflow
+          subjects:
+            - kind: ServiceAccount
+              name: pipeline-runner
+              namespace: kubeflow
+          roleRef:
+            kind: Role
+            name: pipeline-runner-sdk-tutorials
+            apiGroup: rbac.authorization.k8s.io
+          EOF
+
+      - name: Install Kubeflow Model Registry
+        run: |
+          echo "Deploying Kubeflow Model Registry..."
+          kubectl apply -n kubeflow -k "github.com/kubeflow/model-registry/manifests/kustomize/overlays/db?ref=v0.2.15"
+          kubectl rollout status deployment/model-registry-deployment -n kubeflow --timeout=600s
+          nohup kubectl port-forward -n kubeflow svc/model-registry-service 8080:8080 >/tmp/mr-port-forward.log 2>&1 &
+          echo "MODEL_REGISTRY_URL=http://127.0.0.1:8080" >> "$GITHUB_ENV"
+
       - name: Run e2e test for example Notebooks
         run: |
           mkdir -p artifacts/notebooks # Create the output directory
