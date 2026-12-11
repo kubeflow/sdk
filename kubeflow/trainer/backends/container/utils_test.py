@@ -114,7 +114,7 @@ def test_build_pip_install_cmd(test_case: TestCase):
         "pkg`echo injected`",
     ],
 )
-def test_build_pip_install_cmd_does_not_interpolate_packages_in_echo(pkg: str):
+def test_build_pip_install_cmd_does_not_interpolate_packages_in_echo(pkg: str) -> None:
     """Ensure special characters and quotes are only placed in shlex-quoted PACKAGES=(...)."""
     trainer = types.CustomTrainer(
         func=simple_train_func,
