@@ -1912,3 +1912,56 @@ def test_get_tpu_num_nodes(test_case: TestCase):
         assert test_case.expected_status == FAILED
         assert isinstance(e, test_case.expected_error)
     print("test execution complete")
+
+
+@pytest.mark.skipif(sys.version_info < (3, 11), reason="PYTHONSAFEPATH needs Python 3.11+")
+def test_generated_command_keeps_temporary_directory_python_path_under_safe_path(tmp_path):
+    working_directory = tmp_path / "working-directory"
+    temporary_directory = tmp_path / "temporary-directory"
+    working_directory.mkdir()
+    temporary_directory.mkdir()
+
+    # Under safe path mode sys.path[0] is the first PYTHONPATH entry, not the script directory.
+    # When that entry is the temporary directory, the prelude must not swap it out.
+    (working_directory / "import_root_module.py").write_text(
+        'VALUE = "working-directory"\n',
+        encoding="utf-8",
+    )
+    (temporary_directory / "import_root_module.py").write_text(
+        'VALUE = "temporary-directory"\n',
+        encoding="utf-8",
+    )
+
+    def training_function():
+        import import_root_module
+
+        print(import_root_module.VALUE)
+
+    python_executable_command = (
+        "bash",
+        "-c",
+        constants.EXEC_FUNC_SCRIPT.replace("__ENTRYPOINT__", shlex.quote(sys.executable)),
+    )
+    command = utils.get_command_using_train_func(
+        runtime=_build_runtime(python_executable_command),
+        train_func=training_function,
+        train_func_parameters=None,
+        pip_index_urls=constants.DEFAULT_PIP_INDEX_URLS,
+        packages_to_install=[],
+    )
+    environment = os.environ.copy()
+    environment["PYTHONPATH"] = str(temporary_directory)
+    environment["TMPDIR"] = str(temporary_directory)
+    environment["PYTHONSAFEPATH"] = "1"
+
+    result = subprocess.run(
+        command,
+        cwd=working_directory,
+        env=environment,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "temporary-directory"
