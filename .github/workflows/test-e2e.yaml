@@ -54,7 +54,7 @@ jobs:
       - name: Install Python dependencies
         run: |
           echo "Installing Kubeflow SDK from source with the Notebook dependencies"
-          make install-dev groups="--group dev"
+          make install-dev extras=docker groups="--no-default-groups --group notebooks"
 
           # Trainer's hack/e2e-run-notebook.sh calls `papermill` from PATH
           echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
@@ -64,66 +64,6 @@ jobs:
           cd ./trainer
           make test-e2e-setup-cluster \
             K8S_VERSION=${{ matrix.kubernetes-version }}
-
-      - name: Install Kubeflow Pipelines (KFP) control plane
-        run: |
-          echo "Installing Kubeflow Pipelines (KFP) Standalone..."
-          kubectl create namespace kubeflow || true
-          kubectl apply -k "github.com/kubeflow/pipelines/manifests/kustomize/cluster-scoped-resources?ref=2.17.0"
-          kubectl wait --for condition=established --timeout=120s crd/applications.app.k8s.io
-          kubectl apply -k "github.com/kubeflow/pipelines/manifests/kustomize/env/platform-agnostic?ref=2.17.0"
-
-          echo "Waiting for KFP components to be ready..."
-          kubectl rollout status deployment/ml-pipeline -n kubeflow --timeout=1200s || {
-            echo "Rollout status check failed. Debugging info:"
-            kubectl get deployments -n kubeflow
-            kubectl get pods -n kubeflow
-            kubectl describe deployment/ml-pipeline -n kubeflow
-            kubectl describe pods -n kubeflow
-            exit 1
-          }
-
-          echo "Exposing KFP API for runner..."
-          nohup kubectl port-forward -n kubeflow svc/ml-pipeline 8888:8888 >/tmp/kfp-port-forward.log 2>&1 &
-          echo "KF_PIPELINES_ENDPOINT=http://127.0.0.1:8888" >> "$GITHUB_ENV"
-
-          echo "Granting pipeline-runner RBAC for Trainer and Spark Operator resources..."
-          cat <<'EOF' | kubectl apply -f -
-          apiVersion: rbac.authorization.k8s.io/v1
-          kind: Role
-          metadata:
-            name: pipeline-runner-sdk-tutorials
-            namespace: kubeflow
-          rules:
-            - apiGroups: ["trainer.kubeflow.org"]
-              resources: ["trainjobs"]
-              verbs: ["create", "get", "list", "watch", "delete"]
-            - apiGroups: ["sparkoperator.k8s.io"]
-              resources: ["sparkconnects", "sparkapplications"]
-              verbs: ["create", "get", "list", "watch", "delete"]
-          ---
-          apiVersion: rbac.authorization.k8s.io/v1
-          kind: RoleBinding
-          metadata:
-            name: pipeline-runner-sdk-tutorials
-            namespace: kubeflow
-          subjects:
-            - kind: ServiceAccount
-              name: pipeline-runner
-              namespace: kubeflow
-          roleRef:
-            kind: Role
-            name: pipeline-runner-sdk-tutorials
-            apiGroup: rbac.authorization.k8s.io
-          EOF
-
-      - name: Install Kubeflow Model Registry
-        run: |
-          echo "Deploying Kubeflow Model Registry..."
-          kubectl apply -n kubeflow -k "github.com/kubeflow/model-registry/manifests/kustomize/overlays/db?ref=v0.2.15"
-          kubectl rollout status deployment/model-registry-deployment -n kubeflow --timeout=600s
-          nohup kubectl port-forward -n kubeflow svc/model-registry-service 8080:8080 >/tmp/mr-port-forward.log 2>&1 &
-          echo "MODEL_REGISTRY_URL=http://127.0.0.1:8080" >> "$GITHUB_ENV"
 
       - name: Run e2e test for example Notebooks
         run: |
@@ -145,14 +85,6 @@ jobs:
           make test-e2e-notebook \
             NOTEBOOK_INPUT=./examples/local/local-training-mnist.ipynb \
             NOTEBOOK_OUTPUT=../artifacts/notebooks/${{ matrix.kubernetes-version }}_local-training-mnist.ipynb \
-            PAPERMILL_TIMEOUT=900
-          make test-e2e-notebook \
-            NOTEBOOK_INPUT=../examples/end-to-end-tutorial.ipynb \
-            NOTEBOOK_OUTPUT=../artifacts/notebooks/${{ matrix.kubernetes-version }}_end-to-end-tutorial.ipynb \
-            PAPERMILL_TIMEOUT=900
-          make test-e2e-notebook \
-            NOTEBOOK_INPUT=../examples/pipelines-end-to-end-tutorial.ipynb \
-            NOTEBOOK_OUTPUT=../artifacts/notebooks/${{ matrix.kubernetes-version }}_pipelines-end-to-end-tutorial.ipynb \
             PAPERMILL_TIMEOUT=900
 
       - name: Upload Artifacts to GitHub

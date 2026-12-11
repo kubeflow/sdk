@@ -66,7 +66,7 @@ Next, we configure the search space, trial constraints, objective goals, and sub
 .. code-block:: python
 
    from kubeflow.trainer import TrainJobTemplate, CustomTrainer
-   from kubeflow.optimizer import OptimizerClient, Search, TrialConfig, Objective, Direction
+   from kubeflow.optimizer import OptimizerClient, Search, TrialConfig, Objective
 
    optimizer_client = OptimizerClient()
 
@@ -85,7 +85,7 @@ Next, we configure the search space, trial constraints, objective goals, and sub
        "batch_size": Search.choice([16, 32]),
    }
 
-   objectives = [Objective(metric="loss", direction=Direction.MINIMIZE)]
+   objectives = [Objective(metric="loss", direction="minimize")]
    trial_config = TrialConfig(num_trials=2, parallel_trials=1)
 
    # Run optimization
