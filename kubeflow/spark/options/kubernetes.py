@@ -509,6 +509,9 @@ class Dependencies:
     through the ``deps`` field of the custom resource. The Spark Operator passes them to
     Spark as ``--jars``, ``--packages``, ``--exclude-packages`` and ``--repositories``.
 
+    Repeated options replace only the fields they specify. Omitted fields retain
+    their existing values; an empty list clears a field.
+
     Use this option when the Spark image does not already include a library you need,
     for example a JDBC driver, a Delta Lake or Iceberg package.
 
@@ -575,15 +578,15 @@ class Dependencies:
             )
 
         if isinstance(resource, models.SparkV1alpha1SparkConnect):
-            deps_model = models.SparkV1alpha1Dependencies
+            if resource.spec.deps is None:
+                resource.spec.deps = models.SparkV1alpha1Dependencies()
         elif isinstance(resource, models.SparkV1beta2SparkApplication):
-            deps_model = models.SparkV1beta2Dependencies
+            if resource.spec.deps is None:
+                resource.spec.deps = models.SparkV1beta2Dependencies()
         else:
             raise TypeError(f"Unsupported Spark resource type: {type(resource).__name__}")
 
-        resource.spec.deps = deps_model(
-            jars=self.jars,
-            packages=self.packages,
-            exclude_packages=self.exclude_packages,
-            repositories=self.repositories,
-        )
+        for field_name in ("jars", "packages", "exclude_packages", "repositories"):
+            value = getattr(self, field_name)
+            if value is not None:
+                setattr(resource.spec.deps, field_name, list(value))
