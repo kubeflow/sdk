@@ -39,18 +39,18 @@ def simple_train_func():
             expected_status=SUCCESS,
             config={"packages": ["torchvision"]},
             expected_output=(
-                "if PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_BREAK_SYSTEM_PACKAGES=1"
-                " python -m pip install --no-warn-script-location"
-                " --index-url https://pypi.org/simple "
-                " --user torchvision >/tmp/pip_install.log 2>&1; then"
-                ' echo "Successfully installed Python packages (user): torchvision";'
+                "PACKAGES=(torchvision);"
+                " PIP_OPTS=(--index-url https://pypi.org/simple);"
+                " if PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_BREAK_SYSTEM_PACKAGES=1"
+                ' python -m pip install --no-warn-script-location "${PIP_OPTS[@]}"'
+                ' --user "${PACKAGES[@]}" >/tmp/pip_install.log 2>&1; then'
+                ' echo "Successfully installed Python packages (user): ${PACKAGES[*]}";'
                 " elif PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_BREAK_SYSTEM_PACKAGES=1"
-                " python -m pip install --no-warn-script-location"
-                " --index-url https://pypi.org/simple "
-                " torchvision >>/tmp/pip_install.log 2>&1; then"
-                ' echo "Successfully installed Python packages (system-wide): torchvision";'
+                ' python -m pip install --no-warn-script-location "${PIP_OPTS[@]}"'
+                ' "${PACKAGES[@]}" >>/tmp/pip_install.log 2>&1; then'
+                ' echo "Successfully installed Python packages (system-wide): ${PACKAGES[*]}";'
                 " else"
-                ' echo "ERROR: Failed to install Python packages: torchvision" >&2;'
+                ' echo "ERROR: Failed to install Python packages: ${PACKAGES[*]}" >&2;'
                 " cat /tmp/pip_install.log >&2; exit 1;"
                 " fi && "
             ),
@@ -66,25 +66,19 @@ def simple_train_func():
                 ],
             },
             expected_output=(
-                "if PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_BREAK_SYSTEM_PACKAGES=1"
-                " python -m pip install --no-warn-script-location"
-                " --index-url https://pypi.org/simple"
-                " --extra-index-url https://download.pytorch.org/whl/cpu"
-                " --user torchvision 'transformers[torch]'"
-                " >/tmp/pip_install.log 2>&1; then"
-                ' echo "Successfully installed Python packages (user):'
-                " torchvision 'transformers[torch]'\";"
+                "PACKAGES=(torchvision 'transformers[torch]');"
+                " PIP_OPTS=(--index-url https://pypi.org/simple"
+                " --extra-index-url https://download.pytorch.org/whl/cpu);"
+                " if PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_BREAK_SYSTEM_PACKAGES=1"
+                ' python -m pip install --no-warn-script-location "${PIP_OPTS[@]}"'
+                ' --user "${PACKAGES[@]}" >/tmp/pip_install.log 2>&1; then'
+                ' echo "Successfully installed Python packages (user): ${PACKAGES[*]}";'
                 " elif PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_BREAK_SYSTEM_PACKAGES=1"
-                " python -m pip install --no-warn-script-location"
-                " --index-url https://pypi.org/simple"
-                " --extra-index-url https://download.pytorch.org/whl/cpu"
-                " torchvision 'transformers[torch]'"
-                " >>/tmp/pip_install.log 2>&1; then"
-                ' echo "Successfully installed Python packages (system-wide):'
-                " torchvision 'transformers[torch]'\";"
+                ' python -m pip install --no-warn-script-location "${PIP_OPTS[@]}"'
+                ' "${PACKAGES[@]}" >>/tmp/pip_install.log 2>&1; then'
+                ' echo "Successfully installed Python packages (system-wide): ${PACKAGES[*]}";'
                 " else"
-                ' echo "ERROR: Failed to install Python packages:'
-                " torchvision 'transformers[torch]'\" >&2;"
+                ' echo "ERROR: Failed to install Python packages: ${PACKAGES[*]}" >&2;'
                 " cat /tmp/pip_install.log >&2; exit 1;"
                 " fi && "
             ),
@@ -109,6 +103,31 @@ def test_build_pip_install_cmd(test_case: TestCase):
         assert test_case.expected_status == FAILED
         assert type(e) is test_case.expected_error
     print("test execution complete")
+
+
+@pytest.mark.parametrize(
+    "pkg",
+    [
+        'pkg"; echo injected; #',
+        "pkg$HOME",
+        "pkg$(echo injected)",
+        "pkg`echo injected`",
+    ],
+)
+def test_build_pip_install_cmd_does_not_interpolate_packages_in_echo(pkg: str):
+    """Ensure special characters and quotes are only placed in shlex-quoted PACKAGES=(...)."""
+    trainer = types.CustomTrainer(
+        func=simple_train_func,
+        packages_to_install=[pkg],
+    )
+    result = container_utils.build_pip_install_cmd(trainer)
+
+    assert "PACKAGES=(" in result
+    assert "${PACKAGES[*]}" in result
+    assert "${PACKAGES[@]}" in result
+    # The package value must not be interpolated into the if/elif/else echo messages.
+    _, _, tail = result.partition("; if ")
+    assert pkg not in tail
 
 
 @pytest.mark.parametrize(
