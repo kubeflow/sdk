@@ -1123,3 +1123,50 @@ def test_dependencies_incompatible_backend(
         assert resource.spec.deps is None
 
     print("test execution complete")
+
+
+@pytest.mark.parametrize(
+    "test_case",
+    [
+        TestCase(
+            name="merge repeated dependencies",
+            expected_status=SUCCESS,
+            config={
+                "options": [
+                    Dependencies(
+                        jars=["local:///a.jar"],
+                        repositories=["https://maven.internal.example.com/releases"],
+                    ),
+                    Dependencies(packages=["io.delta:delta-spark_2.13:4.0.0"]),
+                    Dependencies(jars=["local:///b.jar"], packages=["org.slf4j:slf4j-api:2.0.9"]),
+                ]
+            },
+            expected_output={
+                "jars": ["local:///a.jar", "local:///b.jar"],
+                "packages": ["io.delta:delta-spark_2.13:4.0.0", "org.slf4j:slf4j-api:2.0.9"],
+                "exclude_packages": None,
+                "repositories": ["https://maven.internal.example.com/releases"],
+            },
+        ),
+    ],
+)
+def test_dependencies_merge_repeated_options(
+    test_case: TestCase,
+    mock_k8s_backend,
+    spark_connect_model,
+    spark_application_model,
+):
+    """Test repeated Dependencies options accumulate instead of overwriting."""
+
+    print("Executing test:", test_case.name)
+
+    for resource in [spark_connect_model, spark_application_model]:
+        for option in test_case.config["options"]:
+            option(resource, mock_k8s_backend)
+
+        for field_name, expected in test_case.expected_output.items():
+            assert getattr(resource.spec.deps, field_name) == expected
+
+    assert test_case.expected_status == SUCCESS
+
+    print("test execution complete")

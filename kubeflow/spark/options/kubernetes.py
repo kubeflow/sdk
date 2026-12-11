@@ -581,9 +581,14 @@ class Dependencies:
         else:
             raise TypeError(f"Unsupported Spark resource type: {type(resource).__name__}")
 
-        resource.spec.deps = deps_model(
-            jars=self.jars,
-            packages=self.packages,
-            exclude_packages=self.exclude_packages,
-            repositories=self.repositories,
-        )
+        if resource.spec.deps is None:
+            resource.spec.deps = deps_model()
+        for field_name, values in (
+            ("jars", self.jars),
+            ("packages", self.packages),
+            ("exclude_packages", self.exclude_packages),
+            ("repositories", self.repositories),
+        ):
+            if values:
+                current = getattr(resource.spec.deps, field_name) or []
+                setattr(resource.spec.deps, field_name, current + values)
