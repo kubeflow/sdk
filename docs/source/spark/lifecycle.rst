@@ -122,8 +122,9 @@ Lifecycle APIs
       if job.status == SparkJobStatus.FAILED:
           ...  # handle failure
 
-   ``timeout`` and ``polling_interval`` must both be positive — a zero or
-   negative value raises ``ValueError`` before any polling starts.
+   ``timeout`` and ``polling_interval`` must both be positive, and
+   ``polling_interval`` must be shorter than ``timeout``.
+   Invalid values raise ``ValueError`` before any status checks begin.
 
 **Stream logs:**
 
