@@ -13,6 +13,7 @@
 # limitations under the License.
 
 import os
+from pathlib import Path
 import shlex
 import subprocess
 import sys
@@ -652,9 +653,9 @@ def test_get_command_using_train_func(test_case: TestCase):
     ids=["normal-path", "safe-path"],
 )
 def test_generated_command_runs_from_read_only_working_directory(
-    tmp_path,
-    safe_path_enabled,
-):
+    tmp_path: Path,
+    safe_path_enabled: bool,
+) -> None:
     working_directory = tmp_path / "working-directory"
     existing_python_path_directory = tmp_path / "existing-python-path"
     temporary_directory = tmp_path / "temporary-directory"
@@ -678,7 +679,7 @@ def test_generated_command_runs_from_read_only_working_directory(
         encoding="utf-8",
     )
 
-    def training_function(expected_python_path):
+    def training_function(expected_python_path: str) -> None:
         import os
 
         import existing_python_path_module
@@ -1915,7 +1916,9 @@ def test_get_tpu_num_nodes(test_case: TestCase):
 
 
 @pytest.mark.skipif(sys.version_info < (3, 11), reason="PYTHONSAFEPATH needs Python 3.11+")
-def test_generated_command_keeps_temporary_directory_python_path_under_safe_path(tmp_path):
+def test_generated_command_keeps_temporary_directory_python_path_under_safe_path(
+    tmp_path: Path,
+) -> None:
     working_directory = tmp_path / "working-directory"
     temporary_directory = tmp_path / "temporary-directory"
     working_directory.mkdir()
@@ -1932,7 +1935,7 @@ def test_generated_command_keeps_temporary_directory_python_path_under_safe_path
         encoding="utf-8",
     )
 
-    def training_function():
+    def training_function() -> None:
         import import_root_module
 
         print(import_root_module.VALUE)
