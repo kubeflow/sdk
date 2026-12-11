@@ -161,7 +161,8 @@ DEFAULT_TEMPORARY_DIRECTORY = "${TMPDIR:-/tmp}"
 PYTHON_IMPORT_PATH_PRELUDE = (
     "import os\n"
     "import sys\n\n"
-    "if sys.path and os.path.realpath(sys.path[0]) == "
+    'if not getattr(sys.flags, "safe_path", False) and sys.path and '
+    "os.path.realpath(sys.path[0]) == "
     "os.path.realpath(os.path.dirname(__file__)):\n"
     "    sys.path[0] = os.getcwd()\n\n"
 )
