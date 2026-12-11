@@ -83,6 +83,10 @@ jobs:
             exit 1
           }
 
+          echo "Exposing KFP API for runner..."
+          nohup kubectl port-forward -n kubeflow svc/ml-pipeline 8888:8888 >/tmp/kfp-port-forward.log 2>&1 &
+          echo "KF_PIPELINES_ENDPOINT=http://127.0.0.1:8888" >> "$GITHUB_ENV"
+
           echo "Granting pipeline-runner RBAC for Trainer and Spark Operator resources..."
           cat <<'EOF' | kubectl apply -f -
           apiVersion: rbac.authorization.k8s.io/v1
