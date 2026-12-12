@@ -28,11 +28,16 @@ LOCALBIN ?= $(PROJECT_DIR)/bin
 K8S_VERSION ?= 1.37.0
 KIND_VERSION ?= v0.33.0
 HELM_VERSION ?= v3.20.2
+# Keep in sync with the shfmt/shellcheck revs in .pre-commit-config.yaml.
+SHFMT_VERSION ?= v3.13.1
+SHELLCHECK_VERSION ?= v0.11.0
 
 # Tool binaries
 KIND ?= $(LOCALBIN)/kind
 KUBECTL ?= $(LOCALBIN)/kubectl
 HELM ?= $(LOCALBIN)/helm
+SHFMT ?= $(LOCALBIN)/shfmt-$(SHFMT_VERSION)
+SHELLCHECK ?= $(LOCALBIN)/shellcheck-$(SHELLCHECK_VERSION)
 
 # Host platform in the form used by the kubectl release downloads.
 HOST_OS := $(shell uname -s | tr '[:upper:]' '[:lower:]')
@@ -172,6 +177,56 @@ kubectl: $(LOCALBIN) ## Download kubectl binary matching K8S_VERSION if required
 .PHONY: helm
 helm: $(LOCALBIN) ## Download Helm binary if required.
 	GOBIN=$(LOCALBIN) go install helm.sh/helm/v3/cmd/helm@$(HELM_VERSION)
+
+# Prebuilt shfmt/shellcheck release binaries exist only for these platforms.
+SHELL_TOOLS_PLATFORMS := linux/amd64 linux/arm64 darwin/amd64 darwin/arm64
+
+$(SHFMT): | $(LOCALBIN)
+	@case " $(SHELL_TOOLS_PLATFORMS) " in *" $(HOST_OS)/$(HOST_ARCH) "*) ;; \
+	  *) echo "Unsupported platform for shfmt: $(HOST_OS)/$(HOST_ARCH)" >&2; exit 1 ;; esac; \
+	url="https://github.com/mvdan/sh/releases/download/$(SHFMT_VERSION)/shfmt_$(SHFMT_VERSION)_$(HOST_OS)_$(HOST_ARCH)"; \
+	echo "Downloading $$url"; \
+	tmp=$$(mktemp); trap 'rm -f "$$tmp"' EXIT; \
+	curl -fsSL -o "$$tmp" "$$url"; \
+	chmod +x "$$tmp"; \
+	"$$tmp" --version > /dev/null || { echo "Downloaded shfmt binary does not run" >&2; exit 1; }; \
+	mv "$$tmp" "$(SHFMT)"
+
+$(SHELLCHECK): | $(LOCALBIN)
+	@case " $(SHELL_TOOLS_PLATFORMS) " in *" $(HOST_OS)/$(HOST_ARCH) "*) ;; \
+	  *) echo "Unsupported platform for shellcheck: $(HOST_OS)/$(HOST_ARCH)" >&2; exit 1 ;; esac; \
+	case "$(HOST_ARCH)" in arm64) arch=aarch64 ;; *) arch=x86_64 ;; esac; \
+	url="https://github.com/koalaman/shellcheck/releases/download/$(SHELLCHECK_VERSION)/shellcheck-$(SHELLCHECK_VERSION).$(HOST_OS).$$arch.tar.gz"; \
+	echo "Downloading $$url"; \
+	tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
+	curl -fsSL "$$url" | tar -xz -C "$$tmp"; \
+	bin="$$tmp/shellcheck-$(SHELLCHECK_VERSION)/shellcheck"; \
+	"$$bin" --version > /dev/null || { echo "Downloaded shellcheck binary does not run" >&2; exit 1; }; \
+	mv "$$bin" "$(SHELLCHECK)"
+
+##@ Shell Linting
+
+# shfmt options: 2-space indent, indent switch cases, space after redirect operators.
+# Keep in sync with the shfmt hook args in .pre-commit-config.yaml.
+SHFMT_OPTIONS ?= --indent 2 --case-indent --space-redirects
+
+# Extra shellcheck options, e.g. SHELLCHECK_OPTIONS=--severity=warning to ignore info/style findings.
+SHELLCHECK_OPTIONS ?=
+
+# All tracked shell scripts, NUL-delimited so paths with spaces are handled.
+LIST_SHELL_SCRIPTS := git ls-files -z '*.sh'
+
+.PHONY: shell-fmt
+shell-fmt: $(SHFMT) ## Format shell scripts with shfmt.
+	@$(LIST_SHELL_SCRIPTS) | xargs -0 -r $(SHFMT) --write --list $(SHFMT_OPTIONS)
+
+.PHONY: shell-fmt-check
+shell-fmt-check: $(SHFMT) ## Check shell script formatting without modifying files.
+	@$(LIST_SHELL_SCRIPTS) | xargs -0 -r $(SHFMT) --diff $(SHFMT_OPTIONS)
+
+.PHONY: shell-lint
+shell-lint: $(SHELLCHECK) ## Lint shell scripts with shellcheck.
+	@$(LIST_SHELL_SCRIPTS) | xargs -0 -r $(SHELLCHECK) $(SHELLCHECK_OPTIONS)
 
 ##@ E2E Testing
 
