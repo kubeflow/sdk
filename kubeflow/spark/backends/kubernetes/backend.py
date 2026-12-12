@@ -557,7 +557,7 @@ class KubernetesBackend(RuntimeBackend):
 
         Args:
             info: SparkConnectInfo for the session to connect to.
-            connect_timeout: Timeout in seconds for SparkSession.getOrCreate().
+            connect_timeout: Timeout in seconds for SparkSession creation.
             grpc_ready_delay: Delay in seconds to wait for gRPC server readiness.
                 If None, uses SPARK_CONNECT_READY_DELAY_SEC env var or default (3s).
 
@@ -631,14 +631,16 @@ class KubernetesBackend(RuntimeBackend):
         result: list = []
         exc_holder: list = []
 
-        def _get_or_create() -> None:
+        def _create() -> None:
             try:
-                session = SparkSession.builder.remote(connect_url).getOrCreate()
+                # create() rather than getOrCreate(): getOrCreate() returns the session that is
+                # already active in this process and ignores connect_url.
+                session = SparkSession.builder.remote(connect_url).create()
                 result.append(session)
             except Exception as e:
                 exc_holder.append(e)
 
-        thread = threading.Thread(target=_get_or_create, daemon=True)
+        thread = threading.Thread(target=_create, daemon=True)
         thread.start()
         thread.join(timeout=connect_timeout)
 
@@ -699,7 +701,7 @@ class KubernetesBackend(RuntimeBackend):
             executor: Executor configuration.
             options: List of configuration options (use Name option for custom name).
             timeout: Timeout in seconds to wait for session ready.
-            connect_timeout: Timeout in seconds for SparkSession.getOrCreate().
+            connect_timeout: Timeout in seconds for SparkSession creation.
 
         Returns:
             Connected SparkSession.
