@@ -18,6 +18,28 @@ For the full documentation, see [Interactive Sessions](https://sdk.kubeflow.org/
 - **demo_existing_sparkconnect.ipynb** - Create, inspect, list, read logs from, and delete SparkConnect sessions
 - **connect_existing_session.ipynb** - Connect to an existing Spark Connect session through `base_url`
 
+### Using one Spark Connect server across pipeline steps
+
+[shared_spark_pipeline.py](shared_spark_pipeline.py) defines a two-step Kubeflow
+Pipeline. The first component counts ten rows. The second opens its own session
+on the same server and uses that count to sum the IDs from 0 through 9. The
+pipeline returns `45`. Only the row count passes between components. Each
+component closes its client session, leaving the existing server running.
+
+Compile the example from the repository root:
+
+```bash
+uv run --extra pipelines python examples/spark/shared_spark_pipeline.py
+```
+
+Upload the generated `shared_spark_connect.yaml` to Kubeflow Pipelines and
+create a run. Set `server_url` to the Spark Connect service address reachable
+from both component pods, for example `sc://my-spark.my-namespace.svc:15002`.
+The components install the published `kubeflow[spark]==0.5.0` package and
+require a compatible Spark 4.2 server. Use an existing endpoint that accepts
+connections from the pipeline pods. Inspect the run outputs for the count
+(`10`) and pipeline result (`45`).
+
 ### Batch Jobs
 
 - **batch_job_lifecycle.ipynb** - Submit a `FileJob` and exercise the batch job lifecycle (`get_job`, `list_jobs`, `get_job_logs`, `delete_job`)
