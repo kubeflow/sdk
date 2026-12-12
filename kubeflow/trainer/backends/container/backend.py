@@ -842,8 +842,8 @@ class ContainerBackend(RuntimeBackend):
     ) -> types.TrainJob:
         import time
 
-        end = time.time() + timeout
-        while time.time() < end:
+        end = time.monotonic() + timeout
+        while True:
             tj = self.get_job(name)
             logger.debug(f"TrainJob {name}, status {tj.status}")
 
@@ -856,7 +856,11 @@ class ContainerBackend(RuntimeBackend):
                 return tj
             if constants.TRAINJOB_FAILED not in status and tj.status == constants.TRAINJOB_FAILED:
                 raise RuntimeError(self._build_failure_message(name))
-            time.sleep(polling_interval)
+
+            remaining = end - time.monotonic()
+            if remaining <= 0:
+                break
+            time.sleep(min(polling_interval, remaining))
         raise TimeoutError(f"Timeout waiting for TrainJob {name} to reach status: {status}")
 
     def delete_job(self, name: str):
