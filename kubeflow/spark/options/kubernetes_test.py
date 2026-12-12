@@ -896,6 +896,18 @@ def test_dynamic_allocation_apply_to_crd(
                 "instances": 5,
             },
         ),
+        TestCase(
+            name="non-boolean shuffle tracking enabled",
+            expected_status=FAILED,
+            expected_error=TypeError,
+            expected_output="shuffle_tracking_enabled must be a boolean",
+            config={
+                "kwargs": {
+                    "max_executors": 5,
+                    "shuffle_tracking_enabled": 1,
+                },
+            },
+        ),
     ],
 )
 def test_dynamic_allocation_incompatible_backend(
