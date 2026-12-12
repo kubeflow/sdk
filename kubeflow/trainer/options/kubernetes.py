@@ -401,7 +401,7 @@ class Labels:
             )
 
         metadata = job_spec.setdefault("metadata", {})
-        metadata["labels"] = self.labels
+        metadata.setdefault("labels", {}).update(self.labels)
 
 
 @dataclass
@@ -442,7 +442,7 @@ class Annotations:
             )
 
         metadata = job_spec.setdefault("metadata", {})
-        metadata["annotations"] = self.annotations
+        metadata.setdefault("annotations", {}).update(self.annotations)
 
 
 @dataclass

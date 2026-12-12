@@ -1378,6 +1378,24 @@ def test_get_runtime_packages(kubernetes_backend, test_case):
             ),
         ),
         TestCase(
+            name="train with repeated labels and annotations options",
+            expected_status=SUCCESS,
+            config={
+                "options": [
+                    Labels({"team": "ml-platform", "env": "dev"}),
+                    Annotations({"owner": "alice"}),
+                    Labels({"experiment": "exp-42", "env": "prod"}),
+                    Annotations({"ticket": "JIRA-1"}),
+                ],
+            },
+            expected_output=get_train_job(
+                runtime_name=TORCH_RUNTIME,
+                train_job_name=BASIC_TRAIN_JOB_NAME,
+                labels={"team": "ml-platform", "env": "prod", "experiment": "exp-42"},
+                annotations={"owner": "alice", "ticket": "JIRA-1"},
+            ),
+        ),
+        TestCase(
             name="train with runtime patches",
             expected_status=SUCCESS,
             config={
