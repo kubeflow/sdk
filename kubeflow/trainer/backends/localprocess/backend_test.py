@@ -465,12 +465,55 @@ def test_get_job_logs(local_backend, test_case):
             config={"name": BASIC_TRAIN_JOB_NAME, "timeout": 10, "polling_interval": -1},
             expected_error=ValueError,
         ),
+        TestCase(
+            name="invalid status set error",
+            expected_status=FAILED,
+            config={
+                "name": BASIC_TRAIN_JOB_NAME,
+                "status": {"InvalidStatus"},
+                "timeout": 2,
+                "polling_interval": 1,
+            },
+            expected_error=ValueError,
+        ),
+        TestCase(
+            name="empty status set error",
+            expected_status=FAILED,
+            config={
+                "name": BASIC_TRAIN_JOB_NAME,
+                "status": set(),
+                "timeout": 2,
+                "polling_interval": 1,
+            },
+            expected_error=ValueError,
+        ),
     ],
 )
-def test_wait_for_job_status(local_backend, test_case):
+def test_wait_for_job_status(local_backend, mock_train_environment, test_case):
     """Test LocalProcessBackend.wait_for_job_status()."""
+    if test_case.name in ("invalid status set error", "empty status set error"):
+        runtime = types.Runtime(
+            name=TORCH_RUNTIME,
+            trainer=types.RuntimeTrainer(
+                trainer_type=types.TrainerType.CUSTOM_TRAINER,
+                framework="torch",
+                image=LOCAL_RUNTIME_IMAGE,
+            ),
+            kind=types.RuntimeKind.TRAINING_RUNTIME,
+        )
+        local_backend.train(
+            runtime=runtime,
+            trainer=types.CustomTrainer(func=lambda: None),
+            options=[Name(name=BASIC_TRAIN_JOB_NAME)],
+        )
+
     if test_case.expected_status == FAILED:
-        with pytest.raises(test_case.expected_error):
+        match = (
+            "non-empty subset"
+            if test_case.name in ("invalid status set error", "empty status set error")
+            else None
+        )
+        with pytest.raises(test_case.expected_error, match=match):
             local_backend.wait_for_job_status(**test_case.config)
 
 
