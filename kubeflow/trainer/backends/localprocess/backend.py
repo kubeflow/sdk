@@ -131,7 +131,10 @@ class LocalProcessBackend(RuntimeBackend):
             name=f"{trainjob_name}-train",
             command=training_command,
             execution_dir=venv_dir,
-            env=trainer.env,
+            env=local_utils.get_local_train_job_env(
+                framework=runtime.trainer.framework,
+                env=trainer.env,
+            ),
             dependencies=[],
         )
 

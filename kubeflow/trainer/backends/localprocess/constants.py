@@ -62,6 +62,16 @@ LOCAL_EXEC_ENTRYPOINT = textwrap.dedent(
 
 TORCH_COMMAND = "torchrun"
 
+# torchrun reads --local-addr from this variable when the flag isn't given.
+TORCH_ENV_LOCAL_ADDR = "PET_LOCAL_ADDR"
+
+# Default for TORCH_ENV_LOCAL_ADDR in local torch jobs. A local job runs on a single machine, so its
+# workers reach each other over loopback. Without a local address, torch >= 2.12 uses
+# socket.getfqdn(), and the job hangs when that name doesn't resolve to this machine:
+# https://github.com/kubeflow/sdk/issues/1058
+# It's also the address torch uses for a single node before 2.12 (the --master-addr default).
+TORCH_LOCAL_ADDR = "127.0.0.1"
+
 # default command, will run from within the virtualenv
 DEFAULT_COMMAND = "python"
 

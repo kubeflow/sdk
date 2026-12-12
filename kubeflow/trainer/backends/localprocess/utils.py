@@ -164,6 +164,26 @@ def get_local_runtime_trainer(
     return trainer
 
 
+def get_local_train_job_env(framework: str, env: dict[str, str] | None = None) -> dict[str, str]:
+    """Get the environment variables for a local training job.
+
+    Torch jobs get a loopback default for torchrun's local address, because a local job runs on a
+    single machine. Variables set in the trainer's env take precedence over this default.
+
+    Args:
+        framework: The framework of the runtime trainer.
+        env: The environment variables set in the trainer.
+
+    Returns:
+        A new dict with the environment variables for the job.
+    """
+    job_env = {}
+    if framework == local_exec_constants.TORCH_FRAMEWORK_TYPE:
+        job_env[local_exec_constants.TORCH_ENV_LOCAL_ADDR] = local_exec_constants.TORCH_LOCAL_ADDR
+    job_env.update(env or {})
+    return job_env
+
+
 def get_dependencies_command(
     runtime_packages: list[str],
     pip_index_urls: list[str],

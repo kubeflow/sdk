@@ -527,6 +527,48 @@ def test_name_option_sets_job_name(local_backend, mock_train_environment):
     "test_case",
     [
         TestCase(
+            name="torch job gets the loopback local address by default",
+            expected_status=SUCCESS,
+            config={"env": None},
+            expected_output={"PET_LOCAL_ADDR": "127.0.0.1"},
+        ),
+        TestCase(
+            name="trainer env reaches the job and its local address takes precedence",
+            expected_status=SUCCESS,
+            config={"env": {"PET_LOCAL_ADDR": "::1", "OMP_NUM_THREADS": "4"}},
+            expected_output={"PET_LOCAL_ADDR": "::1", "OMP_NUM_THREADS": "4"},
+        ),
+    ],
+)
+def test_train_sets_job_env(local_backend, mock_train_environment, test_case):
+    """Test that train() starts the job with the trainer's env and the torch defaults."""
+    print("Executing test:", test_case.name)
+
+    runtime = types.Runtime(
+        name=TORCH_RUNTIME,
+        trainer=types.RuntimeTrainer(
+            trainer_type=types.TrainerType.CUSTOM_TRAINER,
+            framework="torch",
+            image=LOCAL_RUNTIME_IMAGE,
+        ),
+        kind=types.RuntimeKind.TRAINING_RUNTIME,
+    )
+    trainer = types.CustomTrainer(func=dummy_training_function, env=test_case.config["env"])
+
+    job_name = local_backend.train(runtime=runtime, trainer=trainer)
+
+    local_job = next(
+        j for j in local_backend._LocalProcessBackend__local_jobs if j.name == job_name
+    )
+    steps = {step.step_name: step.job for step in local_job.steps}
+    assert steps["train"].env == test_case.expected_output
+    print("test execution complete")
+
+
+@pytest.mark.parametrize(
+    "test_case",
+    [
+        TestCase(
             name="all steps complete returns TRAINJOB_COMPLETE",
             expected_status=SUCCESS,
             config={
