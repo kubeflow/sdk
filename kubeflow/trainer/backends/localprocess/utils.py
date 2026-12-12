@@ -17,8 +17,10 @@ import inspect
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 from string import Template
+import sys
 import textwrap
 from typing import Any
 
@@ -267,10 +269,9 @@ def get_local_train_job_script(
 ) -> tuple:
     # use local-exec train job template
     t = Template(local_exec_constants.LOCAL_EXEC_JOB_TEMPLATE)
-    # find os python binary to create venv
-    python_bin = shutil.which("python")
-    if not python_bin:
-        python_bin = shutil.which("python3")
+    # Create the venv with the interpreter that runs the SDK, so the TrainJob gets the same
+    # Python version as the caller. Fall back to PATH only if it is unknown (e.g. embedded Python).
+    python_bin = sys.executable or shutil.which("python") or shutil.which("python3")
     if not python_bin:
         raise ValueError("No python executable found")
 
@@ -303,7 +304,7 @@ def get_local_train_job_script(
     cleanup_script = get_cleanup_venv_script(cleanup_venv=cleanup_venv, venv_dir=venv_dir)
 
     mapping = {
-        "OS_PYTHON_BIN": python_bin,
+        "OS_PYTHON_BIN": shlex.quote(python_bin),
         "PYENV_LOCATION": venv_dir,
         "DEPENDENCIES_SCRIPT": dependency_script,
         "ENTRYPOINT": entrypoint,
