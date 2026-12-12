@@ -245,11 +245,135 @@ def sample_function_with_args(name: str, age: int):
             config={"k8s_memory": "1.5Gi"},
             expected_output="1536m",
         ),
+        TestCase(
+            name="Bare number is bytes, not MiB",
+            config={"k8s_memory": "1073741824"},
+            expected_output="1024m",
+        ),
+        TestCase(
+            name="Bare decimal byte count resolves to MiB",
+            config={"k8s_memory": "512000000"},
+            expected_output="488m",
+        ),
+        TestCase(
+            name="Decimal exponent resolves to MiB",
+            config={"k8s_memory": "1e9"},
+            expected_output="953m",
+        ),
+        TestCase(
+            name="Uppercase decimal exponent resolves to MiB",
+            config={"k8s_memory": "1E9"},
+            expected_output="953m",
+        ),
+        TestCase(
+            name="Fractional byte count rounds up to 1m",
+            config={"k8s_memory": "1.5"},
+            expected_output="1m",
+        ),
+        TestCase(
+            name="Surrounding whitespace is ignored",
+            config={"k8s_memory": "  512Mi  "},
+            expected_output="512m",
+        ),
+        TestCase(
+            name="Spark byte suffix still passes through",
+            config={"k8s_memory": "1073741824b"},
+            expected_output="1073741824b",
+        ),
+        TestCase(
+            name="Uppercase Spark byte suffix still passes through",
+            config={"k8s_memory": "1024B"},
+            expected_output="1024B",
+        ),
     ],
 )
 def test_memory_kubernetes_to_spark(test_case: TestCase) -> None:
     """Tests _memory_kubernetes_to_spark."""
     assert _memory_kubernetes_to_spark(test_case.config["k8s_memory"]) == test_case.expected_output
+
+
+@pytest.mark.parametrize(
+    "test_case",
+    [
+        TestCase(
+            name="Integer memory is rejected rather than raising TypeError",
+            expected_status=FAILED,
+            config={"k8s_memory": 1024},
+            expected_output="Invalid memory type 'int'",
+            expected_error=ValueError,
+        ),
+        TestCase(
+            name="Boolean memory is rejected",
+            expected_status=FAILED,
+            config={"k8s_memory": True},
+            expected_output="Invalid memory type 'bool'",
+            expected_error=ValueError,
+        ),
+        TestCase(
+            name="None memory is rejected",
+            expected_status=FAILED,
+            config={"k8s_memory": None},
+            expected_output="Invalid memory type 'NoneType'",
+            expected_error=ValueError,
+        ),
+        TestCase(
+            name="Empty memory is rejected",
+            expected_status=FAILED,
+            config={"k8s_memory": ""},
+            expected_output="Memory value cannot be empty",
+            expected_error=ValueError,
+        ),
+        TestCase(
+            name="Whitespace-only memory is rejected",
+            expected_status=FAILED,
+            config={"k8s_memory": "   "},
+            expected_output="Memory value cannot be empty",
+            expected_error=ValueError,
+        ),
+        TestCase(
+            name="Unparseable memory is rejected at submit time",
+            expected_status=FAILED,
+            config={"k8s_memory": "abc"},
+            expected_output="Invalid memory value 'abc'",
+            expected_error=ValueError,
+        ),
+        TestCase(
+            name="Negative memory is rejected",
+            expected_status=FAILED,
+            config={"k8s_memory": "-5"},
+            expected_output="Memory must be greater than zero",
+            expected_error=ValueError,
+        ),
+        TestCase(
+            name="Zero memory is rejected",
+            expected_status=FAILED,
+            config={"k8s_memory": "0"},
+            expected_output="Memory must be greater than zero",
+            expected_error=ValueError,
+        ),
+        TestCase(
+            name="NaN is rejected rather than raising InvalidOperation",
+            expected_status=FAILED,
+            config={"k8s_memory": "NaN"},
+            expected_output="Memory must be greater than zero",
+            expected_error=ValueError,
+        ),
+        TestCase(
+            name="Infinity is rejected",
+            expected_status=FAILED,
+            config={"k8s_memory": "Infinity"},
+            expected_output="Memory must be greater than zero",
+            expected_error=ValueError,
+        ),
+    ],
+)
+def test_memory_kubernetes_to_spark_invalid(test_case: TestCase) -> None:
+    """Tests _memory_kubernetes_to_spark rejects values Spark cannot use."""
+
+    print("Executing test:", test_case.name)
+
+    with pytest.raises(test_case.expected_error, match=test_case.expected_output):
+        _memory_kubernetes_to_spark(test_case.config["k8s_memory"])
 
 
 @pytest.mark.parametrize(
