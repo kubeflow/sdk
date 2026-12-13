@@ -270,7 +270,7 @@ plain string ``"Unknown"``. Compare against the enum rather than calling ``.valu
 
    for session in sessions:
        print(session.name)
-       print(session.state.value)
+       print(getattr(session.state, "value", session.state))
 
 **Get session information:**
 
@@ -279,7 +279,7 @@ plain string ``"Unknown"``. Compare against the enum rather than calling ``.valu
    session = client.get_session("spark-connect-example")
 
    print(f"Name: {session.name}")
-   print(f"State: {session.state.value}")
+   print(f"State: {getattr(session.state, 'value', session.state)}")
    print(f"Namespace: {session.namespace}")
 
 **View session logs:**
