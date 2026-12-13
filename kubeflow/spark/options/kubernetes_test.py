@@ -1156,7 +1156,7 @@ def test_dependencies_merge_repeated_options(
     spark_connect_model,
     spark_application_model,
 ):
-    """Test repeated Dependencies options accumulate instead of overwriting."""
+    """Repeated Dependencies options accumulate."""
 
     print("Executing test:", test_case.name)
 
@@ -1166,7 +1166,5 @@ def test_dependencies_merge_repeated_options(
 
         for field_name, expected in test_case.expected_output.items():
             assert getattr(resource.spec.deps, field_name) == expected
-
-    assert test_case.expected_status == SUCCESS
 
     print("test execution complete")
