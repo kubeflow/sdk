@@ -1152,10 +1152,10 @@ def test_dependencies_incompatible_backend(
 )
 def test_dependencies_merge_repeated_options(
     test_case: TestCase,
-    mock_k8s_backend,
-    spark_connect_model,
-    spark_application_model,
-):
+    mock_k8s_backend: KubernetesBackend,
+    spark_connect_model: models.SparkV1alpha1SparkConnect,
+    spark_application_model: models.SparkV1beta2SparkApplication,
+) -> None:
     """Repeated Dependencies options accumulate."""
 
     print("Executing test:", test_case.name)
