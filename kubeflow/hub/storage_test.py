@@ -68,7 +68,9 @@ def test_oci_upload_params_requires_base_image_and_oci_ref():
         OCIUploadParams()  # ty: ignore[missing-argument]
 
 
-def test_upload_to_oci_passes_params_to_save_to_oci_registry(monkeypatch):
+def test_upload_to_oci_passes_params_to_save_to_oci_registry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Test the OCI helper forwards its params and path to save_to_oci_registry."""
     pytest.importorskip("model_registry")
     save = Mock(return_value="oci://registry.example.com/model:v1")
@@ -85,7 +87,9 @@ def test_upload_to_oci_passes_params_to_save_to_oci_registry(monkeypatch):
     )
 
 
-def test_upload_to_oci_raises_import_error_without_model_registry(monkeypatch):
+def test_upload_to_oci_raises_import_error_without_model_registry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Test the OCI helper raises a helpful ImportError when model_registry is missing."""
     monkeypatch.setitem(sys.modules, "model_registry.utils", None)
     params = OCIUploadParams(base_image="python:3.11", oci_ref="registry.example.com/model:v1")
@@ -94,7 +98,9 @@ def test_upload_to_oci_raises_import_error_without_model_registry(monkeypatch):
         upload_artifact("/tmp/model", upload_params=params)
 
 
-def test_upload_to_s3_raises_import_error_without_model_registry(monkeypatch):
+def test_upload_to_s3_raises_import_error_without_model_registry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Test the S3 helper raises a helpful ImportError when model_registry is missing."""
     monkeypatch.setitem(sys.modules, "model_registry.utils", None)
     params = S3UploadParams(bucket_name="b", s3_prefix="p")
