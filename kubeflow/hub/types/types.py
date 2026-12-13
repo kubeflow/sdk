@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 @dataclass
@@ -69,8 +69,8 @@ class S3UploadParams(BaseModel):
     bucket_name: str
     s3_prefix: str
     endpoint_url: str | None = None
-    access_key_id: str | None = None
-    secret_access_key: str | None = None
+    access_key_id: str | None = Field(default=None, repr=False)
+    secret_access_key: str | None = Field(default=None, repr=False)
     region: str | None = None
     multipart_threshold: int = 1024 * 1024
     multipart_chunksize: int = 1024 * 1024
