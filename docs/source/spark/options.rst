@@ -116,7 +116,7 @@ Spark as ``--jars``, ``--packages``, ``--exclude-packages`` and ``--repositories
    )
 
 The SDK does not add any dependencies on its own. Spark 4.x images, including the
-default ``apache/spark:4.0.4`` image, already bundle Spark Connect.
+default ``apache/spark:4.2.1`` image, already bundle Spark Connect.
 
 ``Dependencies`` also works with ``submit_job()``. Prefer it over setting
 ``spark.jars``, ``spark.jars.packages``, ``spark.jars.excludes`` or
