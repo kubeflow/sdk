@@ -540,7 +540,11 @@ def test_name_option_sets_job_name(local_backend, mock_train_environment):
         ),
     ],
 )
-def test_train_sets_job_env(local_backend, mock_train_environment, test_case):
+def test_train_sets_job_env(
+    local_backend: LocalProcessBackend,
+    mock_train_environment: dict[str, Mock],
+    test_case: TestCase,
+) -> None:
     """Test that train() starts the job with the trainer's env and the torch defaults."""
     print("Executing test:", test_case.name)
 

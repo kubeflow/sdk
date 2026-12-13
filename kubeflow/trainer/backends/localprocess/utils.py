@@ -164,7 +164,11 @@ def get_local_runtime_trainer(
     return trainer
 
 
-def get_local_train_job_env(framework: str, env: dict[str, str] | None = None) -> dict[str, str]:
+def get_local_train_job_env(
+    *,
+    framework: str,
+    env: dict[str, str] | None = None,
+) -> dict[str, str]:
     """Get the environment variables for a local training job.
 
     Torch jobs get a loopback default for torchrun's local address, because a local job runs on a
