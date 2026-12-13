@@ -231,8 +231,6 @@ Things to know:
 - **Per session.** Artifacts are scoped to the Spark Connect session that added them.
   Other sessions on the same server, including other users of a shared server,
   do not see them.
-- **Errors show up on first use.** ``registerJavaFunction()`` does not fail if the
-  class is missing; the error is raised when the function is first called.
 - **JARs only, no Maven coordinates.** ``spark.jars.packages`` cannot be changed on a
   running server. Download the JAR and pass its path, or use ``Dependencies`` with
   ``packages`` when creating the session.
