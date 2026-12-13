@@ -191,6 +191,54 @@ independently of your application.
 For Kubernetes-native customization of sessions — labels, annotations, node
 selection, tolerations, and custom session names — see :doc:`options`.
 
+.. _adding-jars-to-a-running-session:
+
+Adding JARs to a Running Session
+---------------------------------
+
+``Dependencies`` (see :doc:`options`) adds JARs when the Spark Connect server starts.
+To add a JAR to a session that is already running — for example from a notebook,
+without restarting the session — use ``addArtifacts()`` on the returned
+``SparkSession``. This is the standard PySpark Spark Connect API, so it works in
+both create mode and connect mode (``base_url=...``):
+
+.. code-block:: python
+
+   spark = client.connect(base_url="sc://localhost:15002")
+
+   # The path is on the client (e.g. the notebook pod), not on the server.
+   spark.addArtifacts("/home/jovyan/jars/my-udfs.jar")
+
+   spark.udf.registerJavaFunction("my_udf", "com.example.MyUdf", "string")
+   spark.sql("SELECT my_udf('hello')").show()
+
+A JDBC driver can be added the same way:
+
+.. code-block:: python
+
+   spark.addArtifacts("/home/jovyan/jars/postgresql-42.7.4.jar")
+
+   df = (
+       spark.read.format("jdbc")
+       .option("url", "jdbc:postgresql://db:5432/mydb")
+       .option("driver", "org.postgresql.Driver")
+       .option("dbtable", "public.orders")
+       .load()
+   )
+
+Things to know:
+
+- **Per session.** Artifacts are scoped to the Spark Connect session that added them.
+  Other sessions on the same server, including other users of a shared server,
+  do not see them.
+- **Errors show up on first use.** ``registerJavaFunction()`` does not fail if the
+  class is missing; the error is raised when the function is first called.
+- **JARs only, no Maven coordinates.** ``spark.jars.packages`` cannot be changed on a
+  running server. Download the JAR and pass its path, or use ``Dependencies`` with
+  ``packages`` when creating the session.
+- **Python files.** Use ``spark.addArtifacts("helpers.py", pyfile=True)`` for Python
+  modules and ``archive=True`` for archives.
+
 Session Management
 -------------------
 
