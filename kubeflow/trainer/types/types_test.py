@@ -217,6 +217,27 @@ def test_hugging_face_dataset_initializer(test_case: TestCase):
             },
         ),
         TestCase(
+            name="S3ModelInitializer with secret_ref and role_arn",
+            expected_status=SUCCESS,
+            config={
+                "cls": types.S3ModelInitializer,
+                "kwargs": {
+                    "storage_uri": "s3://bucket/model",
+                    "secret_ref": "s3-secret",
+                    "role_arn": "arn:aws:iam::123456789012:role/test-role",
+                },
+            },
+        ),
+        TestCase(
+            name="HuggingFaceModelInitializer with empty secret_ref",
+            expected_status=FAILED,
+            config={
+                "cls": types.HuggingFaceModelInitializer,
+                "kwargs": {"storage_uri": "hf://user/model", "secret_ref": ""},
+            },
+            expected_error=ValueError,
+        ),
+        TestCase(
             name="HuggingFaceDatasetInitializer with secret_ref and access_token",
             expected_status=FAILED,
             config={
@@ -270,8 +291,8 @@ def test_hugging_face_dataset_initializer(test_case: TestCase):
         ),
     ],
 )
-def test_initializer_secret_ref_validation(test_case: TestCase):
-    """Test that secret_ref can't be combined with inline credentials."""
+def test_initializer_secret_ref_validation(test_case: TestCase) -> None:
+    """Test secret_ref validation: non-empty and not combined with inline credentials."""
     print("Executing test:", test_case.name)
 
     try:
@@ -283,11 +304,11 @@ def test_initializer_secret_ref_validation(test_case: TestCase):
     except Exception as e:
         assert test_case.expected_status == FAILED
         assert type(e) is test_case.expected_error
-        assert "secret_ref can't be combined" in str(e)
+        assert "secret_ref" in str(e)
     print("test execution complete")
 
 
-def test_initializer_credentials_hidden_from_repr():
+def test_initializer_credentials_hidden_from_repr() -> None:
     """Test that inline credentials don't show up in repr()."""
     hf = types.HuggingFaceModelInitializer(storage_uri="hf://user/model", access_token="hf_secret")
     s3 = types.S3DatasetInitializer(

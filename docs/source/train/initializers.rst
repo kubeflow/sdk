@@ -182,10 +182,11 @@ in a Secret in the same namespace and reference it with ``secret_ref`` instead:
 
 .. code-block:: bash
 
-   kubectl create secret generic hf-secret --from-literal=ACCESS_TOKEN=hf_...
+   kubectl create secret generic hf-secret -n <namespace> --from-literal=ACCESS_TOKEN=hf_...
 
 .. code-block:: python
 
+   client = TrainerClient()  # Kubernetes backend
    client.train(
        initializer=Initializer(
            model=HuggingFaceModelInitializer(

@@ -640,7 +640,9 @@ def _get_secret_ref(
 ) -> models.IoK8sApiCoreV1LocalObjectReference | None:
     """Get the reference to the Secret with the initializer credentials, if set."""
     secret_ref = getattr(initializer, "secret_ref", None)
-    return models.IoK8sApiCoreV1LocalObjectReference(name=secret_ref) if secret_ref else None
+    if secret_ref is None:
+        return None
+    return models.IoK8sApiCoreV1LocalObjectReference(name=secret_ref)
 
 
 def get_dataset_initializer(

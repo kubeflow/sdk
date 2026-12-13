@@ -239,7 +239,7 @@ def test_get_training_script_code(test_case: TestCase):
         ),
     ],
 )
-def test_container_initializer_rejects_secret_ref(test_case: TestCase):
+def test_container_initializer_rejects_secret_ref(test_case: TestCase) -> None:
     """secret_ref needs a Kubernetes Secret, so the container backend must reject it."""
     with pytest.raises(test_case.expected_error, match="only supported by the Kubernetes backend"):
         test_case.config["build"]()

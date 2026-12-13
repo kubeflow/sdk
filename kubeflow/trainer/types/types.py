@@ -334,8 +334,11 @@ def _validate_secret_ref(initializer: object, credential_fields: tuple[str, ...]
     Inline values become container env vars, which take precedence over the Secret's
     `envFrom`, so mixing them would silently ignore part of the Secret.
     """
-    if not getattr(initializer, "secret_ref", None):
+    secret_ref = getattr(initializer, "secret_ref", None)
+    if secret_ref is None:
         return
+    if not secret_ref:
+        raise ValueError("secret_ref must be a non-empty Secret name")
     inline = [n for n in credential_fields if getattr(initializer, n) is not None]
     if inline:
         raise ValueError(
@@ -360,9 +363,9 @@ class HuggingFaceDatasetInitializer(BaseInitializer):
 
     ignore_patterns: list[str] | None = None
     access_token: str | None = field(default=None, repr=False)
-    secret_ref: str | None = None
+    secret_ref: str | None = field(default=None, kw_only=True)
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         """Validate HuggingFaceDatasetInitializer parameters."""
 
         _validate_secret_ref(self, ("access_token",))
@@ -393,7 +396,7 @@ class S3DatasetInitializer(BaseInitializer):
     secret_access_key: str | None = field(default=None, repr=False)
     region: str | None = None
     role_arn: str | None = None
-    secret_ref: str | None = None
+    secret_ref: str | None = field(default=None, kw_only=True)
 
     def __post_init__(self):
         """Validate S3DatasetInitializer parameters."""
@@ -468,9 +471,9 @@ class HuggingFaceModelInitializer(BaseInitializer):
         default_factory=lambda: constants.INITIALIZER_DEFAULT_IGNORE_PATTERNS
     )
     access_token: str | None = field(default=None, repr=False)
-    secret_ref: str | None = None
+    secret_ref: str | None = field(default=None, kw_only=True)
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         """Validate HuggingFaceModelInitializer parameters."""
 
         _validate_secret_ref(self, ("access_token",))
@@ -504,7 +507,7 @@ class S3ModelInitializer(BaseInitializer):
     secret_access_key: str | None = field(default=None, repr=False)
     region: str | None = None
     role_arn: str | None = None
-    secret_ref: str | None = None
+    secret_ref: str | None = field(default=None, kw_only=True)
 
     def __post_init__(self):
         """Validate S3ModelInitializer parameters."""

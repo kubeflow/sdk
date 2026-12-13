@@ -261,7 +261,7 @@ def get_optional_initializer_envs(
     """
     from dataclasses import fields
 
-    if getattr(initializer, "secret_ref", None):
+    if getattr(initializer, "secret_ref", None) is not None:
         raise ValueError(
             "secret_ref is only supported by the Kubernetes backend. "
             "Pass the credentials inline for the container backend."
