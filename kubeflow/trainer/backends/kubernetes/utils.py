@@ -624,7 +624,8 @@ def get_optional_initializer_envs(
     """Get the optional envs from the initializer config"""
     envs = []
     for f in fields(initializer):
-        if f.name not in required_fields:
+        # secret_ref is mapped to the TrainJob secretRef, not to an env var.
+        if f.name not in required_fields and f.name != "secret_ref":
             value = getattr(initializer, f.name)
             if value is not None:
                 # Convert list values (like ignore_patterns) to comma-separated strings
@@ -632,6 +633,14 @@ def get_optional_initializer_envs(
                     value = ",".join(str(item) for item in value)
                 envs.append(models.IoK8sApiCoreV1EnvVar(name=f.name.upper(), value=value))
     return envs
+
+
+def _get_secret_ref(
+    initializer: types.BaseInitializer,
+) -> models.IoK8sApiCoreV1LocalObjectReference | None:
+    """Get the reference to the Secret with the initializer credentials, if set."""
+    secret_ref = getattr(initializer, "secret_ref", None)
+    return models.IoK8sApiCoreV1LocalObjectReference(name=secret_ref) if secret_ref else None
 
 
 def get_dataset_initializer(
@@ -648,6 +657,7 @@ def get_dataset_initializer(
         return models.TrainerV1alpha1DatasetInitializer(
             storageUri=dataset.storage_uri,
             env=get_optional_initializer_envs(dataset, required_fields={"storage_uri"}),
+            secretRef=_get_secret_ref(dataset),
         )
 
     elif isinstance(dataset, types.DataCacheInitializer):
@@ -678,6 +688,7 @@ def get_model_initializer(
         return models.TrainerV1alpha1ModelInitializer(
             storageUri=model.storage_uri,
             env=get_optional_initializer_envs(model, required_fields={"storage_uri"}),
+            secretRef=_get_secret_ref(model),
         )
 
     raise ValueError(f"Model initializer type is invalid: {type(model)}")

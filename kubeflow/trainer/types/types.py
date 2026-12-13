@@ -328,6 +328,22 @@ class BaseInitializer(abc.ABC):
     storage_uri: str
 
 
+def _validate_secret_ref(initializer: object, credential_fields: tuple[str, ...]) -> None:
+    """Reject `secret_ref` combined with inline credentials.
+
+    Inline values become container env vars, which take precedence over the Secret's
+    `envFrom`, so mixing them would silently ignore part of the Secret.
+    """
+    if not getattr(initializer, "secret_ref", None):
+        return
+    inline = [n for n in credential_fields if getattr(initializer, n) is not None]
+    if inline:
+        raise ValueError(
+            f"secret_ref can't be combined with inline credentials ({', '.join(inline)}). "
+            "Store them in the Secret instead."
+        )
+
+
 @dataclass
 class HuggingFaceDatasetInitializer(BaseInitializer):
     """Configuration for downloading datasets from HuggingFace Hub.
@@ -336,10 +352,20 @@ class HuggingFaceDatasetInitializer(BaseInitializer):
         storage_uri (`str`): The HuggingFace Hub dataset identifier.
         ignore_patterns (`Optional[list[str]]`): List of file patterns to ignore during download.
         access_token (`Optional[str]`): HuggingFace Hub access token for private datasets.
+            Visible in the TrainJob spec; prefer `secret_ref`.
+        secret_ref (`Optional[str]`): Name of a Secret in the TrainJob's namespace with the
+            credentials, using the same keys as the fields above in upper case (e.g.
+            `ACCESS_TOKEN`). Cannot be combined with inline credentials.
     """
 
     ignore_patterns: list[str] | None = None
-    access_token: str | None = None
+    access_token: str | None = field(default=None, repr=False)
+    secret_ref: str | None = None
+
+    def __post_init__(self):
+        """Validate HuggingFaceDatasetInitializer parameters."""
+
+        _validate_secret_ref(self, ("access_token",))
 
 
 @dataclass
@@ -351,23 +377,31 @@ class S3DatasetInitializer(BaseInitializer):
         ignore_patterns (`Optional[list[str]]`): List of file patterns to ignore during download.
         endpoint (`Optional[str]`): Custom S3 endpoint URL.
         access_key_id (`Optional[str]`): Access key for authentication.
+            Visible in the TrainJob spec; prefer `secret_ref`.
         secret_access_key (`Optional[str]`): Secret key for authentication.
+            Visible in the TrainJob spec; prefer `secret_ref`.
         region (`Optional[str]`): Region used in instantiating the client.
         role_arn (`Optional[str]`): The ARN of the role you want to assume.
+        secret_ref (`Optional[str]`): Name of a Secret in the TrainJob's namespace with the
+            credentials, using the same keys as the fields above in upper case (e.g.
+            `ACCESS_KEY_ID`, `SECRET_ACCESS_KEY`). Cannot be combined with inline credentials.
     """
 
     ignore_patterns: list[str] | None = None
     endpoint: str | None = None
-    access_key_id: str | None = None
-    secret_access_key: str | None = None
+    access_key_id: str | None = field(default=None, repr=False)
+    secret_access_key: str | None = field(default=None, repr=False)
     region: str | None = None
     role_arn: str | None = None
+    secret_ref: str | None = None
 
     def __post_init__(self):
         """Validate S3DatasetInitializer parameters."""
 
         if not self.storage_uri.startswith("s3://"):
             raise ValueError(f"storage_uri must start with 's3://', got {self.storage_uri}")
+
+        _validate_secret_ref(self, ("access_key_id", "secret_access_key"))
 
 
 @dataclass
@@ -424,12 +458,22 @@ class HuggingFaceModelInitializer(BaseInitializer):
         storage_uri (`str`): The HuggingFace Hub model identifier.
         ignore_patterns (`Optional[list[str]]`): List of file patterns to ignore during download.
         access_token (`Optional[str]`): HuggingFace Hub access token.
+            Visible in the TrainJob spec; prefer `secret_ref`.
+        secret_ref (`Optional[str]`): Name of a Secret in the TrainJob's namespace with the
+            credentials, using the same keys as the fields above in upper case (e.g.
+            `ACCESS_TOKEN`). Cannot be combined with inline credentials.
     """
 
     ignore_patterns: list[str] | None = field(
         default_factory=lambda: constants.INITIALIZER_DEFAULT_IGNORE_PATTERNS
     )
-    access_token: str | None = None
+    access_token: str | None = field(default=None, repr=False)
+    secret_ref: str | None = None
+
+    def __post_init__(self):
+        """Validate HuggingFaceModelInitializer parameters."""
+
+        _validate_secret_ref(self, ("access_token",))
 
 
 @dataclass
@@ -442,25 +486,33 @@ class S3ModelInitializer(BaseInitializer):
             Defaults to `['*.msgpack', '*.h5', '*.bin', '*.pt', '*.pth']`.
         endpoint (`Optional[str]`): Custom S3 endpoint URL.
         access_key_id (`Optional[str]`): Access key for authentication.
+            Visible in the TrainJob spec; prefer `secret_ref`.
         secret_access_key (`Optional[str]`): Secret key for authentication.
+            Visible in the TrainJob spec; prefer `secret_ref`.
         region (`Optional[str]`): Region used in instantiating the client.
         role_arn (`Optional[str]`): The ARN of the role you want to assume.
+        secret_ref (`Optional[str]`): Name of a Secret in the TrainJob's namespace with the
+            credentials, using the same keys as the fields above in upper case (e.g.
+            `ACCESS_KEY_ID`, `SECRET_ACCESS_KEY`). Cannot be combined with inline credentials.
     """
 
     ignore_patterns: list[str] | None = field(
         default_factory=lambda: constants.INITIALIZER_DEFAULT_IGNORE_PATTERNS
     )
     endpoint: str | None = None
-    access_key_id: str | None = None
-    secret_access_key: str | None = None
+    access_key_id: str | None = field(default=None, repr=False)
+    secret_access_key: str | None = field(default=None, repr=False)
     region: str | None = None
     role_arn: str | None = None
+    secret_ref: str | None = None
 
     def __post_init__(self):
         """Validate S3ModelInitializer parameters."""
 
         if not self.storage_uri.startswith("s3://"):
             raise ValueError(f"storage_uri must start with 's3://', got {self.storage_uri}")
+
+        _validate_secret_ref(self, ("access_key_id", "secret_access_key"))
 
 
 @dataclass

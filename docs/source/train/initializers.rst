@@ -172,6 +172,35 @@ Using Both Together
        trainer=CustomTrainer(func=fine_tune),
    )
 
+Credentials on Kubernetes
+-------------------------
+
+On the Kubernetes backend, inline credentials such as ``access_token`` or
+``secret_access_key`` are written as plain environment variables into the
+``TrainJob``, where anyone who can read the ``TrainJob`` can see them. Store them
+in a Secret in the same namespace and reference it with ``secret_ref`` instead:
+
+.. code-block:: bash
+
+   kubectl create secret generic hf-secret --from-literal=ACCESS_TOKEN=hf_...
+
+.. code-block:: python
+
+   client.train(
+       initializer=Initializer(
+           model=HuggingFaceModelInitializer(
+               storage_uri="hf://meta-llama/Llama-3.2-1B",
+               secret_ref="hf-secret",
+           )
+       ),
+       trainer=CustomTrainer(func=fine_tune),
+   )
+
+The Secret keys are the field names in upper case: ``ACCESS_TOKEN`` for
+HuggingFace, and ``ACCESS_KEY_ID`` and ``SECRET_ACCESS_KEY`` for S3. ``secret_ref``
+cannot be combined with inline credentials, and the container backend does not
+support it.
+
 Container Backend Configuration
 ---------------------------------
 
