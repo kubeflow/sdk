@@ -156,7 +156,14 @@ def get_local_runtime_trainer(
     default_cmd = [str(Path(venv_bin_dir) / local_exec_constants.DEFAULT_COMMAND)]
     # Set the Trainer entrypoint.
     if framework == local_exec_constants.TORCH_FRAMEWORK_TYPE:
-        _c = [os.path.join(venv_bin_dir, local_exec_constants.TORCH_COMMAND)]
+        # Pin the rendezvous address to loopback: since torch 2.12 a bare
+        # single-node torchrun uses c10d and derives MASTER_ADDR from
+        # socket.getfqdn() when no local address is given, which hangs until
+        # the 300s timeout when the hostname does not resolve (see #1058).
+        _c = [
+            os.path.join(venv_bin_dir, local_exec_constants.TORCH_COMMAND),
+            "--local-addr=127.0.0.1",
+        ]
         trainer.set_command(tuple(_c))
     else:
         trainer.set_command(tuple(default_cmd))
