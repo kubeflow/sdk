@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+import sys
 from unittest.mock import Mock
 
 from pydantic import ValidationError
@@ -65,3 +66,38 @@ def test_oci_upload_params_requires_base_image_and_oci_ref():
     """Test OCIUploadParams validates required fields."""
     with pytest.raises(ValidationError):
         OCIUploadParams()  # ty: ignore[missing-argument]
+
+
+def test_upload_to_oci_passes_params_to_save_to_oci_registry(monkeypatch):
+    """Test the OCI helper forwards its params and path to save_to_oci_registry."""
+    pytest.importorskip("model_registry")
+    save = Mock(return_value="oci://registry.example.com/model:v1")
+    monkeypatch.setattr("model_registry.utils.save_to_oci_registry", save)
+
+    params = OCIUploadParams(base_image="python:3.11", oci_ref="registry.example.com/model:v1")
+    result = upload_artifact("/tmp/model", upload_params=params)
+
+    assert result == "oci://registry.example.com/model:v1"
+    save.assert_called_once_with(
+        base_image="python:3.11",
+        oci_ref="registry.example.com/model:v1",
+        model_files_path="/tmp/model",
+    )
+
+
+def test_upload_to_oci_raises_import_error_without_model_registry(monkeypatch):
+    """Test the OCI helper raises a helpful ImportError when model_registry is missing."""
+    monkeypatch.setitem(sys.modules, "model_registry.utils", None)
+    params = OCIUploadParams(base_image="python:3.11", oci_ref="registry.example.com/model:v1")
+
+    with pytest.raises(ImportError, match="OCI upload requires"):
+        upload_artifact("/tmp/model", upload_params=params)
+
+
+def test_upload_to_s3_raises_import_error_without_model_registry(monkeypatch):
+    """Test the S3 helper raises a helpful ImportError when model_registry is missing."""
+    monkeypatch.setitem(sys.modules, "model_registry.utils", None)
+    params = S3UploadParams(bucket_name="b", s3_prefix="p")
+
+    with pytest.raises(ImportError, match="S3 upload requires"):
+        upload_artifact("/tmp/model", upload_params=params)
