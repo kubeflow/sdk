@@ -38,7 +38,10 @@ def load_kube_config(cfg: KubernetesBackendConfig) -> None:
            API client from it.
         2. ``config_file`` is set, or the SDK runs outside a pod: kube-config is loaded
            with ``config_file`` and ``context``.
-        3. Otherwise in-cluster config is loaded. If that fails, kube-config is tried
+        3. ``context`` is set inside a pod: kube-config is loaded with that context, so
+           a pod with a mounted kube-config for another cluster reaches that cluster.
+           If no usable kube-config is found, in-cluster config is loaded.
+        4. Otherwise in-cluster config is loaded. If that fails, kube-config is tried
            so a pod with a mounted kube-config still works.
 
     Args:
@@ -54,10 +57,21 @@ def load_kube_config(cfg: KubernetesBackendConfig) -> None:
         config.load_kube_config(config_file=cfg.config_file, context=cfg.context)
         return
 
+    if cfg.context:
+        try:
+            config.load_kube_config(context=cfg.context)
+            return
+        except config.ConfigException as kube_config_error:
+            try:
+                config.load_incluster_config()
+            except config.ConfigException:
+                raise kube_config_error from None
+            return
+
     try:
         config.load_incluster_config()
     except config.ConfigException:
-        config.load_kube_config(context=cfg.context)
+        config.load_kube_config()
 
 
 def get_default_target_namespace(context: str | None = None) -> str:

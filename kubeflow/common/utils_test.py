@@ -166,21 +166,43 @@ def test_validate_wait_for_job_status(test_case):
             },
         ),
         TestCase(
-            name="inside a pod loads in-cluster config",
+            name="context inside a pod loads kube-config with that context",
             expected_status=SUCCESS,
             config={"backend_config": KubernetesBackendConfig(context="ctx"), "in_cluster": True},
+            expected_output={
+                "load_kube_config": [call(context="ctx")],
+                "load_incluster_config": [],
+            },
+        ),
+        TestCase(
+            name="context inside a pod without a kube-config falls back to in-cluster config",
+            expected_status=SUCCESS,
+            config={
+                "backend_config": KubernetesBackendConfig(context="ctx"),
+                "in_cluster": True,
+                "load_error": config.ConfigException("Invalid kube-config file."),
+            },
+            expected_output={
+                "load_kube_config": [call(context="ctx")],
+                "load_incluster_config": [call()],
+            },
+        ),
+        TestCase(
+            name="inside a pod without a context loads in-cluster config",
+            expected_status=SUCCESS,
+            config={"backend_config": KubernetesBackendConfig(), "in_cluster": True},
             expected_output={"load_kube_config": [], "load_incluster_config": [call()]},
         ),
         TestCase(
             name="in-cluster config failure falls back to kube-config",
             expected_status=SUCCESS,
             config={
-                "backend_config": KubernetesBackendConfig(context="ctx"),
+                "backend_config": KubernetesBackendConfig(),
                 "in_cluster": True,
                 "incluster_error": config.ConfigException("Service host/port is not set."),
             },
             expected_output={
-                "load_kube_config": [call(context="ctx")],
+                "load_kube_config": [call()],
                 "load_incluster_config": [call()],
             },
         ),
@@ -189,6 +211,17 @@ def test_validate_wait_for_job_status(test_case):
             expected_status=FAILED,
             config={
                 "backend_config": KubernetesBackendConfig(),
+                "in_cluster": True,
+                "incluster_error": config.ConfigException("Service host/port is not set."),
+                "load_error": config.ConfigException("Invalid kube-config file."),
+            },
+            expected_error=config.ConfigException,
+        ),
+        TestCase(
+            name="context inside a pod raises the kube-config error when nothing loads",
+            expected_status=FAILED,
+            config={
+                "backend_config": KubernetesBackendConfig(context="ctx"),
                 "in_cluster": True,
                 "incluster_error": config.ConfigException("Service host/port is not set."),
                 "load_error": config.ConfigException("Invalid kube-config file."),
