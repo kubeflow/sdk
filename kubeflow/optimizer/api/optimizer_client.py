@@ -16,7 +16,7 @@ from collections.abc import Callable, Iterator
 import logging
 from typing import Any
 
-from kubeflow.common.types import KubernetesBackendConfig
+from kubeflow.common.types import Event, KubernetesBackendConfig
 import kubeflow.common.utils as common_utils
 from kubeflow.optimizer.backends.kubernetes.backend import KubernetesBackend
 from kubeflow.optimizer.constants import constants
@@ -27,7 +27,7 @@ from kubeflow.optimizer.types.optimization_types import (
     Result,
     TrialConfig,
 )
-from kubeflow.trainer.types.types import Event, TrainJobTemplate
+from kubeflow.trainer.types.types import TrainJobTemplate
 
 logger = logging.getLogger(__name__)
 

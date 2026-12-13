@@ -14,7 +14,7 @@
 
 
 # Import common types.
-from kubeflow.common.types import KubernetesBackendConfig
+from kubeflow.common.types import Event, KubernetesBackendConfig
 
 # Import the Kubeflow Trainer client.
 from kubeflow.trainer.api.trainer_client import TrainerClient
@@ -39,7 +39,6 @@ from kubeflow.trainer.types.types import (
     DataCacheInitializer,
     DataFormat,
     DataType,
-    Event,
     HuggingFaceDatasetInitializer,
     HuggingFaceModelInitializer,
     Initializer,

@@ -16,6 +16,7 @@ import abc
 from collections.abc import Callable, Iterator
 from typing import Any
 
+from kubeflow.common.types import Event
 from kubeflow.optimizer.constants import constants
 from kubeflow.optimizer.types.algorithm_types import RandomSearch
 from kubeflow.optimizer.types.optimization_types import (
@@ -24,7 +25,7 @@ from kubeflow.optimizer.types.optimization_types import (
     Result,
     TrialConfig,
 )
-from kubeflow.trainer.types.types import Event, TrainJobTemplate
+from kubeflow.trainer.types.types import TrainJobTemplate
 
 
 class RuntimeBackend(abc.ABC):

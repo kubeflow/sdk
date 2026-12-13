@@ -14,12 +14,14 @@
 import ast
 from collections.abc import Callable
 import inspect
+import multiprocessing
 import os
 import textwrap
 
-from kubernetes import config
+from kubernetes import client, config
 
 from kubeflow.common import constants
+from kubeflow.common.types import Event
 
 
 def is_running_in_k8s() -> bool:
@@ -109,3 +111,57 @@ def validate_python_function(func: Callable) -> None:
         for node in func_tree.body
     ):
         raise ValueError("Decorated functions are not supported.")
+
+
+def get_kubernetes_job_events(
+    core_api: client.CoreV1Api,
+    namespace: str,
+    job_name: str,
+    job_kind: str,
+    resource_names: set[str],
+    allowed_kinds: set[str],
+    timeout: int = constants.DEFAULT_TIMEOUT,
+) -> list[Event]:
+    """Retrieve and filter Kubernetes events for a job and its related resources.
+
+    Args:
+        core_api: Kubernetes CoreV1Api client instance.
+        namespace: Kubernetes namespace to query events in.
+        job_name: Name of the job (used for timeout error context).
+        job_kind: Kind of the job (used for timeout error context).
+        resource_names: Set of Kubernetes object names related to the job.
+        allowed_kinds: Set of Kubernetes object kinds to include.
+        timeout: Timeout in seconds for the Kubernetes API call.
+
+    Returns:
+        List of Event objects sorted chronologically by event_time.
+
+    Raises:
+        TimeoutError: If retrieving events from Kubernetes times out."""
+
+    events: list[Event] = []
+    try:
+        event_response: client.CoreV1EventList = core_api.list_namespaced_event(
+            namespace=namespace,
+            async_req=True,
+        ).get(timeout)
+
+        for event in event_response.items:
+            if not (event.metadata and event.involved_object and event.first_timestamp):
+                continue
+
+            involved_object = event.involved_object
+            if involved_object.kind in allowed_kinds and involved_object.name in resource_names:
+                events.append(
+                    Event(
+                        involved_object_kind=involved_object.kind,
+                        involved_object_name=involved_object.name,
+                        message=event.message or "",
+                        reason=event.reason or "",
+                        event_time=event.first_timestamp,
+                    )
+                )
+        events.sort(key=lambda e: e.event_time)
+        return events
+    except multiprocessing.TimeoutError as e:
+        raise TimeoutError(f"Timeout getting {job_kind} events: {namespace}/{job_name}") from e

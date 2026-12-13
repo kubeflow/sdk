@@ -550,44 +550,14 @@ class KubernetesBackend(RuntimeBackend):
             if step.pod_name:
                 trainjob_resources.add(step.pod_name)
 
-        events = []
-        try:
-            # Retrieve events from the namespace
-            event_response: models.IoK8sApiCoreV1EventList = self.core_api.list_namespaced_event(
-                namespace=self.namespace,
-                async_req=True,
-            ).get(common_constants.DEFAULT_TIMEOUT)
-
-            # Filter events related to this TrainJob or its pods
-            for event in event_response.items:
-                if not (event.metadata and event.involved_object and event.first_timestamp):
-                    continue
-
-                involved_object = event.involved_object
-
-                # Check if event is related to TrainJob resources
-                if (
-                    involved_object.kind in {constants.TRAINJOB_KIND, "JobSet", "Job", "Pod"}
-                    and involved_object.name in trainjob_resources
-                ):
-                    events.append(
-                        types.Event(
-                            involved_object_kind=involved_object.kind,
-                            involved_object_name=involved_object.name,
-                            message=event.message or "",
-                            reason=event.reason or "",
-                            event_time=event.first_timestamp,
-                        )
-                    )
-
-            # Sort events by first occurrence time
-            events.sort(key=lambda e: e.event_time)
-
-            return events
-        except multiprocessing.TimeoutError as e:
-            raise TimeoutError(
-                f"Timeout getting {constants.TRAINJOB_KIND} events: {self.namespace}/{name}"
-            ) from e
+        return common_utils.get_kubernetes_job_events(
+            core_api=self.core_api,
+            namespace=self.namespace,
+            job_name=name,
+            job_kind=constants.TRAINJOB_KIND,
+            resource_names=trainjob_resources,
+            allowed_kinds={constants.TRAINJOB_KIND, "JobSet", "Job", "Pod"},
+        )
 
     def __get_runtime_from_cr(
         self,
