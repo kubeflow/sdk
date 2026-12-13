@@ -118,6 +118,9 @@ Spark as ``--jars``, ``--packages``, ``--exclude-packages`` and ``--repositories
 The SDK does not add any dependencies on its own. Spark 4.x images, including the
 default ``apache/spark:4.2.1`` image, already bundle Spark Connect.
 
+``Dependencies`` applies when the session starts. To add a JAR to a session that is
+already running, see :ref:`adding-jars-to-a-running-session`.
+
 ``Dependencies`` also works with ``submit_job()``. Prefer it over setting
 ``spark.jars``, ``spark.jars.packages``, ``spark.jars.excludes`` or
 ``spark.jars.repositories`` in ``spark_conf``.
