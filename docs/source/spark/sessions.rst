@@ -243,6 +243,25 @@ Session Management
 Use the Spark SDK to inspect and manage Spark Connect sessions in the configured
 Kubernetes namespace (defaults to ``default``).
 
+**Session states:** ``session.state`` is a ``SparkConnectState``:
+
+- ``Provisioning`` — the session was created and the operator has not reported a
+  status yet.
+- ``Ready`` — the server pod is ready and ``connect()`` can attach to it.
+- ``NotReady`` — the server pod exists but is not ready, for example while it is
+  starting or restarting.
+- ``Failed`` — ``connect()`` raises ``RuntimeError`` when it sees this state.
+
+If the operator reports a state this SDK version does not know, ``state`` is the
+plain string ``"Unknown"``. Compare against the enum rather than calling ``.value``:
+
+.. code-block:: python
+
+   from kubeflow.spark import SparkConnectState
+
+   if session.state == SparkConnectState.READY:
+       ...
+
 **List active sessions:**
 
 .. code-block:: python
