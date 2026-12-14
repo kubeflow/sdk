@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import copy
 import os
 import tempfile
 import time
@@ -19,6 +20,7 @@ from unittest.mock import MagicMock, patch
 
 from kubeflow_trainer_api import models
 import pytest
+import yaml
 
 from kubeflow.test.common import FAILED, SUCCESS, TestCase
 import kubeflow.trainer.backends.kubernetes.utils as utils
@@ -910,6 +912,39 @@ def test_get_args_from_peft_config(test_case: TestCase):
             },
             expected_error=ValueError,
         ),
+        TestCase(
+            name="new_system_prompt is emitted as a quoted string",
+            expected_status=SUCCESS,
+            config={
+                "dataset_preprocess_config": types.TorchTuneInstructDataset(
+                    new_system_prompt="Summarize: be brief",
+                ),
+            },
+            expected_output=[
+                f"dataset={constants.TORCH_TUNE_INSTRUCT_DATASET}",
+                'dataset.new_system_prompt="Summarize: be brief"',
+            ],
+        ),
+        TestCase(
+            name="new_system_prompt containing '=' raises ValueError",
+            expected_status=FAILED,
+            config={
+                "dataset_preprocess_config": types.TorchTuneInstructDataset(
+                    new_system_prompt="Reply as key=value pairs",
+                ),
+            },
+            expected_error=ValueError,
+        ),
+        TestCase(
+            name="split containing '=' raises ValueError",
+            expected_status=FAILED,
+            config={
+                "dataset_preprocess_config": types.TorchTuneInstructDataset(
+                    split="train=1",
+                ),
+            },
+            expected_error=ValueError,
+        ),
     ],
 )
 def test_get_args_from_dataset_preprocess_config(test_case: TestCase):
@@ -926,6 +961,83 @@ def test_get_args_from_dataset_preprocess_config(test_case: TestCase):
         assert test_case.expected_status == FAILED
         assert type(e) is test_case.expected_error
     print("test execution complete")
+
+
+@pytest.mark.parametrize(
+    "prompt",
+    [
+        "You are a helpful assistant.",
+        "Summarize: be brief",
+        "Answer in English # no markdown",
+        "[INST] Be concise",
+        "{role} assistant",
+        "yes",
+        "null",
+        'He said "hi"',
+        "line one\nline two",
+        "Reply \U0001f600",
+        "next\x85line\u2028separator\x7f",
+        "a long prompt " * 20,
+    ],
+)
+def test_new_system_prompt_round_trips_through_yaml(prompt: str):
+    """torchtune parses override values as YAML, so the prompt must parse back unchanged."""
+    args = utils.get_args_from_dataset_preprocess_config(
+        types.TorchTuneInstructDataset(new_system_prompt=prompt, split="train[:10%]")
+    )
+    values = dict(arg.split("=", 1) for arg in args)
+    assert yaml.safe_load(values["dataset.new_system_prompt"]) == prompt
+    assert yaml.safe_load(values["dataset.split"]) == "train[:10%]"
+
+
+@pytest.mark.parametrize(
+    "prompt, escaped",
+    [
+        (r"Keep ${name}", r"Keep \\\${name}"),
+        (r"${oc.env:HOME}", r"\\\${oc.env:HOME}"),
+        (r"Keep \${name}", r"Keep \\\\\\\${name}"),
+        (r"cost $5 {x} \ back", r"cost $5 {x} \ back"),
+    ],
+)
+def test_new_system_prompt_escapes_omegaconf_interpolation(prompt: str, escaped: str):
+    """Two OmegaConf passes must leave "${" in the prompt as literal text."""
+    args = utils.get_args_from_dataset_preprocess_config(
+        types.TorchTuneInstructDataset(new_system_prompt=prompt)
+    )
+    values = dict(arg.split("=", 1) for arg in args)
+    assert yaml.safe_load(values["dataset.new_system_prompt"]) == escaped
+
+
+@pytest.mark.parametrize(
+    "prompt",
+    [
+        "Reply \U0001f600",
+        "Keep ${name} here",
+        "Value ${dataset.x} here",
+        r"a \${b} c",
+        "${oc.env:HOME}",
+        r"cost $5 {x} \ back",
+        'Summarize: be brief # "now"\nline two',
+        "yes",
+    ],
+)
+def test_new_system_prompt_reaches_torchtune_dataset_unchanged(prompt: str):
+    """Run the override through torchtune's parse and instantiate steps with OmegaConf."""
+    oc = pytest.importorskip("omegaconf").OmegaConf
+
+    args = utils.get_args_from_dataset_preprocess_config(
+        types.TorchTuneInstructDataset(new_system_prompt=prompt)
+    )
+    arg = next(a for a in args if a.startswith("dataset.new_system_prompt="))
+
+    # torchtune's parse: CLI overrides become a dotlist merged onto the recipe config.
+    cfg = oc.merge(oc.create({"dataset": {"x": "from-config"}}), oc.from_dotlist([arg]))
+    # torchtune's config.instantiate: resolve the node, then convert it to an object.
+    node = copy.deepcopy(cfg.dataset)
+    node._set_flag(["allow_objects", "struct", "readonly"], [True, False, False])
+    node._set_parent(cfg.dataset._get_parent())
+    oc.resolve(node)
+    assert oc.to_object(node)["new_system_prompt"] == prompt
 
 
 def _build_builtin_runtime() -> types.Runtime:
@@ -1012,7 +1124,7 @@ def _build_builtin_runtime() -> types.Runtime:
             },
             expected_output=[
                 f"dataset={constants.TORCH_TUNE_INSTRUCT_DATASET}",
-                "dataset.split=train",
+                'dataset.split="train"',
             ],
         ),
         TestCase(
