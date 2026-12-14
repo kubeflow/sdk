@@ -326,6 +326,12 @@ class ContainerBackend(RuntimeBackend):
             logger.debug(f"Using image: {image}")
 
             container_utils.maybe_pull_image(self._adapter, image, self.cfg.pull_policy)
+            if (
+                not trainer.image
+                and image.removeprefix("docker.io/").startswith("pytorch/pytorch:")
+                and isinstance(self._adapter, DockerClientAdapter)
+            ):
+                self._adapter.warn_if_x86_emulation(image)
             logger.debug(f"Image ready: {image}")
 
             # Build base environment
