@@ -91,7 +91,7 @@ class SparkClient:
             options: List of configuration options (create mode only).
                 Use Name option for custom session name.
             timeout: Timeout in seconds to wait for session ready.
-            connect_timeout: Timeout in seconds for SparkSession.getOrCreate() (create mode only).
+            connect_timeout: Timeout in seconds for SparkSession creation (create mode only).
 
         Returns:
             SparkSession connected to Spark (self-managing).
@@ -110,7 +110,9 @@ class SparkClient:
             builder = SparkSession.builder.remote(base_url)
             if token:
                 builder = builder.config("spark.connect.authenticate.token", token)
-            return builder.getOrCreate()
+            # create() rather than getOrCreate(): getOrCreate() returns the session that is
+            # already active in this process and ignores base_url.
+            return builder.create()
 
         return self.backend.create_and_connect(
             num_executors=num_executors,

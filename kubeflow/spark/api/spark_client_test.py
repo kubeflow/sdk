@@ -14,7 +14,7 @@
 
 """Unit tests for SparkClient API."""
 
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -173,3 +173,48 @@ def test_submit_job_success(job, options):
             spark_conf=None,
             options=options,
         )
+
+
+def _fake_spark_session() -> MagicMock:
+    """Mimic SparkSession.builder: getOrCreate() reuses the process's session, create() doesn't."""
+    sessions: dict[str, MagicMock] = {}
+
+    def remote(url: str) -> MagicMock:
+        builder = MagicMock()
+        builder.create.side_effect = lambda: MagicMock(url=url)
+        builder.getOrCreate.side_effect = lambda: sessions.setdefault("active", MagicMock(url=url))
+        return builder
+
+    fake = MagicMock()
+    fake.builder.remote.side_effect = remote
+    return fake
+
+
+@pytest.mark.parametrize(
+    "test_case",
+    [
+        TestCase(
+            name="one server",
+            expected_status=SUCCESS,
+            config={"base_urls": ["sc://server-a:15002"]},
+        ),
+        TestCase(
+            name="second server in the same process",
+            expected_status=SUCCESS,
+            config={"base_urls": ["sc://server-a:15002", "sc://server-b:15002"]},
+        ),
+    ],
+)
+def test_connect_base_url_returns_session_for_each_url(test_case: TestCase):
+    """Test that connect(base_url=...) returns a session for that server every time."""
+    print("Executing test:", test_case.name)
+
+    with (
+        patch("kubeflow.spark.api.spark_client.KubernetesBackend"),
+        patch("kubeflow.spark.api.spark_client.SparkSession", _fake_spark_session()),
+    ):
+        client = SparkClient()
+        for base_url in test_case.config["base_urls"]:
+            session = client.connect(base_url=base_url)
+            assert session.url == base_url
+    print("test execution complete")
