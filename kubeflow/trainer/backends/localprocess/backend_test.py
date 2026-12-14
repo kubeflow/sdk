@@ -214,6 +214,7 @@ def test_get_runtime_packages(local_backend, test_case):
                 ),
                 "options": [],
             },
+            expected_output={"PET_LOCAL_ADDR": "127.0.0.1"},
         ),
         TestCase(
             name="train with custom trainer and environment variables",
@@ -236,6 +237,33 @@ def test_get_runtime_packages(local_backend, test_case):
                 ),
                 "options": [],
             },
+            expected_output={
+                "PET_LOCAL_ADDR": "127.0.0.1",
+                "CUDA_VISIBLE_DEVICES": "0",
+                "OMP_NUM_THREADS": "4",
+            },
+        ),
+        TestCase(
+            name="train keeps the local address set in the trainer env",
+            expected_status=SUCCESS,
+            config={
+                "runtime": types.Runtime(
+                    name=TORCH_RUNTIME,
+                    trainer=types.RuntimeTrainer(
+                        trainer_type=types.TrainerType.CUSTOM_TRAINER,
+                        framework="torch",
+                        num_nodes=1,
+                        image=LOCAL_RUNTIME_IMAGE,
+                    ),
+                    kind=types.RuntimeKind.TRAINING_RUNTIME,
+                ),
+                "trainer": types.CustomTrainer(
+                    func=dummy_training_function,
+                    env={"PET_LOCAL_ADDR": "::1"},
+                ),
+                "options": [],
+            },
+            expected_output={"PET_LOCAL_ADDR": "::1"},
         ),
         TestCase(
             name="train rejects kubernetes labels option",
@@ -372,6 +400,15 @@ def test_train(local_backend, mock_train_environment, test_case):
         # Verify job is tracked
         jobs = local_backend.list_jobs(runtime=runtime)
         assert any(job.name == train_job_name for job in jobs)
+
+        # Verify the env passed to the training job
+        local_job = next(
+            job
+            for job in local_backend._LocalProcessBackend__local_jobs
+            if job.name == train_job_name
+        )
+        steps = {step.step_name: step.job for step in local_job.steps}
+        assert steps["train"].env == test_case.expected_output
 
 
 @pytest.mark.parametrize(
