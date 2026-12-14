@@ -419,7 +419,9 @@ class KubernetesBackend(RuntimeBackend):
 
     def get_job(self, name: str) -> types.TrainJob:
         """Get the TrainJob object"""
+        return self.__get_trainjob_from_cr(self._get_trainjob_cr(name))
 
+    def _get_trainjob_cr(self, name: str) -> models.TrainerV1alpha1TrainJob:
         try:
             thread = self.custom_api.get_namespaced_custom_object(
                 constants.GROUP,
@@ -443,7 +445,9 @@ class KubernetesBackend(RuntimeBackend):
                 f"Failed to get {constants.TRAINJOB_KIND}: {self.namespace}/{name}"
             ) from e
 
-        return self.__get_trainjob_from_cr(trainjob)  # type: ignore
+        if trainjob is None:
+            raise RuntimeError(f"Empty {constants.TRAINJOB_KIND} response: {self.namespace}/{name}")
+        return trainjob
 
     def get_job_logs(
         self,
@@ -540,8 +544,9 @@ class KubernetesBackend(RuntimeBackend):
         logger.debug(f"{constants.TRAINJOB_KIND} {self.namespace}/{name} has been deleted")
 
     def get_job_events(self, name: str) -> list[types.Event]:
-        # Get all pod names related to this TrainJob
-        trainjob = self.get_job(name)
+        trainjob_cr = self._get_trainjob_cr(name)
+        trainjob = self.__get_trainjob_from_cr(trainjob_cr)
+        trainjob_uid = trainjob_cr.metadata.uid if trainjob_cr.metadata else None
 
         # Create set of all TrainJob-related resource names
         trainjob_resources = {name}
@@ -564,6 +569,15 @@ class KubernetesBackend(RuntimeBackend):
                     continue
 
                 involved_object = event.involved_object
+
+                # Events can outlive the TrainJob they refer to when its name is reused.
+                if (
+                    involved_object.kind == constants.TRAINJOB_KIND
+                    and trainjob_uid
+                    and involved_object.uid
+                    and involved_object.uid != trainjob_uid
+                ):
+                    continue
 
                 # Check if event is related to TrainJob resources
                 if (
