@@ -501,9 +501,17 @@ class KubernetesBackend(RuntimeBackend):
 
         # Update the OptimizationJob status from Experiment conditions.
         if optimization_job_cr.status and optimization_job_cr.status.conditions:
-            for c in optimization_job_cr.status.conditions:
+            experiment_status = optimization_job_cr.status
+            for c in experiment_status.conditions:
                 if c.type == constants.EXPERIMENT_SUCCEEDED and c.status == "True":
-                    optimization_job.status = constants.OPTIMIZATION_JOB_COMPLETE
+                    # Without maxFailedTrialCount, Katib marks the Experiment Succeeded once it
+                    # reaches maxTrialCount, even if every Trial failed.
+                    if experiment_status.trials_failed and not (
+                        experiment_status.trials_succeeded or experiment_status.trials_early_stopped
+                    ):
+                        optimization_job.status = constants.OPTIMIZATION_JOB_FAILED
+                    else:
+                        optimization_job.status = constants.OPTIMIZATION_JOB_COMPLETE
                 elif c.type == constants.OPTIMIZATION_JOB_FAILED and c.status == "True":
                     optimization_job.status = constants.OPTIMIZATION_JOB_FAILED
                 else:
