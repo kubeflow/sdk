@@ -107,19 +107,26 @@ def build_pip_install_cmd(trainer: types.CustomTrainer) -> str:
         return ""
 
     index_urls = trainer.pip_index_urls or list(constants.DEFAULT_PIP_INDEX_URLS)
-    main_idx = shlex.quote(index_urls[0])
-    extras = " ".join(f"--extra-index-url {shlex.quote(u)}" for u in index_urls[1:])
-    quoted = " ".join(shlex.quote(p) for p in pkgs)
+    # Use bash arrays so shlex-quoted tokens are evaluated once at assignment and
+    # never re-parsed or interpolated inside double-quoted echo strings.
+    packages_str = " ".join(shlex.quote(pkg) for pkg in pkgs)
+    pip_options = [f"--index-url {shlex.quote(index_urls[0])}"]
+    pip_options.extend(
+        f"--extra-index-url {shlex.quote(extra_index_url)}" for extra_index_url in index_urls[1:]
+    )
+    pip_options_str = " ".join(pip_options)
     pip_env = "PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_BREAK_SYSTEM_PACKAGES=1"
-    pip_base = f"python -m pip install --no-warn-script-location --index-url {main_idx} {extras}"
+    pip_base = 'python -m pip install --no-warn-script-location "${PIP_OPTS[@]}"'
     log_file = "/tmp/pip_install.log"
     return (
-        f"if {pip_env} {pip_base} --user {quoted} >{log_file} 2>&1; then "
-        f'echo "Successfully installed Python packages (user): {quoted}"; '
-        f"elif {pip_env} {pip_base} {quoted} >>{log_file} 2>&1; then "
-        f'echo "Successfully installed Python packages (system-wide): {quoted}"; '
+        f"PACKAGES=({packages_str}); "
+        f"PIP_OPTS=({pip_options_str}); "
+        f'if {pip_env} {pip_base} --user "${{PACKAGES[@]}}" >{log_file} 2>&1; then '
+        f'echo "Successfully installed Python packages (user): ${{PACKAGES[*]}}"; '
+        f'elif {pip_env} {pip_base} "${{PACKAGES[@]}}" >>{log_file} 2>&1; then '
+        f'echo "Successfully installed Python packages (system-wide): ${{PACKAGES[*]}}"; '
         f"else "
-        f'echo "ERROR: Failed to install Python packages: {quoted}" >&2; '
+        f'echo "ERROR: Failed to install Python packages: ${{PACKAGES[*]}}" >&2; '
         f"cat {log_file} >&2; exit 1; "
         f"fi && "
     )
