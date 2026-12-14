@@ -118,12 +118,6 @@ jobs:
             PAPERMILL_TIMEOUT=600
 
           make test-e2e-notebook \
-            NOTEBOOK_INPUT=./examples/spark/iceberg_seaweedfs.ipynb \
-            NOTEBOOK_OUTPUT=${OUT}_iceberg_seaweedfs.ipynb \
-            PAPERMILL_PARAMS="-p S3_ENDPOINT $S3_ENDPOINT -p S3_REGION $S3_REGION -p S3_BUCKET e2e -p S3_SECRET_NAME $S3_SECRET_NAME" \
-            PAPERMILL_TIMEOUT=600
-
-          make test-e2e-notebook \
             NOTEBOOK_INPUT=./examples/spark/connect_existing_session.ipynb \
             NOTEBOOK_OUTPUT=${OUT}_connect_existing_session.ipynb \
             PAPERMILL_TIMEOUT=600
@@ -142,6 +136,12 @@ jobs:
           make test-e2e-notebook \
             NOTEBOOK_INPUT=./examples/spark/spark_connect_simple.ipynb \
             NOTEBOOK_OUTPUT=${OUT}_spark_connect_simple.ipynb \
+            PAPERMILL_TIMEOUT=600
+
+          make test-e2e-notebook \
+            NOTEBOOK_INPUT=./examples/spark/iceberg_seaweedfs.ipynb \
+            NOTEBOOK_OUTPUT=${OUT}_iceberg_seaweedfs.ipynb \
+            PAPERMILL_PARAMS="-p S3_ENDPOINT $S3_ENDPOINT -p S3_REGION $S3_REGION -p S3_BUCKET e2e -p S3_SECRET_NAME $S3_SECRET_NAME" \
             PAPERMILL_TIMEOUT=600
         timeout-minutes: 40
 
