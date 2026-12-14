@@ -111,6 +111,9 @@ JOBSET_NAME_LABEL = "jobset.sigs.k8s.io/jobset-name"
 # The label key to identify the JobSet's ReplicatedJob of the Pod.
 JOBSET_RJOB_NAME_LABEL = "jobset.sigs.k8s.io/replicatedjob-name"
 
+# The label key to identify the Job replica index within a JobSet ReplicatedJob.
+JOBSET_JOB_INDEX_LABEL = "jobset.sigs.k8s.io/job-index"
+
 # The label key to identify the Job completion index of the Pod.
 JOB_INDEX_LABEL = "batch.kubernetes.io/job-completion-index"
 
