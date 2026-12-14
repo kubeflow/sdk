@@ -31,6 +31,11 @@ async def sample_async_function() -> None:
     pass
 
 
+async def sample_async_generator_function():
+    """Sample async generator function for testing."""
+    yield
+
+
 def sample_decorator(func):
     """Pass-through decorator for testing."""
     return func
@@ -125,6 +130,13 @@ def test_validate_wait_for_job_status(test_case):
             name="async function",
             expected_status=SUCCESS,
             config={"func": sample_async_function},
+            expected_error=ValueError,
+            expected_output="Async functions are not supported.",
+        ),
+        TestCase(
+            name="async generator function",
+            expected_status=SUCCESS,
+            config={"func": sample_async_generator_function},
             expected_error=ValueError,
             expected_output="Async functions are not supported.",
         ),
