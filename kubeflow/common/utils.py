@@ -20,10 +20,58 @@ import textwrap
 from kubernetes import config
 
 from kubeflow.common import constants
+from kubeflow.common.types import KubernetesBackendConfig
 
 
 def is_running_in_k8s() -> bool:
     return os.path.isdir("/var/run/secrets/kubernetes.io/")
+
+
+def load_kube_config(cfg: KubernetesBackendConfig) -> None:
+    """Load the Kubernetes client configuration for a backend.
+
+    Trainer, Optimizer and Spark share this so that a given KubernetesBackendConfig
+    resolves to the same cluster in every client.
+
+    Precedence:
+        1. ``client_configuration`` is set: nothing is loaded, the caller builds its
+           API client from it.
+        2. ``config_file`` is set, or the SDK runs outside a pod: kube-config is loaded
+           with ``config_file`` and ``context``.
+        3. ``context`` is set inside a pod: kube-config is loaded with that context, so
+           a pod with a mounted kube-config for another cluster reaches that cluster.
+           If no usable kube-config is found, in-cluster config is loaded.
+        4. Otherwise in-cluster config is loaded. If that fails, kube-config is tried
+           so a pod with a mounted kube-config still works.
+
+    Args:
+        cfg: Kubernetes backend configuration.
+
+    Raises:
+        kubernetes.config.ConfigException: If no configuration can be loaded.
+    """
+    if cfg.client_configuration is not None:
+        return
+
+    if cfg.config_file or not is_running_in_k8s():
+        config.load_kube_config(config_file=cfg.config_file, context=cfg.context)
+        return
+
+    if cfg.context:
+        try:
+            config.load_kube_config(context=cfg.context)
+            return
+        except config.ConfigException as kube_config_error:
+            try:
+                config.load_incluster_config()
+            except config.ConfigException:
+                raise kube_config_error from None
+            return
+
+    try:
+        config.load_incluster_config()
+    except config.ConfigException:
+        config.load_kube_config()
 
 
 def get_default_target_namespace(context: str | None = None) -> str:
