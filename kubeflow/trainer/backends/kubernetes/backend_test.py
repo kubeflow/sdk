@@ -485,6 +485,9 @@ def list_namespaced_custom_object_response(*args, **kwargs):
             add_status(create_train_job(train_job_name="basic-job-1")),
             add_status(create_train_job(train_job_name="basic-job-2")),
         ]
+        if args[2] == DELETED_RUNTIME:
+            items[0].metadata.name = JOB_WITH_DELETED_RUNTIME
+            items[0].spec.runtime_ref.name = DELETED_RUNTIME
         mock_thread.get.return_value = normalize_model(
             models.TrainerV1alpha1TrainJobList(items=items),
             models.TrainerV1alpha1TrainJobList,
@@ -1626,26 +1629,21 @@ def test_train(kubernetes_backend, test_case):
         ),
     ],
 )
-def test_get_job(kubernetes_backend, test_case):
+def test_get_job(kubernetes_backend, test_case, caplog):
     """Test KubernetesBackend.get_job with basic success path."""
     print("Executing test:", test_case.name)
     try:
-        job = kubernetes_backend.get_job(**test_case.config)
+        with caplog.at_level(logging.WARNING):
+            job = kubernetes_backend.get_job(**test_case.config)
 
         assert test_case.expected_status == SUCCESS
         assert asdict(job) == asdict(test_case.expected_output)
+        if job.runtime is None:
+            assert DELETED_RUNTIME in caplog.text
 
     except Exception as e:
         assert type(e) is test_case.expected_error
     print("test execution complete")
-
-
-def test_get_job_warns_when_runtime_is_deleted(kubernetes_backend, caplog):
-    """Test KubernetesBackend.get_job logs a warning when the TrainJob's runtime is deleted."""
-    with caplog.at_level(logging.WARNING):
-        kubernetes_backend.get_job(JOB_WITH_DELETED_RUNTIME)
-
-    assert DELETED_RUNTIME in caplog.text
 
 
 @pytest.mark.parametrize(
@@ -1660,6 +1658,31 @@ def test_get_job_warns_when_runtime_is_deleted(kubernetes_backend, caplog):
                     runtime_name=TORCH_RUNTIME,
                     train_job_name="basic-job-1",
                 ),
+                get_train_job_data_type(
+                    runtime_name=TORCH_RUNTIME,
+                    train_job_name="basic-job-2",
+                ),
+            ],
+        ),
+        TestCase(
+            name="returns jobs whose runtime is deleted",
+            expected_status=SUCCESS,
+            config={"namespace": DELETED_RUNTIME},
+            expected_output=[
+                get_train_job_with_deleted_runtime_data_type(
+                    train_job_name=JOB_WITH_DELETED_RUNTIME,
+                ),
+                get_train_job_data_type(
+                    runtime_name=TORCH_RUNTIME,
+                    train_job_name="basic-job-2",
+                ),
+            ],
+        ),
+        TestCase(
+            name="filters by runtime when another job's runtime is deleted",
+            expected_status=SUCCESS,
+            config={"namespace": DELETED_RUNTIME, "runtime": create_runtime_type(TORCH_RUNTIME)},
+            expected_output=[
                 get_train_job_data_type(
                     runtime_name=TORCH_RUNTIME,
                     train_job_name="basic-job-2",
@@ -1685,11 +1708,11 @@ def test_list_jobs(kubernetes_backend, test_case):
     print("Executing test:", test_case.name)
     try:
         kubernetes_backend.namespace = test_case.config.get("namespace", DEFAULT_NAMESPACE)
-        jobs = kubernetes_backend.list_jobs()
+        jobs = kubernetes_backend.list_jobs(runtime=test_case.config.get("runtime"))
 
         assert test_case.expected_status == SUCCESS
         assert isinstance(jobs, list)
-        assert len(jobs) == 2
+        assert len(jobs) == len(test_case.expected_output)
         assert [asdict(j) for j in jobs] == [asdict(r) for r in test_case.expected_output]
 
     except Exception as e:
