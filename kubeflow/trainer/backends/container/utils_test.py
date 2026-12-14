@@ -206,3 +206,40 @@ def test_get_training_script_code(test_case: TestCase):
             match=test_case.expected_output,
         ):
             container_utils.get_training_script_code(trainer)
+
+
+@pytest.mark.parametrize(
+    "test_case",
+    [
+        TestCase(
+            name="dataset initializer with secret_ref",
+            expected_status=FAILED,
+            config={
+                "build": lambda: container_utils.get_dataset_initializer(
+                    types.HuggingFaceDatasetInitializer(
+                        storage_uri="hf://user/dataset", secret_ref="hf-secret"
+                    ),
+                    None,
+                )
+            },
+            expected_error=ValueError,
+        ),
+        TestCase(
+            name="model initializer with secret_ref",
+            expected_status=FAILED,
+            config={
+                "build": lambda: container_utils.get_model_initializer(
+                    types.S3ModelInitializer(
+                        storage_uri="s3://bucket/model", secret_ref="s3-secret"
+                    ),
+                    None,
+                )
+            },
+            expected_error=ValueError,
+        ),
+    ],
+)
+def test_container_initializer_rejects_secret_ref(test_case: TestCase) -> None:
+    """secret_ref needs a Kubernetes Secret, so the container backend must reject it."""
+    with pytest.raises(test_case.expected_error, match="only supported by the Kubernetes backend"):
+        test_case.config["build"]()
