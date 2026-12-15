@@ -23,6 +23,8 @@ from collections.abc import Iterator
 
 from kubeflow.trainer.backends.container.adapters.base import BaseContainerClientAdapter
 
+_NANO_CPUS_PER_CPU = 1_000_000_000
+
 
 class DockerClientAdapter(BaseContainerClientAdapter):
     """Adapter for Docker client."""
@@ -86,8 +88,22 @@ class DockerClientAdapter(BaseContainerClientAdapter):
         labels: dict[str, str],
         volumes: dict[str, dict[str, str]],
         working_dir: str,
+        *,
+        cpus: float | None = None,
+        mem_limit: int | None = None,
     ) -> str:
         """Create and start a Docker container."""
+        limits: dict[str, int] = {}
+        if cpus is not None:
+            # docker-py takes the CPU limit in nano_cpus, the same unit
+            # `docker run --cpus` is translated into.
+            # A limit of 0 means "no limit" to the runtime, so a tiny positive
+            # request keeps a limit of at least one nano CPU instead of rounding
+            # down to unlimited.
+            limits["nano_cpus"] = max(int(round(cpus * _NANO_CPUS_PER_CPU)), 1)
+        if mem_limit is not None:
+            limits["mem_limit"] = mem_limit
+
         container = self.client.containers.run(
             image=image,
             command=tuple(command),
@@ -99,6 +115,7 @@ class DockerClientAdapter(BaseContainerClientAdapter):
             labels=labels,
             volumes=volumes,
             auto_remove=False,
+            **limits,
         )
         return container.id
 
