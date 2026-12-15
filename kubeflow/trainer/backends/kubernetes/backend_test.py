@@ -75,6 +75,10 @@ FAIL_LOGS = "fail_logs"
 LIST_RUNTIMES = "list_runtimes"
 BASIC_TRAIN_JOB_NAME = "basic-job"
 JOB_WITH_POD_RESTARTS = "job-with-pod-restarts"
+JOB_WITH_DELETED_RUNTIME = "job-with-deleted-runtime"
+RUNNING_JOB_WITH_DELETED_RUNTIME = "running-job-with-deleted-runtime"
+JOB_WITH_FORBIDDEN_RUNTIME = "job-with-forbidden-runtime"
+DELETED_RUNTIME = "deleted-runtime"
 TRAIN_JOBS = "trainjobs"
 TRAIN_JOB_WITH_BUILT_IN_TRAINER = "train-job-with-built-in-trainer"
 TRAIN_JOB_WITH_CUSTOM_TRAINER = "train-job-with-custom-trainer"
@@ -407,6 +411,8 @@ def get_cluster_custom_object_response(*args, **kwargs):
         raise multiprocessing.TimeoutError()
     if args[3] == RUNTIME:
         raise RuntimeError()
+    if args[3] == DELETED_RUNTIME:
+        raise client.ApiException(status=404)
     if args[2] == constants.CLUSTER_TRAINING_RUNTIME_PLURAL:
         mock_thread.get.return_value = normalize_model(
             create_cluster_training_runtime(name=args[3]),
@@ -423,12 +429,19 @@ def get_namespaced_custom_object_response(*args, **kwargs):
         raise multiprocessing.TimeoutError()
     if args[2] == RUNTIME or args[4] == RUNTIME:
         raise RuntimeError()
-    if args[4] == NOT_FOUND:
+    if args[4] in {NOT_FOUND, DELETED_RUNTIME}:
         raise client.ApiException(status=404)
     if args[4] == FORBIDDEN:
         raise client.ApiException(status=403)
     if args[3] == TRAIN_JOBS:  # TODO: review this.
-        mock_thread.get.return_value = add_status(create_train_job(train_job_name=args[4]))
+        train_job = create_train_job(train_job_name=args[4])
+        if args[4] != RUNNING_JOB_WITH_DELETED_RUNTIME:
+            train_job = add_status(train_job)
+        if args[4] in {JOB_WITH_DELETED_RUNTIME, RUNNING_JOB_WITH_DELETED_RUNTIME}:
+            train_job.spec.runtime_ref.name = DELETED_RUNTIME
+        elif args[4] == JOB_WITH_FORBIDDEN_RUNTIME:
+            train_job.spec.runtime_ref.name = FORBIDDEN
+        mock_thread.get.return_value = train_job
     elif args[3] == constants.TRAINING_RUNTIME_PLURAL:
         # Return a namespaced TrainingRuntime for the requested name.
         mock_thread.get.return_value = normalize_model(
@@ -473,6 +486,9 @@ def list_namespaced_custom_object_response(*args, **kwargs):
             add_status(create_train_job(train_job_name="basic-job-1")),
             add_status(create_train_job(train_job_name="basic-job-2")),
         ]
+        if args[2] == DELETED_RUNTIME:
+            items[0].metadata.name = JOB_WITH_DELETED_RUNTIME
+            items[0].spec.runtime_ref.name = DELETED_RUNTIME
         mock_thread.get.return_value = normalize_model(
             models.TrainerV1alpha1TrainJobList(items=items),
             models.TrainerV1alpha1TrainJobList,
@@ -817,6 +833,18 @@ def get_train_job_data_type(
         num_nodes=2,
         status="Complete",
     )
+
+
+def get_train_job_with_deleted_runtime_data_type(
+    train_job_name: str,
+    status: str = constants.TRAINJOB_COMPLETE,
+) -> types.TrainJob:
+    """Create the expected TrainJob after its runtime is deleted."""
+    train_job = get_train_job_data_type(DELETED_RUNTIME, train_job_name)
+    train_job.runtime = None
+    train_job.num_nodes = None
+    train_job.status = status
+    return train_job
 
 
 def get_train_job_with_restarted_pods_data_type(
@@ -1658,6 +1686,29 @@ def test_train(kubernetes_backend, test_case):
             ),
         ),
         TestCase(
+            name="returns the job without a runtime when the runtime is deleted",
+            expected_status=SUCCESS,
+            config={"name": JOB_WITH_DELETED_RUNTIME},
+            expected_output=get_train_job_with_deleted_runtime_data_type(
+                train_job_name=JOB_WITH_DELETED_RUNTIME,
+            ),
+        ),
+        TestCase(
+            name="reports Running from the node Pods when the runtime is deleted",
+            expected_status=SUCCESS,
+            config={"name": RUNNING_JOB_WITH_DELETED_RUNTIME},
+            expected_output=get_train_job_with_deleted_runtime_data_type(
+                train_job_name=RUNNING_JOB_WITH_DELETED_RUNTIME,
+                status=constants.TRAINJOB_RUNNING,
+            ),
+        ),
+        TestCase(
+            name="runtime error when the runtime is forbidden",
+            expected_status=FAILED,
+            config={"name": JOB_WITH_FORBIDDEN_RUNTIME},
+            expected_error=RuntimeError,
+        ),
+        TestCase(
             name="timeout error when getting job",
             expected_status=FAILED,
             config={"name": TIMEOUT},
@@ -1671,14 +1722,17 @@ def test_train(kubernetes_backend, test_case):
         ),
     ],
 )
-def test_get_job(kubernetes_backend, test_case):
+def test_get_job(kubernetes_backend, test_case, caplog):
     """Test KubernetesBackend.get_job with basic success path."""
     print("Executing test:", test_case.name)
     try:
-        job = kubernetes_backend.get_job(**test_case.config)
+        with caplog.at_level(logging.WARNING):
+            job = kubernetes_backend.get_job(**test_case.config)
 
         assert test_case.expected_status == SUCCESS
         assert asdict(job) == asdict(test_case.expected_output)
+        if job.runtime is None:
+            assert DELETED_RUNTIME in caplog.text
 
     except Exception as e:
         assert type(e) is test_case.expected_error
@@ -1704,6 +1758,31 @@ def test_get_job(kubernetes_backend, test_case):
             ],
         ),
         TestCase(
+            name="returns jobs whose runtime is deleted",
+            expected_status=SUCCESS,
+            config={"namespace": DELETED_RUNTIME},
+            expected_output=[
+                get_train_job_with_deleted_runtime_data_type(
+                    train_job_name=JOB_WITH_DELETED_RUNTIME,
+                ),
+                get_train_job_data_type(
+                    runtime_name=TORCH_RUNTIME,
+                    train_job_name="basic-job-2",
+                ),
+            ],
+        ),
+        TestCase(
+            name="filters by runtime when another job's runtime is deleted",
+            expected_status=SUCCESS,
+            config={"namespace": DELETED_RUNTIME, "runtime": create_runtime_type(TORCH_RUNTIME)},
+            expected_output=[
+                get_train_job_data_type(
+                    runtime_name=TORCH_RUNTIME,
+                    train_job_name="basic-job-2",
+                ),
+            ],
+        ),
+        TestCase(
             name="timeout error when listing jobs",
             expected_status=FAILED,
             config={"namespace": TIMEOUT},
@@ -1722,11 +1801,11 @@ def test_list_jobs(kubernetes_backend, test_case):
     print("Executing test:", test_case.name)
     try:
         kubernetes_backend.namespace = test_case.config.get("namespace", DEFAULT_NAMESPACE)
-        jobs = kubernetes_backend.list_jobs()
+        jobs = kubernetes_backend.list_jobs(runtime=test_case.config.get("runtime"))
 
         assert test_case.expected_status == SUCCESS
         assert isinstance(jobs, list)
-        assert len(jobs) == 2
+        assert len(jobs) == len(test_case.expected_output)
         assert [asdict(j) for j in jobs] == [asdict(r) for r in test_case.expected_output]
 
     except Exception as e:
