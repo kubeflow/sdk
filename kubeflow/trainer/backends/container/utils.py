@@ -186,12 +186,16 @@ def maybe_pull_image(adapter, image: str, pull_policy: str):
                 raise RuntimeError(f"Image '{image}' not found locally and pull policy is Never")
             return
         if policy == "always":
-            logger.debug(f"Pulling image (Always): {image}")
+            logger.warning(
+                f"Pulling image '{image}' (this may take several minutes on first run)..."
+            )
             adapter.pull_image(image)
             return
         # IfNotPresent
         if not adapter.image_exists(image):
-            logger.debug(f"Pulling image (IfNotPresent): {image}")
+            logger.warning(
+                f"Pulling image '{image}' (this may take several minutes on first run)..."
+            )
             adapter.pull_image(image)
     except Exception as e:
         raise RuntimeError(f"Failed to ensure image '{image}': {e}") from e
