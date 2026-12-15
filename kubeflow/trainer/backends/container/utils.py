@@ -17,7 +17,6 @@ Utility functions for the Container backend.
 """
 
 from dataclasses import dataclass
-from decimal import Decimal
 import logging
 import math
 import os
@@ -403,14 +402,19 @@ def _parse_cpu_limit(cpu: object) -> float | None:
         raise ValueError(f"Invalid cpu resource: {cpu!r} is not a number of CPUs")
 
     if isinstance(cpu, int | float):
-        cpus = float(cpu)
+        try:
+            cpus = float(cpu)
+        except OverflowError as e:
+            # An integer too large for a float is as unusable as inf, so it gets
+            # the same error as the other non-finite values.
+            raise ValueError(f"Invalid cpu resource: {cpu!r} is not a finite number of CPUs") from e
     elif isinstance(cpu, str):
         raw = cpu.strip()
         try:
             # Kubernetes-style millicores, for example "500m", are a thousandth
             # of a CPU.
             cpus = float(raw[:-1]) / 1000 if raw.endswith("m") else float(raw)
-        except ValueError as e:
+        except (ValueError, OverflowError) as e:
             raise ValueError(f"Invalid cpu resource: {cpu!r} is not a number of CPUs") from e
     else:
         raise ValueError(f"Invalid cpu resource: {cpu!r} is not a number of CPUs")
@@ -426,11 +430,24 @@ def _parse_cpu_limit(cpu: object) -> float | None:
     return cpus
 
 
+def _quantity_to_bytes(quantity: str, multiplier: int) -> int:
+    """Scale a decimal quantity string to bytes with integer arithmetic.
+
+    Multiplying Decimals would round the product to the caller's context
+    precision, so ``1.001G`` could come back as 1000000000 bytes when a caller
+    had lowered that precision. The digits are scaled by their own decimal
+    places instead, which gives the same answer whatever the context is.
+    """
+    whole, _, fraction = quantity.partition(".")
+    return (int(whole + fraction) * multiplier) // 10 ** len(fraction)
+
+
 def _parse_memory_limit(memory: object) -> int | None:
     """Parse a memory entry into a byte count.
 
-    Fractional quantities are converted with Decimal rather than float, so
-    ``1.001G`` is exactly 1001000000 bytes and not the nearest float product.
+    Fractional quantities are converted with integer arithmetic rather than
+    float or Decimal, so ``1.001G`` is exactly 1001000000 bytes whatever the
+    caller's Decimal context is.
     """
     if memory is None:
         return None
@@ -447,7 +464,7 @@ def _parse_memory_limit(memory: object) -> int | None:
                 f"Invalid memory resource: {memory!r} is not a byte size such as "
                 "'2Gi', '10G' or '1024'"
             )
-        limit = int(Decimal(match.group(1)) * _MEMORY_UNITS[match.group(2) or ""])
+        limit = _quantity_to_bytes(match.group(1), _MEMORY_UNITS[match.group(2) or ""])
     else:
         raise ValueError(f"Invalid memory resource: {memory!r} is not a byte size")
 

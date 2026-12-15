@@ -12,6 +12,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import decimal
+
 import pytest
 
 from kubeflow.common.constants import UNKNOWN
@@ -258,9 +260,9 @@ def test_container_resource_limits_rejects_unparseable_values(resources_per_node
 
 @pytest.mark.parametrize(
     "cpu",
-    [float("inf"), float("-inf"), float("nan"), "inf", "nan", "Infinity"],
+    [float("inf"), float("-inf"), float("nan"), "inf", "nan", "Infinity", 10**400],
 )
-def test_container_resource_limits_rejects_non_finite_cpu(cpu: object):
+def test_container_resource_limits_rejects_non_finite_cpu(cpu: object) -> None:
     # A non-finite value would reach the adapter and raise OverflowError when it
     # converts to nano_cpus or a quota, so it is rejected here with the same
     # error as any other unreadable value.
@@ -279,7 +281,23 @@ def test_container_resource_limits_rejects_non_finite_cpu(cpu: object):
 )
 def test_container_resource_limits_converts_fractional_memory_exactly(
     memory: str, expected_bytes: int
-):
+) -> None:
     # float arithmetic turns 1.001G into 1000999999, a byte count nobody asked
     # for; the conversion has to be exact.
     assert container_utils.container_resource_limits({"memory": memory}) == (None, expected_bytes)
+
+
+def test_container_resource_limits_ignores_decimal_context() -> None:
+    # The conversion must not depend on the caller's Decimal context: at a
+    # precision of 3 the product would round to 1000000000 bytes.
+    with decimal.localcontext() as context:
+        context.prec = 3
+        assert container_utils.container_resource_limits({"memory": "1.001G"}) == (
+            None,
+            1_001_000_000,
+        )
+        # Thirty-one significant digits would round up to the next byte under
+        # the default precision.
+        assert container_utils.container_resource_limits(
+            {"memory": "0.99999999999999999999999999999G"}
+        ) == (None, 999_999_999)
