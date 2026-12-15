@@ -97,7 +97,10 @@ class DockerClientAdapter(BaseContainerClientAdapter):
         if cpus is not None:
             # docker-py takes the CPU limit in nano_cpus, the same unit
             # `docker run --cpus` is translated into.
-            limits["nano_cpus"] = int(round(cpus * _NANO_CPUS_PER_CPU))
+            # A limit of 0 means "no limit" to the runtime, so a tiny positive
+            # request keeps a limit of at least one nano CPU instead of rounding
+            # down to unlimited.
+            limits["nano_cpus"] = max(int(round(cpus * _NANO_CPUS_PER_CPU)), 1)
         if mem_limit is not None:
             limits["mem_limit"] = mem_limit
 

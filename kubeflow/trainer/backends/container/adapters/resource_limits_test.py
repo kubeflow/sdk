@@ -116,3 +116,14 @@ def test_podman_adapter_keeps_a_quota_for_a_tiny_cpu_request() -> None:
     # request must not round down to unlimited.
     assert call["cpu_quota"] == 1
     assert call["cpu_period"] == 100_000
+
+
+def test_docker_adapter_keeps_a_limit_for_a_tiny_cpu_request() -> None:
+    adapter = make_adapter(DockerClientAdapter)
+
+    create_container(adapter, cpus=1e-12)
+
+    call = adapter.client.containers.calls[0]
+    # A limit of 0 means "no limit" to the runtime, so the smallest positive
+    # request must not round down to unlimited.
+    assert call["nano_cpus"] == 1
