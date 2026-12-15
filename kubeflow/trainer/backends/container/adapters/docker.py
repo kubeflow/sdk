@@ -86,8 +86,16 @@ class DockerClientAdapter(BaseContainerClientAdapter):
         labels: dict[str, str],
         volumes: dict[str, dict[str, str]],
         working_dir: str,
+        cpus: float | None = None,
+        mem_limit: str | None = None,
     ) -> str:
         """Create and start a Docker container."""
+        limits: dict[str, float | str] = {}
+        if cpus is not None:
+            limits["cpus"] = cpus
+        if mem_limit is not None:
+            limits["mem_limit"] = mem_limit
+
         container = self.client.containers.run(
             image=image,
             command=tuple(command),
@@ -99,6 +107,7 @@ class DockerClientAdapter(BaseContainerClientAdapter):
             labels=labels,
             volumes=volumes,
             auto_remove=False,
+            **limits,
         )
         return container.id
 

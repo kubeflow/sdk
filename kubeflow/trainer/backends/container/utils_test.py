@@ -206,3 +206,46 @@ def test_get_training_script_code(test_case: TestCase):
             match=test_case.expected_output,
         ):
             container_utils.get_training_script_code(trainer)
+
+
+@pytest.mark.parametrize(
+    "resources_per_node,expected",
+    [
+        (None, (None, None)),
+        ({}, (None, None)),
+        ({"gpu": 1}, (None, None)),
+        ({"cpu": 5}, (5.0, None)),
+        ({"cpu": "5"}, (5.0, None)),
+        ({"cpu": 2.5}, (2.5, None)),
+        ({"cpu": "500m"}, (0.5, None)),
+        ({"memory": "10G"}, (None, "10G")),
+        ({"memory": "2Gi"}, (None, "2Gi")),
+        ({"memory": "512Mi"}, (None, "512Mi")),
+        ({"memory": 1024}, (None, "1024")),
+        ({"cpu": 2, "memory": "2Gi"}, (2.0, "2Gi")),
+        ({"gpu": 4, "cpu": 8, "memory": "32G"}, (8.0, "32G")),
+    ],
+)
+def test_container_resource_limits(resources_per_node, expected):
+    assert container_utils.container_resource_limits(resources_per_node) == expected
+
+
+@pytest.mark.parametrize(
+    "resources_per_node",
+    [
+        {"cpu": "two"},
+        {"cpu": "5x"},
+        {"cpu": 0},
+        {"cpu": -1},
+        {"cpu": True},
+        {"memory": "10 gigabytes"},
+        {"memory": "2"},
+        {"memory": 0},
+        {"memory": True},
+    ],
+)
+def test_container_resource_limits_rejects_unparseable_values(resources_per_node):
+    # A value the runtime cannot apply must not be dropped silently: that is the
+    # bug this translation exists to fix.
+    with pytest.raises(ValueError):
+        container_utils.container_resource_limits(resources_per_node)

@@ -20,6 +20,7 @@ from dataclasses import dataclass
 import logging
 import os
 from pathlib import Path
+import re
 import shlex
 
 from kubeflow.common.constants import UNKNOWN
@@ -337,3 +338,88 @@ def get_model_initializer(model: types.BaseInitializer, config) -> ContainerInit
         command=["bash", "-c", "python -m pkg.initializers.model"],
         env=env,
     )
+
+
+# Memory sizes the container runtime understands: a number followed by an
+# optional unit. Docker and Podman both parse this form, including the
+# Kubernetes-style "Gi"/"Mi" spellings.
+_MEMORY_SIZE_PATTERN = re.compile(r"^\d+(?:\.\d+)?(?:[kmgt]i?b?|b)$", re.IGNORECASE)
+
+
+def container_resource_limits(
+    resources_per_node: dict | None,
+) -> tuple[float | None, str | None]:
+    """Translate ``resources_per_node`` into container runtime limits.
+
+    The container backend runs training in a local container, so the ``cpu`` and
+    ``memory`` entries of ``resources_per_node`` become that container's own
+    limits rather than being dropped. ``cpu`` becomes a fractional CPU count and
+    ``memory`` a byte-size string the runtime parses.
+
+    Args:
+        resources_per_node: The trainer's ``resources_per_node`` mapping, or None.
+
+    Returns:
+        A ``(cpus, mem_limit)`` tuple. An entry is None when that resource was not
+        requested, so the caller can leave the runtime default in place.
+
+    Raises:
+        ValueError: If ``cpu`` or ``memory`` is present but cannot be interpreted.
+    """
+    if not resources_per_node:
+        return None, None
+
+    return (
+        _parse_cpu_limit(resources_per_node.get("cpu")),
+        _parse_memory_limit(resources_per_node.get("memory")),
+    )
+
+
+def _parse_cpu_limit(cpu) -> float | None:
+    """Parse a cpu entry into a fractional CPU count."""
+    if cpu is None:
+        return None
+
+    if isinstance(cpu, bool):
+        raise ValueError(f"Invalid cpu resource: {cpu!r} is not a number of CPUs")
+
+    if isinstance(cpu, int | float):
+        cpus = float(cpu)
+    elif isinstance(cpu, str):
+        raw = cpu.strip()
+        try:
+            # Kubernetes-style millicores, for example "500m", are a thousandth
+            # of a CPU.
+            cpus = float(raw[:-1]) / 1000 if raw.endswith("m") else float(raw)
+        except ValueError as e:
+            raise ValueError(f"Invalid cpu resource: {cpu!r} is not a number of CPUs") from e
+    else:
+        raise ValueError(f"Invalid cpu resource: {cpu!r} is not a number of CPUs")
+
+    if cpus <= 0:
+        raise ValueError(f"Invalid cpu resource: {cpu!r} must be greater than zero")
+    return cpus
+
+
+def _parse_memory_limit(memory) -> str | None:
+    """Parse a memory entry into a byte-size string the runtime accepts."""
+    if memory is None:
+        return None
+
+    if isinstance(memory, bool):
+        raise ValueError(f"Invalid memory resource: {memory!r} is not a byte size")
+
+    if isinstance(memory, int):
+        if memory <= 0:
+            raise ValueError(f"Invalid memory resource: {memory!r} must be greater than zero")
+        return str(memory)
+
+    if isinstance(memory, str):
+        raw = memory.strip()
+        if not _MEMORY_SIZE_PATTERN.match(raw):
+            raise ValueError(
+                f"Invalid memory resource: {memory!r} is not a byte size such as '10G' or '2Gi'"
+            )
+        return raw
+
+    raise ValueError(f"Invalid memory resource: {memory!r} is not a byte size")

@@ -92,8 +92,16 @@ class PodmanClientAdapter(BaseContainerClientAdapter):
         labels: dict[str, str],
         volumes: dict[str, dict[str, str]],
         working_dir: str,
+        cpus: float | None = None,
+        mem_limit: str | None = None,
     ) -> str:
         """Create and start a Podman container."""
+        limits: dict[str, float | str] = {}
+        if cpus is not None:
+            limits["cpus"] = cpus
+        if mem_limit is not None:
+            limits["mem_limit"] = mem_limit
+
         container = self.client.containers.run(
             image=image,
             command=command,
@@ -105,6 +113,7 @@ class PodmanClientAdapter(BaseContainerClientAdapter):
             volumes=volumes,
             detach=True,
             remove=False,
+            **limits,
         )
         return container.id
 
