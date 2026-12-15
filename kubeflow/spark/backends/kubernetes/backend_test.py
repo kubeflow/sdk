@@ -24,7 +24,7 @@ from kubernetes.client import ApiException
 import pytest
 
 from kubeflow.common.types import KubernetesBackendConfig
-from kubeflow.spark.backends.kubernetes import constants
+from kubeflow.spark.backends.kubernetes import backend as backend_module, constants
 from kubeflow.spark.backends.kubernetes.backend import KubernetesBackend
 from kubeflow.spark.backends.kubernetes.utils import (
     validate_spark_connect_url,
@@ -793,6 +793,82 @@ def test_wait_for_connect_port(kubernetes_backend, test_case):
 
     assert result is test_case.expected_output
     print("test execution complete")
+
+
+@pytest.mark.parametrize(
+    "test_case",
+    [
+        TestCase(
+            name="retry interval exceeds remaining budget",
+            config={"timeout": 1, "interval": 5, "connect_duration": 0},
+            expected_output={"result": False, "elapsed": 1, "timeouts": [1], "sleeps": [1]},
+        ),
+        TestCase(
+            name="connect consumes entire remaining budget",
+            config={"timeout": 1, "interval": 2, "connect_duration": 2},
+            expected_output={"result": False, "elapsed": 1, "timeouts": [1], "sleeps": []},
+        ),
+        TestCase(
+            name="sleep uses budget remaining after connect",
+            config={"timeout": 1, "interval": 2, "connect_duration": 0.75},
+            expected_output={"result": False, "elapsed": 1, "timeouts": [1], "sleeps": [0.25]},
+        ),
+        TestCase(
+            name="repeated connects retain two second cap",
+            config={"timeout": 5, "interval": 1, "connect_duration": 2},
+            expected_output={"result": False, "elapsed": 5, "timeouts": [2, 2], "sleeps": [1]},
+        ),
+        TestCase(
+            name="successful retry before deadline",
+            config={"timeout": 4, "interval": 0.25, "connect_duration": 0.5, "success_on": 2},
+            expected_output={"result": True, "elapsed": 1.25, "timeouts": [2, 2], "sleeps": [0.25]},
+        ),
+        TestCase(
+            name="expired budget makes no connection attempt",
+            config={"timeout": 0, "interval": 2, "connect_duration": 0},
+            expected_output={"result": False, "elapsed": 0, "timeouts": [], "sleeps": []},
+        ),
+    ],
+    ids=lambda case: case.name,
+)
+def test_wait_for_connect_port_deadline(
+    kubernetes_backend: KubernetesBackend, test_case: TestCase
+) -> None:
+    clock = [0.0]
+    timeouts: list[float] = []
+    sleeps: list[float] = []
+    connection = MagicMock()
+
+    def sleep(seconds: float) -> None:
+        sleeps.append(seconds)
+        clock[0] += seconds
+
+    def connect(address: tuple[str, int], timeout: float) -> MagicMock:
+        assert address == ("127.0.0.1", 15002)
+        timeouts.append(timeout)
+        clock[0] += min(test_case.config["connect_duration"], timeout)
+        if len(timeouts) == test_case.config.get("success_on"):
+            return connection
+        raise OSError("Connection refused")
+
+    with (
+        patch.object(backend_module.time, "monotonic", side_effect=lambda: clock[0]),
+        patch.object(backend_module.time, "sleep", side_effect=sleep),
+        patch.object(backend_module.socket, "create_connection", side_effect=connect),
+    ):
+        result = kubernetes_backend._wait_for_connect_port(
+            "127.0.0.1",
+            15002,
+            timeout_sec=test_case.config["timeout"],
+            interval_sec=test_case.config["interval"],
+        )
+
+    assert result is test_case.expected_output["result"]
+    assert clock[0] == pytest.approx(test_case.expected_output["elapsed"])
+    assert timeouts == pytest.approx(test_case.expected_output["timeouts"])
+    assert sleeps == pytest.approx(test_case.expected_output["sleeps"])
+    if result:
+        connection.__exit__.assert_called_once()
 
 
 @pytest.mark.parametrize(
