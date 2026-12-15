@@ -66,8 +66,7 @@ Use the :class:`~kubeflow.trainer.TrainerClient` to submit your function to Kube
 
 .. code-block:: python
 
-   from kubeflow.trainer import TrainerClient
-   from kubeflow.trainer.types import CustomTrainer
+   from kubeflow.trainer import CustomTrainer, TrainerClient
 
    # Create client (connects to your Kubernetes cluster)
    client = TrainerClient()
@@ -150,13 +149,17 @@ Want to test without a Kubernetes cluster? Use the local backend:
 
 .. code-block:: python
 
-   from kubeflow.trainer import TrainerClient
-   from kubeflow.trainer.backends.localprocess import LocalProcessBackendConfig
+   from kubeflow.trainer import CustomTrainer, LocalProcessBackendConfig, TrainerClient
 
    # Run locally instead of on Kubernetes
    client = TrainerClient(backend_config=LocalProcessBackendConfig())
 
-   job_name = client.train(trainer=CustomTrainer(func=train_mnist))
+   # The local backend needs a runtime and installs the function's packages
+   # in a fresh virtual environment (torch comes from the runtime).
+   job_name = client.train(
+       runtime="torch-distributed",
+       trainer=CustomTrainer(func=train_mnist, packages_to_install=["torchvision"]),
+   )
 
 This runs your training function as a local process - great for development and debugging.
 
