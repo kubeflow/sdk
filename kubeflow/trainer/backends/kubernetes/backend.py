@@ -509,7 +509,7 @@ class KubernetesBackend(RuntimeBackend):
                 constants.TRAINJOB_FAILED not in status
                 and trainjob.status == constants.TRAINJOB_FAILED
             ):
-                raise RuntimeError(f"TrainJob {name} is Failed")
+                raise RuntimeError(self._build_failure_message(name))
 
             # Return the TrainJob if it reaches the expected status.
             if trainjob.status in status:
@@ -518,6 +518,72 @@ class KubernetesBackend(RuntimeBackend):
             time.sleep(polling_interval)
 
         raise TimeoutError(f"Timeout waiting for TrainJob {name} to reach status: {status} status")
+
+    def _build_failure_message(self, name: str) -> str:
+        """Build a best-effort failure message with condition and container exit details."""
+        base = f"TrainJob {name} is Failed"
+        max_containers = 5
+
+        condition_detail = ""
+        try:
+            cr = self.custom_api.get_namespaced_custom_object(
+                constants.GROUP,
+                constants.VERSION,
+                self.namespace,
+                constants.TRAINJOB_PLURAL,
+                name,
+            )
+            for cond in cr.get("status", {}).get("conditions", []):
+                if cond.get("type") == constants.TRAINJOB_FAILED and cond.get("status") == "True":
+                    parts = [p for p in (cond.get("reason"), cond.get("message")) if p]
+                    condition_detail = ": ".join(parts)
+                    break
+        except Exception:
+            pass
+
+        container_failures: list[str] = []
+        try:
+            pod_list = self.core_api.list_namespaced_pod(
+                self.namespace,
+                label_selector=constants.POD_LABEL_SELECTOR.format(trainjob_name=name),
+                async_req=True,
+            ).get(common_constants.DEFAULT_TIMEOUT)
+            for pod in getattr(pod_list, "items", None) or []:
+                pod_name = getattr(getattr(pod, "metadata", None), "name", None) or "unknown-pod"
+                pod_status = getattr(pod, "status", None)
+                if pod_status is None:
+                    continue
+                statuses = [
+                    *(getattr(pod_status, "init_container_statuses", None) or []),
+                    *(getattr(pod_status, "container_statuses", None) or []),
+                ]
+                for cs in statuses:
+                    state = getattr(cs, "state", None)
+                    last_state = getattr(cs, "last_state", None)
+                    terminated = getattr(state, "terminated", None) or getattr(
+                        last_state, "terminated", None
+                    )
+                    if (
+                        terminated is not None
+                        and terminated.exit_code is not None
+                        and terminated.exit_code != 0
+                    ):
+                        detail = (
+                            f"{terminated.reason}, exit_code={terminated.exit_code}"
+                            if terminated.reason
+                            else f"exit_code={terminated.exit_code}"
+                        )
+                        container_failures.append(f"{pod_name}/{cs.name}: {detail}")
+        except Exception:
+            pass
+
+        msg = f"{base} ({condition_detail})" if condition_detail else base
+        if container_failures:
+            shown = container_failures[:max_containers]
+            if len(container_failures) > max_containers:
+                shown.append(f"...and {len(container_failures) - max_containers} more")
+            msg = f"{msg}: {'; '.join(shown)}"
+        return msg
 
     def delete_job(self, name: str):
         try:
