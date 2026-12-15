@@ -159,7 +159,6 @@ markers = [
   "timeout: marks tests with timeout limit",
   "options: marks tests for Spark options pattern",
 ]
-filterwarnings = ["ignore::pydantic.warnings.PydanticDeprecatedSince20"]
 
 [tool.ty.environment]
 python-version = "3.10"
