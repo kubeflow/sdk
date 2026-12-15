@@ -102,6 +102,15 @@ support on a single host.
    )
    job_name = client.train(trainer=trainer)
 
+**Process count and resources:**
+
+The number of processes a container job runs follows ``resources_per_node``. With a
+``gpu`` entry the backend starts one process per GPU, so ``{"gpu": 4}`` runs
+``--nproc_per_node=4``. A CPU-only job runs a single process per container, because
+PyTorch parallelizes internally with threads: ``{"cpu": "16"}`` runs
+``--nproc_per_node=1``, which the ``train with CPU resources (nproc=1)`` test pins.
+The ``cpu`` and ``memory`` entries become the container's own limits.
+
 .. _container-host-configuration:
 
 Container Host Configuration
