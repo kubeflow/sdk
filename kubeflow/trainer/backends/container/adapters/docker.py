@@ -86,6 +86,7 @@ class DockerClientAdapter(BaseContainerClientAdapter):
         labels: dict[str, str],
         volumes: dict[str, dict[str, str]],
         working_dir: str,
+        *,
         cpus: float | None = None,
         mem_limit: str | None = None,
     ) -> str:
