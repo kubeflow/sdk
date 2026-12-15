@@ -75,7 +75,7 @@ class MockContainerAdapter(BaseContainerClientAdapter):
         working_dir: str,
         *,
         cpus: float | None = None,
-        mem_limit: str | None = None,
+        mem_limit: int | None = None,
     ) -> str:
         container_id = f"container-{len(self.containers_created)}"
         self.containers_created.append(
@@ -478,7 +478,7 @@ def test_get_runtime_packages(container_backend):
                 "resources_per_node": {"cpu": 2, "memory": "2Gi"},
                 "expected_containers": 1,
                 "expected_cpus": 2.0,
-                "expected_mem_limit": "2Gi",
+                "expected_mem_limit": 2 * 1024**3,
             },
         ),
         TestCase(
@@ -489,7 +489,7 @@ def test_get_runtime_packages(container_backend):
                 "resources_per_node": {"cpu": "500m", "memory": "10G"},
                 "expected_containers": 1,
                 "expected_cpus": 0.5,
-                "expected_mem_limit": "10G",
+                "expected_mem_limit": 10**10,
             },
         ),
         TestCase(

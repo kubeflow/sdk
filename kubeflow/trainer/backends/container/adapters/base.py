@@ -75,7 +75,7 @@ class BaseContainerClientAdapter(abc.ABC):
         working_dir: str,
         *,
         cpus: float | None = None,
-        mem_limit: str | None = None,
+        mem_limit: int | None = None,
     ) -> str:
         """
         Create and start a container.
@@ -90,7 +90,7 @@ class BaseContainerClientAdapter(abc.ABC):
             volumes: Volume mounts
             working_dir: Working directory
             cpus: Fractional CPU limit for the container, or None for the runtime default
-            mem_limit: Memory limit as a byte size such as "10G", or None for the runtime default
+            mem_limit: Memory limit in bytes, or None for the runtime default
 
         Returns:
             Container ID

@@ -340,27 +340,44 @@ def get_model_initializer(model: types.BaseInitializer, config) -> ContainerInit
     )
 
 
-# Memory sizes the container runtime understands: a number followed by an
-# optional unit. Docker and Podman both parse this form, including the
-# Kubernetes-style "Gi"/"Mi" spellings.
-_MEMORY_SIZE_PATTERN = re.compile(r"^\d+(?:\.\d+)?(?:[kmgt]i?b?|b)$", re.IGNORECASE)
+# Memory quantities use the same suffixes as resources_per_node on the Kubernetes
+# backend: Ki/Mi/Gi/Ti/Pi/Ei are powers of 1024 and k/M/G/T/P/E are powers of 1000.
+# A plain number is a byte count. The container runtime itself only takes bytes,
+# and it does not understand the Kubernetes spellings, so they are converted here.
+_MEMORY_UNITS = {
+    "": 1,
+    "k": 10**3,
+    "M": 10**6,
+    "G": 10**9,
+    "T": 10**12,
+    "P": 10**15,
+    "E": 10**18,
+    "Ki": 2**10,
+    "Mi": 2**20,
+    "Gi": 2**30,
+    "Ti": 2**40,
+    "Pi": 2**50,
+    "Ei": 2**60,
+}
+_MEMORY_QUANTITY_PATTERN = re.compile(r"^(\d+(?:\.\d+)?)(Ki|Mi|Gi|Ti|Pi|Ei|k|M|G|T|P|E)?$")
 
 
 def container_resource_limits(
     resources_per_node: dict | None,
-) -> tuple[float | None, str | None]:
+) -> tuple[float | None, int | None]:
     """Translate ``resources_per_node`` into container runtime limits.
 
     The container backend runs training in a local container, so the ``cpu`` and
     ``memory`` entries of ``resources_per_node`` become that container's own
     limits rather than being dropped. ``cpu`` becomes a fractional CPU count and
-    ``memory`` a byte-size string the runtime parses.
+    ``memory`` a byte count.
 
     Args:
         resources_per_node: The trainer's ``resources_per_node`` mapping, or None.
 
     Returns:
-        A ``(cpus, mem_limit)`` tuple. An entry is None when that resource was not
+        A ``(cpus, mem_limit)`` tuple, where ``cpus`` is a fractional CPU count and
+        ``mem_limit`` a byte count. An entry is None when that resource was not
         requested, so the caller can leave the runtime default in place.
 
     Raises:
@@ -401,8 +418,8 @@ def _parse_cpu_limit(cpu) -> float | None:
     return cpus
 
 
-def _parse_memory_limit(memory) -> str | None:
-    """Parse a memory entry into a byte-size string the runtime accepts."""
+def _parse_memory_limit(memory) -> int | None:
+    """Parse a memory entry into a byte count."""
     if memory is None:
         return None
 
@@ -410,16 +427,18 @@ def _parse_memory_limit(memory) -> str | None:
         raise ValueError(f"Invalid memory resource: {memory!r} is not a byte size")
 
     if isinstance(memory, int):
-        if memory <= 0:
-            raise ValueError(f"Invalid memory resource: {memory!r} must be greater than zero")
-        return str(memory)
-
-    if isinstance(memory, str):
-        raw = memory.strip()
-        if not _MEMORY_SIZE_PATTERN.match(raw):
+        limit = memory
+    elif isinstance(memory, str):
+        match = _MEMORY_QUANTITY_PATTERN.match(memory.strip())
+        if match is None:
             raise ValueError(
-                f"Invalid memory resource: {memory!r} is not a byte size such as '10G' or '2Gi'"
+                f"Invalid memory resource: {memory!r} is not a byte size such as "
+                "'2Gi', '10G' or '1024'"
             )
-        return raw
+        limit = int(float(match.group(1)) * _MEMORY_UNITS[match.group(2) or ""])
+    else:
+        raise ValueError(f"Invalid memory resource: {memory!r} is not a byte size")
 
-    raise ValueError(f"Invalid memory resource: {memory!r} is not a byte size")
+    if limit <= 0:
+        raise ValueError(f"Invalid memory resource: {memory!r} must be greater than zero")
+    return limit

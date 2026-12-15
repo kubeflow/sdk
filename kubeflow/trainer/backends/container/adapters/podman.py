@@ -28,6 +28,9 @@ from collections.abc import Iterator
 
 from kubeflow.trainer.backends.container.adapters.base import BaseContainerClientAdapter
 
+# The quota period podman and the OCI runtime default to, in microseconds.
+_CPU_PERIOD_US = 100_000
+
 
 class PodmanClientAdapter(BaseContainerClientAdapter):
     """Adapter for Podman client."""
@@ -94,12 +97,16 @@ class PodmanClientAdapter(BaseContainerClientAdapter):
         working_dir: str,
         *,
         cpus: float | None = None,
-        mem_limit: str | None = None,
+        mem_limit: int | None = None,
     ) -> str:
         """Create and start a Podman container."""
-        limits: dict[str, float | str] = {}
+        limits: dict[str, int] = {}
         if cpus is not None:
-            limits["cpus"] = cpus
+            # podman-py maps cpu_period and cpu_quota onto the runtime's CPU
+            # limits, so a quota of cpus * period caps the container at that
+            # many CPUs.
+            limits["cpu_period"] = _CPU_PERIOD_US
+            limits["cpu_quota"] = int(round(cpus * _CPU_PERIOD_US))
         if mem_limit is not None:
             limits["mem_limit"] = mem_limit
 
