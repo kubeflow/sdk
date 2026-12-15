@@ -17,7 +17,9 @@ Utility functions for the Container backend.
 """
 
 from dataclasses import dataclass
+from decimal import Decimal
 import logging
+import math
 import os
 from pathlib import Path
 import re
@@ -392,7 +394,7 @@ def container_resource_limits(
     )
 
 
-def _parse_cpu_limit(cpu) -> float | None:
+def _parse_cpu_limit(cpu: object) -> float | None:
     """Parse a cpu entry into a fractional CPU count."""
     if cpu is None:
         return None
@@ -413,13 +415,23 @@ def _parse_cpu_limit(cpu) -> float | None:
     else:
         raise ValueError(f"Invalid cpu resource: {cpu!r} is not a number of CPUs")
 
+    if not math.isfinite(cpus):
+        # inf and nan would reach the adapter and raise OverflowError when it
+        # converts to nano_cpus or a quota, so they are rejected here with the
+        # same error as any other unreadable value.
+        raise ValueError(f"Invalid cpu resource: {cpu!r} is not a finite number of CPUs")
+
     if cpus <= 0:
         raise ValueError(f"Invalid cpu resource: {cpu!r} must be greater than zero")
     return cpus
 
 
-def _parse_memory_limit(memory) -> int | None:
-    """Parse a memory entry into a byte count."""
+def _parse_memory_limit(memory: object) -> int | None:
+    """Parse a memory entry into a byte count.
+
+    Fractional quantities are converted with Decimal rather than float, so
+    ``1.001G`` is exactly 1001000000 bytes and not the nearest float product.
+    """
     if memory is None:
         return None
 
@@ -435,7 +447,7 @@ def _parse_memory_limit(memory) -> int | None:
                 f"Invalid memory resource: {memory!r} is not a byte size such as "
                 "'2Gi', '10G' or '1024'"
             )
-        limit = int(float(match.group(1)) * _MEMORY_UNITS[match.group(2) or ""])
+        limit = int(Decimal(match.group(1)) * _MEMORY_UNITS[match.group(2) or ""])
     else:
         raise ValueError(f"Invalid memory resource: {memory!r} is not a byte size")
 

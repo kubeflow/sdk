@@ -106,7 +106,10 @@ class PodmanClientAdapter(BaseContainerClientAdapter):
             # limits, so a quota of cpus * period caps the container at that
             # many CPUs.
             limits["cpu_period"] = _CPU_PERIOD_US
-            limits["cpu_quota"] = int(round(cpus * _CPU_PERIOD_US))
+            # A quota of 0 means "no limit" to the runtime, so a tiny positive
+            # request keeps a quota of at least one microsecond of the period
+            # instead of rounding down to unlimited.
+            limits["cpu_quota"] = max(int(round(cpus * _CPU_PERIOD_US)), 1)
         if mem_limit is not None:
             limits["mem_limit"] = mem_limit
 

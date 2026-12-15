@@ -227,7 +227,9 @@ def test_get_training_script_code(test_case: TestCase):
         ({"gpu": 4, "cpu": 8, "memory": "32G"}, (8.0, 32 * 10**9)),
     ],
 )
-def test_container_resource_limits(resources_per_node, expected):
+def test_container_resource_limits(
+    resources_per_node: dict | None, expected: tuple[float | None, int | None]
+):
     assert container_utils.container_resource_limits(resources_per_node) == expected
 
 
@@ -247,8 +249,37 @@ def test_container_resource_limits(resources_per_node, expected):
         {"memory": True},
     ],
 )
-def test_container_resource_limits_rejects_unparseable_values(resources_per_node):
+def test_container_resource_limits_rejects_unparseable_values(resources_per_node: dict):
     # A value the runtime cannot apply must not be dropped silently: that is the
     # bug this translation exists to fix.
     with pytest.raises(ValueError):
         container_utils.container_resource_limits(resources_per_node)
+
+
+@pytest.mark.parametrize(
+    "cpu",
+    [float("inf"), float("-inf"), float("nan"), "inf", "nan", "Infinity"],
+)
+def test_container_resource_limits_rejects_non_finite_cpu(cpu: object):
+    # A non-finite value would reach the adapter and raise OverflowError when it
+    # converts to nano_cpus or a quota, so it is rejected here with the same
+    # error as any other unreadable value.
+    with pytest.raises(ValueError, match="not a finite number of CPUs"):
+        container_utils.container_resource_limits({"cpu": cpu})
+
+
+@pytest.mark.parametrize(
+    "memory,expected_bytes",
+    [
+        ("1.001G", 1_001_000_000),
+        ("2.5G", 2_500_000_000),
+        ("0.1k", 100),
+        ("1.5Gi", 1_610_612_736),
+    ],
+)
+def test_container_resource_limits_converts_fractional_memory_exactly(
+    memory: str, expected_bytes: int
+):
+    # float arithmetic turns 1.001G into 1000999999, a byte count nobody asked
+    # for; the conversion has to be exact.
+    assert container_utils.container_resource_limits({"memory": memory}) == (None, expected_bytes)

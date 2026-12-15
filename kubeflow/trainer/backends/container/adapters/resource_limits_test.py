@@ -22,6 +22,7 @@ actually reach ``containers.run``.
 
 from types import SimpleNamespace
 
+from kubeflow.trainer.backends.container.adapters.base import BaseContainerClientAdapter
 from kubeflow.trainer.backends.container.adapters.docker import DockerClientAdapter
 from kubeflow.trainer.backends.container.adapters.podman import PodmanClientAdapter
 
@@ -29,15 +30,17 @@ from kubeflow.trainer.backends.container.adapters.podman import PodmanClientAdap
 class RecordingContainers:
     """Stand-in for a runtime client's ``containers`` collection."""
 
-    def __init__(self):
-        self.calls = []
+    def __init__(self) -> None:
+        self.calls: list[dict[str, object]] = []
 
-    def run(self, **kwargs):
+    def run(self, **kwargs: object) -> SimpleNamespace:
         self.calls.append(kwargs)
         return SimpleNamespace(id="container-id")
 
 
-def make_adapter(adapter_class):
+def make_adapter(
+    adapter_class: type[BaseContainerClientAdapter],
+) -> BaseContainerClientAdapter:
     # The adapters build their client in __init__, which needs a reachable
     # runtime. Only the client is replaced here, so no runtime is required.
     adapter = object.__new__(adapter_class)
@@ -45,7 +48,7 @@ def make_adapter(adapter_class):
     return adapter
 
 
-def create_container(adapter, **kwargs):
+def create_container(adapter: BaseContainerClientAdapter, **kwargs: object) -> str:
     return adapter.create_and_start_container(
         image="busybox",
         command=["true"],
@@ -59,7 +62,7 @@ def create_container(adapter, **kwargs):
     )
 
 
-def test_docker_adapter_passes_cpu_and_memory_limits():
+def test_docker_adapter_passes_cpu_and_memory_limits() -> None:
     adapter = make_adapter(DockerClientAdapter)
 
     create_container(adapter, cpus=2.5, mem_limit=2 * 1024**3)
@@ -70,7 +73,7 @@ def test_docker_adapter_passes_cpu_and_memory_limits():
     assert call["mem_limit"] == 2 * 1024**3
 
 
-def test_docker_adapter_omits_limits_that_were_not_requested():
+def test_docker_adapter_omits_limits_that_were_not_requested() -> None:
     adapter = make_adapter(DockerClientAdapter)
 
     create_container(adapter)
@@ -80,7 +83,7 @@ def test_docker_adapter_omits_limits_that_were_not_requested():
     assert "mem_limit" not in call
 
 
-def test_podman_adapter_passes_cpu_and_memory_limits():
+def test_podman_adapter_passes_cpu_and_memory_limits() -> None:
     adapter = make_adapter(PodmanClientAdapter)
 
     create_container(adapter, cpus=0.5, mem_limit=10 * 10**9)
@@ -92,7 +95,7 @@ def test_podman_adapter_passes_cpu_and_memory_limits():
     assert call["mem_limit"] == 10 * 10**9
 
 
-def test_podman_adapter_omits_limits_that_were_not_requested():
+def test_podman_adapter_omits_limits_that_were_not_requested() -> None:
     adapter = make_adapter(PodmanClientAdapter)
 
     create_container(adapter)
@@ -101,3 +104,15 @@ def test_podman_adapter_omits_limits_that_were_not_requested():
     assert "cpu_period" not in call
     assert "cpu_quota" not in call
     assert "mem_limit" not in call
+
+
+def test_podman_adapter_keeps_a_quota_for_a_tiny_cpu_request() -> None:
+    adapter = make_adapter(PodmanClientAdapter)
+
+    create_container(adapter, cpus=1e-9)
+
+    call = adapter.client.containers.calls[0]
+    # A quota of 0 means "no limit" to the runtime, so the smallest positive
+    # request must not round down to unlimited.
+    assert call["cpu_quota"] == 1
+    assert call["cpu_period"] == 100_000
