@@ -1878,6 +1878,89 @@ def test_wait_for_job_status(kubernetes_backend, test_case):
     print("test execution complete")
 
 
+def test_wait_for_job_status_failed_includes_condition_and_container_details(kubernetes_backend):
+    """Failed TrainJob error includes condition reason/message and non-zero container exits."""
+    failed_job = Mock(status=constants.TRAINJOB_FAILED)
+    kubernetes_backend.get_job = Mock(return_value=failed_job)
+    kubernetes_backend.custom_api.get_namespaced_custom_object = Mock(
+        return_value={
+            "status": {
+                "conditions": [
+                    {
+                        "type": constants.TRAINJOB_FAILED,
+                        "status": "True",
+                        "reason": "JobSetFailed",
+                        "message": "jobset failed due to one or more job failures",
+                    }
+                ]
+            }
+        }
+    )
+
+    pod = Mock()
+    pod.metadata.name = "failed-job-node-0"
+    pod.status.init_container_statuses = None
+    cs = Mock()
+    cs.name = "node"
+    cs.state.terminated.reason = "OOMKilled"
+    cs.state.terminated.exit_code = 137
+    pod.status.container_statuses = [cs]
+
+    pod_list = Mock()
+    pod_list.items = [pod]
+    kubernetes_backend.core_api.list_namespaced_pod = Mock(
+        return_value=Mock(get=Mock(return_value=pod_list))
+    )
+
+    with pytest.raises(RuntimeError) as exc_info:
+        kubernetes_backend.wait_for_job_status("failed-job", timeout=10, polling_interval=1)
+
+    msg = str(exc_info.value)
+    assert "TrainJob failed-job is Failed" in msg
+    assert "JobSetFailed: jobset failed due to one or more job failures" in msg
+    assert "failed-job-node-0/node: OOMKilled, exit_code=137" in msg
+
+
+def test_wait_for_job_status_failed_caps_container_details_and_falls_back(kubernetes_backend):
+    """Failure details cap at 5 containers and fall back cleanly when API calls fail."""
+    failed_job = Mock(status=constants.TRAINJOB_FAILED)
+    kubernetes_backend.get_job = Mock(return_value=failed_job)
+    kubernetes_backend.custom_api.get_namespaced_custom_object = Mock(
+        side_effect=RuntimeError("forbidden")
+    )
+
+    pods = []
+    for i in range(7):
+        pod = Mock()
+        pod.metadata.name = f"pod-{i}"
+        pod.status.init_container_statuses = None
+        cs = Mock()
+        cs.name = "node"
+        cs.state.terminated.reason = "Error"
+        cs.state.terminated.exit_code = 1
+        pod.status.container_statuses = [cs]
+        pods.append(pod)
+    pod_list = Mock()
+    pod_list.items = pods
+    kubernetes_backend.core_api.list_namespaced_pod = Mock(
+        return_value=Mock(get=Mock(return_value=pod_list))
+    )
+
+    with pytest.raises(RuntimeError) as exc_info:
+        kubernetes_backend.wait_for_job_status("failed-job", timeout=10, polling_interval=1)
+
+    msg = str(exc_info.value)
+    assert "pod-0/node: Error, exit_code=1" in msg
+    assert "pod-4/node: Error, exit_code=1" in msg
+    assert "pod-5/node" not in msg
+    assert "...and 2 more" in msg
+
+    kubernetes_backend.core_api.list_namespaced_pod = Mock(side_effect=RuntimeError("api down"))
+    with pytest.raises(RuntimeError) as exc_info_fallback:
+        kubernetes_backend.wait_for_job_status("failed-job", timeout=10, polling_interval=1)
+    assert str(exc_info_fallback.value) == "TrainJob failed-job is Failed"
+
+
 @pytest.mark.parametrize(
     "test_case",
     [
