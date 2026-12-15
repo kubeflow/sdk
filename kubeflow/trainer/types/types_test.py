@@ -12,6 +12,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import dataclasses
+
 import pytest
 
 from kubeflow.test.common import FAILED, SUCCESS, TestCase
@@ -178,4 +180,44 @@ def test_hugging_face_dataset_initializer(test_case: TestCase):
     except Exception as e:
         assert test_case.expected_status == FAILED
         assert type(e) is test_case.expected_error
+    print("test execution complete")
+
+
+@pytest.mark.parametrize(
+    "test_case",
+    [
+        TestCase(
+            name="command is empty when set_command was never called",
+            expected_status=SUCCESS,
+            config={},
+            expected_output=(),
+        ),
+        TestCase(
+            name="command returns the value from set_command",
+            expected_status=SUCCESS,
+            config={"command": ("torchrun",)},
+            expected_output=("torchrun",),
+        ),
+    ],
+)
+def test_runtime_trainer_command(test_case: TestCase):
+    """Test RuntimeTrainer is usable whether or not a backend set its command."""
+    print("Executing test:", test_case.name)
+
+    def new_trainer() -> types.RuntimeTrainer:
+        trainer = types.RuntimeTrainer(
+            trainer_type=types.TrainerType.CUSTOM_TRAINER,
+            framework="torch",
+            image="example.com/image:tag",
+        )
+        if "command" in test_case.config:
+            trainer.set_command(test_case.config["command"])
+        return trainer
+
+    trainer = new_trainer()
+
+    assert trainer.command == test_case.expected_output
+    # The generated __eq__ and asdict() read every field, including the command.
+    assert trainer == new_trainer()
+    assert dataclasses.asdict(trainer)["image"] == "example.com/image:tag"
     print("test execution complete")
