@@ -200,7 +200,7 @@ def test_hugging_face_dataset_initializer(test_case: TestCase):
         ),
     ],
 )
-def test_runtime_trainer_command(test_case: TestCase):
+def test_runtime_trainer_command(test_case: TestCase) -> None:
     """Test RuntimeTrainer is usable whether or not a backend set its command."""
     print("Executing test:", test_case.name)
 
