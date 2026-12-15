@@ -259,7 +259,7 @@ class RuntimeTrainer:
     num_nodes: int = 1  # The default value is set in the APIs.
     device: str = common_constants.UNKNOWN
     device_count: str = common_constants.UNKNOWN
-    __command: tuple[str, ...] = field(init=False, repr=False)
+    __command: tuple[str, ...] = field(default=(), init=False, repr=False)
 
     @property
     def command(self) -> tuple[str, ...]:
