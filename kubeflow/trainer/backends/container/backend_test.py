@@ -1222,3 +1222,39 @@ def test_create_adapter_error_message_format():
         # Guard the patch target: the failure must come from the mocked adapter, not from
         # a genuinely unavailable Docker daemon.
         assert mock_docker.called
+
+
+class ChunkedLogAdapter(MockContainerAdapter):
+    """Adapter that hands back log frames the way Docker and Podman do."""
+
+    def __init__(self, frames: list[str]):
+        super().__init__()
+        self.frames = frames
+
+    def container_logs(self, container_id: str, follow: bool) -> Iterator[str]:
+        yield from self.frames
+
+
+@pytest.mark.parametrize(
+    "frames,expected",
+    [
+        (["line one\nline two\n"], ["line one", "line two"]),
+        (["part", "ial line\nnext\n"], ["partial line", "next"]),
+        (["no trailing newline"], ["no trailing newline"]),
+        (["a\r\nb\n"], ["a", "b"]),
+        ([], []),
+    ],
+)
+def test_get_job_logs_yields_complete_lines(container_backend, frames, expected):
+    """get_job_logs yields log lines, not the raw frames a runtime returns."""
+    container_backend._adapter = ChunkedLogAdapter(frames)
+
+    container = {
+        "id": "container-1",
+        "name": "node-0",
+        "labels": {"trainer.kubeflow.org/step": constants.NODE + "-0"},
+    }
+    with patch.object(container_backend, "_get_job_containers", return_value=[container]):
+        logs = list(container_backend.get_job_logs("job-name"))
+
+    assert logs == expected

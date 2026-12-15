@@ -65,6 +65,24 @@ from kubeflow.trainer.types import types
 logger = logging.getLogger(__name__)
 
 
+def _split_log_lines(chunks: Iterator[str]) -> Iterator[str]:
+    """Yield complete log lines from the raw frames a container runtime returns.
+
+    Docker and Podman hand back arbitrary frames: the whole log as one string, one
+    line per frame, or a frame that stops mid-line. Buffer them and yield one line
+    per item, without the trailing newline, which is what the Kubernetes backend
+    produces for a non-following log read.
+    """
+    buffer = ""
+    for chunk in chunks:
+        buffer += chunk
+        while "\n" in buffer:
+            line, buffer = buffer.split("\n", 1)
+            yield line[:-1] if line.endswith("\r") else line
+    if buffer:
+        yield buffer[:-1] if buffer.endswith("\r") else buffer
+
+
 class ContainerBackend(RuntimeBackend):
     """
     Unified container backend that auto-detects Docker or Podman.
@@ -791,7 +809,9 @@ class ContainerBackend(RuntimeBackend):
                 continue
 
             try:
-                yield from self._adapter.container_logs(container["id"], follow)
+                yield from _split_log_lines(
+                    self._adapter.container_logs(container["id"], follow)
+                )
             except Exception as e:
                 logger.warning(f"Failed to get logs for {container['name']}: {e}")
                 yield f"Error getting logs: {e}\n"
