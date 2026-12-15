@@ -24,11 +24,13 @@ import os
 from pathlib import Path
 import shutil
 import tempfile
+import urllib.request
 from unittest.mock import Mock, patch
 
 import pytest
 
 from kubeflow.test.common import FAILED, SUCCESS, TestCase
+from kubeflow.trainer.backends.container import runtime_loader
 from kubeflow.trainer.backends.container.adapters.base import (
     BaseContainerClientAdapter,
 )
@@ -223,6 +225,20 @@ class MockContainerAdapter(BaseContainerClientAdapter):
 
 
 # Fixtures
+@pytest.fixture(autouse=True)
+def offline_runtime_discovery(monkeypatch):
+    """Keep runtime discovery off the network.
+
+    get_runtime() otherwise scrapes the GitHub runtime tree and fetches every
+    runtime file, which made this module spend most of its run waiting on
+    github.com. Discovery finding nothing falls back to the built-in runtimes,
+    which is what these tests exercise.
+    """
+    monkeypatch.setattr(
+        runtime_loader, "_discover_github_runtime_files", lambda **kwargs: []
+    )
+
+
 @pytest.fixture
 def container_backend():
     """Provide ContainerBackend with mocked adapter."""
@@ -1222,3 +1238,23 @@ def test_create_adapter_error_message_format():
         # Guard the patch target: the failure must come from the mocked adapter, not from
         # a genuinely unavailable Docker daemon.
         assert mock_docker.called
+
+
+def test_get_runtime_does_not_touch_the_network(container_backend, monkeypatch):
+    """Runtime discovery in these unit tests must not reach github.com."""
+    calls = []
+
+    def record(*args, **kwargs):
+        calls.append(args[0] if args else kwargs)
+        raise OSError("network access is blocked in unit tests")
+
+    # Discovery swallows fetch errors, so count the attempts instead of relying
+    # on an exception, and drop the runtime caches so discovery has to run.
+    monkeypatch.setattr(urllib.request, "urlopen", record)
+    monkeypatch.setattr(runtime_loader, "_get_cached_runtime_list", lambda: None)
+    monkeypatch.setattr(runtime_loader, "_get_cached_runtime", lambda _file: None)
+
+    runtime = container_backend.get_runtime(constants.DEFAULT_TRAINING_RUNTIME)
+
+    assert runtime.name == constants.DEFAULT_TRAINING_RUNTIME
+    assert calls == [], f"runtime discovery made {len(calls)} network calls"
