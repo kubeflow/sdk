@@ -439,7 +439,11 @@ def _quantity_to_bytes(quantity: str, multiplier: int) -> int:
     places instead, which gives the same answer whatever the context is.
     """
     whole, _, fraction = quantity.partition(".")
-    return (int(whole + fraction) * multiplier) // 10 ** len(fraction)
+    # Redundant zeros carry no value but do count towards the interpreter's
+    # integer-conversion digit limit, so they are dropped before converting.
+    fraction = fraction.rstrip("0")
+    digits = (whole + fraction).lstrip("0") or "0"
+    return (int(digits) * multiplier) // 10 ** len(fraction)
 
 
 def _parse_memory_limit(memory: object) -> int | None:

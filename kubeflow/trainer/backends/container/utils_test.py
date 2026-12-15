@@ -301,3 +301,10 @@ def test_container_resource_limits_ignores_decimal_context() -> None:
         assert container_utils.container_resource_limits(
             {"memory": "0.99999999999999999999999999999G"}
         ) == (None, 999_999_999)
+
+
+def test_container_resource_limits_accepts_padded_memory_quantity() -> None:
+    # A long run of zeros carries no value, but it would still count towards the
+    # interpreter's integer-conversion digit limit if it reached int().
+    padded = "1." + "0" * 5000 + "G"
+    assert container_utils.container_resource_limits({"memory": padded}) == (None, 10**9)
