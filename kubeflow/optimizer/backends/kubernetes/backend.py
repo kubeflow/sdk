@@ -84,7 +84,9 @@ class KubernetesBackend(RuntimeBackend):
             raise ValueError("Search space must be set.")
 
         trial_template = copy.deepcopy(trial_template)
-        search_space = copy.deepcopy(search_space)
+        # Copy each entry on its own: one Search object may be passed for several
+        # hyperparameters, and a single deepcopy of the dict would keep them shared.
+        search_space = {name: copy.deepcopy(spec) for name, spec in search_space.items()}
 
         # Set defaults.
         objectives = objectives or [Objective()]
