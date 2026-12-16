@@ -1222,3 +1222,94 @@ def test_create_adapter_error_message_format():
         # Guard the patch target: the failure must come from the mocked adapter, not from
         # a genuinely unavailable Docker daemon.
         assert mock_docker.called
+
+
+@pytest.mark.parametrize(
+    "test_case",
+    [
+        TestCase(
+            name="whole log in one chunk",
+            expected_status=SUCCESS,
+            config={"chunks": ["epoch 1\nepoch 2\nepoch 3\n"]},
+            expected_output=["epoch 1", "epoch 2", "epoch 3"],
+        ),
+        TestCase(
+            name="line split across chunks",
+            expected_status=SUCCESS,
+            config={"chunks": ["epoch 1 lo", "ss=0.9\nepoch 2", " loss=0.5\n"]},
+            expected_output=["epoch 1 loss=0.9", "epoch 2 loss=0.5"],
+        ),
+        TestCase(
+            name="crlf line endings, including across chunks",
+            expected_status=SUCCESS,
+            config={"chunks": ["epoch 1\r", "\nepoch 2\r\n"]},
+            expected_output=["epoch 1", "epoch 2"],
+        ),
+        TestCase(
+            name="no trailing newline",
+            expected_status=SUCCESS,
+            config={"chunks": ["epoch 1\nepoch 2"]},
+            expected_output=["epoch 1", "epoch 2"],
+        ),
+        TestCase(
+            name="blank lines are kept",
+            expected_status=SUCCESS,
+            config={"chunks": ["a\n\nb\n"]},
+            expected_output=["a", "", "b"],
+        ),
+        TestCase(
+            name="empty chunks",
+            expected_status=SUCCESS,
+            config={"chunks": ["", "a\n", ""]},
+            expected_output=["a"],
+        ),
+        TestCase(
+            name="standalone carriage returns end lines, like splitlines",
+            expected_status=SUCCESS,
+            config={"chunks": ["first\rsecond\n"]},
+            expected_output=["first", "second"],
+        ),
+        TestCase(
+            name="carriage return at a chunk boundary followed by text",
+            expected_status=SUCCESS,
+            config={"chunks": ["a\r", "b\n"]},
+            expected_output=["a", "b"],
+        ),
+    ],
+)
+def test_get_job_logs_yields_lines(
+    container_backend: ContainerBackend, test_case: TestCase
+) -> None:
+    """Test that get_job_logs yields one log line per item, like the Kubernetes backend."""
+    print("Executing test:", test_case.name)
+    trainer = types.CustomTrainer(func=simple_train_func, num_nodes=1)
+    runtime = container_backend.get_runtime(constants.DEFAULT_TRAINING_RUNTIME)
+    job_name = container_backend.train(runtime=runtime, trainer=trainer)
+
+    chunks = test_case.config["chunks"]
+    container_backend._adapter.container_logs = lambda container_id, follow: iter(chunks)
+
+    for follow in (False, True):
+        logs = list(container_backend.get_job_logs(job_name, follow=follow))
+        assert logs == test_case.expected_output
+    print("test execution complete")
+
+
+def test_get_job_logs_keeps_partial_line_when_stream_fails(
+    container_backend: ContainerBackend,
+) -> None:
+    """Test that a partial line read before a stream failure is still yielded."""
+    print("Executing test: partial line before a stream failure")
+    trainer = types.CustomTrainer(func=simple_train_func, num_nodes=1)
+    runtime = container_backend.get_runtime(constants.DEFAULT_TRAINING_RUNTIME)
+    job_name = container_backend.train(runtime=runtime, trainer=trainer)
+
+    def failing_logs(container_id: str, follow: bool) -> Iterator[str]:
+        yield "epoch 1\nepoch 2 lo"
+        raise RuntimeError("stream closed")
+
+    container_backend._adapter.container_logs = failing_logs
+
+    logs = list(container_backend.get_job_logs(job_name, follow=True))
+    assert logs == ["epoch 1", "epoch 2 lo", "Error getting logs: stream closed\n"]
+    print("test execution complete")
