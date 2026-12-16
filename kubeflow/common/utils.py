@@ -109,3 +109,26 @@ def validate_python_function(func: Callable) -> None:
         for node in func_tree.body
     ):
         raise ValueError("Decorated functions are not supported.")
+
+
+def get_component_namespace(component_env_var: str, default: str = "kubeflow-system") -> str:
+    """Get the namespace for a specific Kubeflow component control plane.
+
+    Checks the component-specific environment variable first. If not found, falls back
+    to the KUBEFLOW_SYSTEM_NAMESPACE environment variable.
+    If neither is set, returns the provided default namespace.
+
+    Args:
+        component_env_var: The component-specific environment variable name.
+        default: Default namespace if neither environment variable is set.
+
+    Returns:
+        The resolved Kubernetes namespace name.
+    """
+    if os.getenv(component_env_var):
+        return os.environ[component_env_var]
+
+    if os.getenv(constants.KUBEFLOW_SYSTEM_NAMESPACE_ENV_VAR):
+        return os.environ[constants.KUBEFLOW_SYSTEM_NAMESPACE_ENV_VAR]
+
+    return default
