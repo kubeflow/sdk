@@ -576,7 +576,7 @@ def test_get_session(kubernetes_backend, test_case):
                     "Spark Operator control-plane version info is not available",
                     "kubeflow-spark-public",
                     "ConfigMap not found",
-                    "KUBEFLOW_SPARK_NAMESPACE",
+                    "KUBEFLOW_SPARK_SYSTEM_NAMESPACE",
                 ],
             },
         ),

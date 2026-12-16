@@ -83,13 +83,13 @@ using ``num_executors`` and ``resources_per_executor``.
    installed Spark Operator version via a ConfigMap in the control plane namespace.
    The target namespace is resolved using the following order of precedence:
 
-   1. The ``KUBEFLOW_SPARK_NAMESPACE`` environment variable.
+   1. The ``KUBEFLOW_SPARK_SYSTEM_NAMESPACE`` environment variable.
    2. The ``KUBEFLOW_SYSTEM_NAMESPACE`` environment variable.
    3. Defaults to **``kubeflow-system``**.
 
    When deploying the Spark Operator with version discovery enabled, ensure the
    version ConfigMap is deployed in the ``kubeflow-system`` namespace, or configure
-   ``KUBEFLOW_SPARK_NAMESPACE`` to point to your custom operator namespace.
+   ``KUBEFLOW_SPARK_SYSTEM_NAMESPACE`` to point to your custom operator namespace.
 
 Two Ways to Run Spark
 -----------------------
