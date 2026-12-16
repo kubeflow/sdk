@@ -570,11 +570,71 @@ def test_get_runtime_packages(container_backend):
             },
             expected_error=TimeoutError,
         ),
+        TestCase(
+            name="network creation fails",
+            expected_status=FAILED,
+            config={"fail_method": "create_network"},
+            expected_error=RuntimeError,
+        ),
+        TestCase(
+            name="image pull fails after network creation",
+            expected_status=FAILED,
+            config={"fail_method": "pull_image"},
+            expected_error=RuntimeError,
+        ),
+        TestCase(
+            name="container creation fails after some containers were created",
+            expected_status=FAILED,
+            config={
+                "num_nodes": 3,
+                "fail_method": "create_and_start_container",
+                "fail_after_calls": 2,
+            },
+            expected_error=RuntimeError,
+        ),
+        TestCase(
+            name="cleanup failure preserves original error",
+            expected_status=FAILED,
+            config={"fail_method": "pull_image", "cleanup_error": True},
+            expected_error=RuntimeError,
+        ),
     ],
 )
-def test_train(container_backend, test_case):
+def test_train(container_backend, monkeypatch, tmp_path, test_case):
     """Test training job creation."""
     print("Executing test:", test_case.name)
+    adapter = container_backend._adapter
+    workdir = tmp_path / "workdir"
+    workdir.mkdir()
+    monkeypatch.setattr(
+        "kubeflow.trainer.backends.container.utils.create_workdir",
+        lambda job_name: str(workdir),
+    )
+
+    # Make an adapter method fail, optionally after some successful calls
+    fail_method = test_case.config.get("fail_method")
+    if fail_method:
+        original_method = getattr(adapter, fail_method)
+        fail_after_calls = test_case.config.get("fail_after_calls", 0)
+        calls = 0
+
+        def fail_after(*args, **kwargs):
+            nonlocal calls
+            if calls >= fail_after_calls:
+                raise RuntimeError(f"{fail_method} failed")
+            calls += 1
+            return original_method(*args, **kwargs)
+
+        monkeypatch.setattr(adapter, fail_method, fail_after)
+
+    # Use a different exception type so the assertion proves the setup error is re-raised
+    if test_case.config.get("cleanup_error"):
+
+        def fail_cleanup(*args, **kwargs):
+            raise OSError("cleanup failed")
+
+        monkeypatch.setattr(container_backend, "_cleanup_container_resources", fail_cleanup)
+
     try:
         trainer = types.CustomTrainer(
             func=simple_train_func,
@@ -690,6 +750,12 @@ def test_train(container_backend, test_case):
 
     except Exception as e:
         assert type(e) is test_case.expected_error
+        # Failed setup must release every resource it created
+        if not test_case.config.get("cleanup_error"):
+            created_container_ids = [c["id"] for c in adapter.containers_created]
+            assert sorted(adapter.containers_removed) == sorted(created_container_ids)
+            assert adapter.networks_deleted == [n["id"] for n in adapter.networks_created]
+            assert not workdir.exists()
     print("test execution complete")
 
 
@@ -895,13 +961,25 @@ def test_get_job_logs(container_backend, test_case):
             config={"wait_status": constants.TRAINJOB_COMPLETE, "container_exit_code": 1},
             expected_error=RuntimeError,
         ),
+        TestCase(
+            name="unknown node blocks complete",
+            expected_status=FAILED,
+            config={
+                "wait_status": constants.TRAINJOB_COMPLETE,
+                "num_nodes": 2,
+                "timeout": 2,
+            },
+            expected_error=TimeoutError,
+        ),
     ],
 )
 def test_wait_for_job_status(container_backend, test_case):
     """Test waiting for job status."""
     print("Executing test:", test_case.name)
     try:
-        trainer = types.CustomTrainer(func=simple_train_func, num_nodes=1)
+        trainer = types.CustomTrainer(
+            func=simple_train_func, num_nodes=test_case.config.get("num_nodes", 1)
+        )
         runtime = container_backend.get_runtime(constants.DEFAULT_TRAINING_RUNTIME)
         job_name = container_backend.train(runtime=runtime, trainer=trainer)
 
@@ -935,6 +1013,20 @@ def test_wait_for_job_status(container_backend, test_case):
             container_backend.wait_for_job_status(
                 job_name, status={test_case.config["wait_status"]}, timeout=5, polling_interval=1
             )
+
+        elif test_case.name == "unknown node blocks complete":
+            node_0, node_1 = container_backend._adapter.containers_created[:2]
+            container_backend._adapter.set_container_status(node_0["id"], "exited", 0)
+            container_backend._adapter.set_container_status(node_1["id"], "paused")
+
+            container_backend.wait_for_job_status(
+                job_name,
+                status={test_case.config["wait_status"]},
+                timeout=test_case.config["timeout"],
+                polling_interval=1,
+            )
+
+            assert test_case.expected_status == SUCCESS
 
     except Exception as e:
         assert type(e) is test_case.expected_error

@@ -33,17 +33,29 @@ class ContainerPatch:
         volume_mounts: Volume mounts to add/merge with the container.
                       Each dict should have 'name' and 'mountPath' keys at minimum.
         security_context: Security context for the container.
+        resources: Compute resource requirements and DRA claim references for
+            the container (e.g., ``{"claims": [{"name": "gpu"}]}``).
+            Containers consume a pod-level claim declared in
+            ``PodSpecPatch.resource_claims`` by referencing its ``name`` in
+            ``resources["claims"]``.
     """
 
     name: str
     env: list[dict] | None = None
     volume_mounts: list[dict] | None = None
     security_context: dict | None = None
+    resources: dict | None = None
 
     def __post_init__(self):
         """Validate the container patch configuration."""
         if not self.name or not self.name.strip():
             raise ValueError("Container name must be a non-empty string")
+
+        if self.security_context is not None and not isinstance(self.security_context, dict):
+            raise ValueError("security_context must be a dictionary")
+
+        if self.resources is not None and not isinstance(self.resources, dict):
+            raise ValueError("resources must be a dictionary")
 
         if self.env is not None:
             if not isinstance(self.env, list):
@@ -104,6 +116,12 @@ class PodSpecPatch:
         affinity: Affinity rules for pod scheduling.
         tolerations: Tolerations for pod scheduling.
         scheduling_gates: Scheduling gates for the pods.
+        scheduler_name: Scheduler name for the pods.
+        resource_claims: Pod-level DRA resource claims. Containers consume a
+            claim by referencing its ``name`` in
+            ``ContainerPatch(resources={"claims": [{"name": ...}]})``.
+        termination_grace_period_seconds: Seconds the pod has to terminate
+            gracefully after a termination signal before it is forcibly killed.
     """
 
     service_account_name: str | None = None
@@ -116,6 +134,58 @@ class PodSpecPatch:
     affinity: dict | None = None
     tolerations: list[dict] | None = None
     scheduling_gates: list[dict] | None = None
+    termination_grace_period_seconds: int | None = None
+    scheduler_name: str | None = None
+    resource_claims: list[dict] | None = None
+
+    def __post_init__(self):
+        """Validate pod spec patch configuration."""
+        if self.security_context is not None and not isinstance(self.security_context, dict):
+            raise ValueError("security_context must be a dictionary")
+        if self.node_selector is not None and not isinstance(self.node_selector, dict):
+            raise ValueError("node_selector must be a dictionary")
+        if self.affinity is not None and not isinstance(self.affinity, dict):
+            raise ValueError("affinity must be a dictionary")
+        if self.volumes is not None and (
+            not isinstance(self.volumes, list) or not all(isinstance(v, dict) for v in self.volumes)
+        ):
+            raise ValueError("volumes must be a list of dictionaries")
+
+        if self.image_pull_secrets is not None and (
+            not isinstance(self.image_pull_secrets, list)
+            or not all(isinstance(s, dict) for s in self.image_pull_secrets)
+        ):
+            raise ValueError("image_pull_secrets must be a list of dictionaries")
+
+        if self.tolerations is not None and (
+            not isinstance(self.tolerations, list)
+            or not all(isinstance(t, dict) for t in self.tolerations)
+        ):
+            raise ValueError("tolerations must be a list of dictionaries")
+
+        if self.scheduling_gates is not None and (
+            not isinstance(self.scheduling_gates, list)
+            or not all(isinstance(g, dict) for g in self.scheduling_gates)
+        ):
+            raise ValueError("scheduling_gates must be a list of dictionaries")
+
+        if self.scheduler_name is not None and (
+            not isinstance(self.scheduler_name, str) or not self.scheduler_name.strip()
+        ):
+            raise ValueError("scheduler_name must be a non-empty string")
+
+        if self.resource_claims is not None and (
+            not isinstance(self.resource_claims, list)
+            or not all(isinstance(c, dict) for c in self.resource_claims)
+        ):
+            raise ValueError("resource_claims must be a list of dictionaries")
+
+        if self.termination_grace_period_seconds is not None and (
+            not isinstance(self.termination_grace_period_seconds, int)
+            or isinstance(self.termination_grace_period_seconds, bool)
+            or self.termination_grace_period_seconds < 0
+        ):
+            raise ValueError("termination_grace_period_seconds must be a non-negative integer")
 
 
 @dataclass
