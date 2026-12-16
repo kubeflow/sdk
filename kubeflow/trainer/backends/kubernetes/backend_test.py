@@ -1028,8 +1028,23 @@ def test_get_runtime_deprecation_warning(kubernetes_backend, test_case, caplog) 
             return_value=normalize_model(runtime_cr, models.TrainerV1alpha1ClusterTrainingRuntime)
         )
     )
+    kubernetes_backend.custom_api.list_namespaced_custom_object.side_effect = None
+    kubernetes_backend.custom_api.list_namespaced_custom_object.return_value = Mock(
+        get=Mock(return_value={"items": []})
+    )
+    kubernetes_backend.custom_api.list_cluster_custom_object.side_effect = None
+    kubernetes_backend.custom_api.list_cluster_custom_object.return_value = Mock(
+        get=Mock(
+            return_value=normalize_model(
+                models.TrainerV1alpha1ClusterTrainingRuntimeList(items=[runtime_cr]),
+                models.TrainerV1alpha1ClusterTrainingRuntimeList,
+            )
+        )
+    )
 
+    # Listing and getting the same runtime repeatedly should warn only once.
     with caplog.at_level(logging.WARNING):
+        kubernetes_backend.list_runtimes()
         for _ in range(3):
             kubernetes_backend.get_runtime("old-runtime")
 
