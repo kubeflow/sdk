@@ -998,6 +998,51 @@ def test_get_runtime(kubernetes_backend, test_case):
 @pytest.mark.parametrize(
     "test_case",
     [
+        TestCase(
+            name="deprecated runtime warns once",
+            expected_status=SUCCESS,
+            config={
+                "labels": {constants.RUNTIME_SUPPORT_LABEL: constants.RUNTIME_SUPPORT_DEPRECATED}
+            },
+            expected_output=1,
+        ),
+        TestCase(
+            name="supported runtime does not warn",
+            expected_status=SUCCESS,
+            config={"labels": {}},
+            expected_output=0,
+        ),
+    ],
+)
+def test_get_runtime_deprecation_warning(kubernetes_backend, test_case, caplog) -> None:
+    """Test that a deprecated runtime logs one warning however often it is resolved."""
+    print("Executing test:", test_case.name)
+    runtime_cr = create_cluster_training_runtime(name="old-runtime")
+    runtime_cr.metadata.labels.update(test_case.config["labels"])
+    kubernetes_backend.custom_api.get_namespaced_custom_object.side_effect = client.ApiException(
+        status=404
+    )
+    kubernetes_backend.custom_api.get_cluster_custom_object.side_effect = None
+    kubernetes_backend.custom_api.get_cluster_custom_object.return_value = Mock(
+        get=Mock(
+            return_value=normalize_model(runtime_cr, models.TrainerV1alpha1ClusterTrainingRuntime)
+        )
+    )
+
+    with caplog.at_level(logging.WARNING):
+        for _ in range(3):
+            kubernetes_backend.get_runtime("old-runtime")
+
+    warnings = [r for r in caplog.records if "is deprecated" in r.getMessage()]
+    assert len(warnings) == test_case.expected_output
+    if warnings:
+        assert '"old-runtime"' in warnings[0].getMessage()
+    print("test execution complete")
+
+
+@pytest.mark.parametrize(
+    "test_case",
+    [
         # happy path: both namespace + cluster succeed -> full set
         # skip runtime-1 cluster runtime to test deduplication logic
         # (same runtime in both namespace and cluster should only be returned once, with namespace scope)

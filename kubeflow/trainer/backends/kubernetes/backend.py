@@ -56,6 +56,7 @@ class KubernetesBackend(RuntimeBackend):
         self.core_api = client.CoreV1Api(k8s_client)
 
         self.namespace = cfg.namespace
+        self._warned_deprecated_runtimes: set[str] = set()
 
         # Perform control-plane version metadata verification.
         self.verify_backend()
@@ -614,6 +615,20 @@ class KubernetesBackend(RuntimeBackend):
             raise Exception(
                 f"Runtime {runtime_cr.metadata.name} must have "
                 f"{constants.RUNTIME_FRAMEWORK_LABEL} label"
+            )
+
+        name = runtime_cr.metadata.name
+        if (
+            runtime_cr.metadata.labels.get(constants.RUNTIME_SUPPORT_LABEL)
+            == constants.RUNTIME_SUPPORT_DEPRECATED
+            and name not in self._warned_deprecated_runtimes
+        ):
+            # Warn once per runtime: get_job() resolves it on every wait_for_job_status() poll.
+            self._warned_deprecated_runtimes.add(name)
+            logger.warning(
+                f'{runtime_cr.kind} "{name}" is deprecated and will be removed in a future '
+                f"release of Kubeflow Trainer. See runtime deprecation policy: "
+                f"{constants.RUNTIME_DEPRECATION_POLICY_URL}"
             )
 
         return types.Runtime(
