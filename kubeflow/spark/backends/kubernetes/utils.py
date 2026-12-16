@@ -232,9 +232,16 @@ def _memory_kubernetes_to_spark(memory: str) -> str:
         return _memory_quantity_to_spark_mebibytes(memory)
 
     # Spark's own byte suffix. Not a Kubernetes suffix, so the parser below
-    # would reject it; it reached Spark untouched before and still does.
-    if re.fullmatch(r"\d+(?:\.\d+)?\s*b", memory, re.IGNORECASE):
-        return memory
+    # would reject it. Only the integer form reaches Spark intact:
+    # JavaUtils.byteStringAs matches "([0-9]+)([a-z]+)?" against the trimmed
+    # string, so "1.5b" raises "Fractional values are not supported" and
+    # "1024 b" raises "Failed to parse byte string". Those two name a byte
+    # count all the same, so they resolve to MiB like a bare number does.
+    byte_suffixed = re.fullmatch(r"(\d+(?:\.\d+)?)\s*b", memory, re.IGNORECASE)
+    if byte_suffixed:
+        if re.fullmatch(r"\d+b", memory, re.IGNORECASE):
+            return memory
+        return _memory_quantity_to_spark_mebibytes(byte_suffixed.group(1))
 
     match = re.match(
         r"^(\d+(?:\.\d+)?)\s*([KMGTPE]i?|[kmgtp]b?)$",

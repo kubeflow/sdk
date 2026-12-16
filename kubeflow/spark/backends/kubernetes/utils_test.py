@@ -285,6 +285,21 @@ def sample_function_with_args(name: str, age: int):
             config={"k8s_memory": "1024B"},
             expected_output="1024B",
         ),
+        TestCase(
+            name="Fractional byte suffix resolves to MiB, as Spark rejects it",
+            config={"k8s_memory": "1.5b"},
+            expected_output="1m",
+        ),
+        TestCase(
+            name="Byte suffix with inner whitespace resolves to MiB",
+            config={"k8s_memory": "1024 b"},
+            expected_output="1m",
+        ),
+        TestCase(
+            name="Fractional byte suffix above a mebibyte keeps its value",
+            config={"k8s_memory": "2097152.5b"},
+            expected_output="2m",
+        ),
     ],
 )
 def test_memory_kubernetes_to_spark(test_case: TestCase) -> None:
