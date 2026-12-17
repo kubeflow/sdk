@@ -58,6 +58,9 @@ Or run the pre-built multi-arch image published to GHCR on every release:
      -e KUBEFLOW_MCP_AUTH_TOKEN=my-secret-token \
      ghcr.io/kubeflow/mcp-server:latest
 
+The image does not include the ``spark`` or ``pipelines`` extras. To use those clients, install
+``kubeflow-mcp`` with the extra you need, or build a derived image that adds it.
+
 The server listens on ``http://localhost:8000/mcp``. See :doc:`configuration` for environment
 variables, authentication, and CLI flags.
 

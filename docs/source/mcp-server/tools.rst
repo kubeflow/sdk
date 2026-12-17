@@ -5,7 +5,9 @@ The Kubeflow MCP Server exposes tools organized by workflow phase. The catalog b
 default ``trainer`` client. The ``optimizer``, ``spark`` and ``pipelines`` clients add their own
 tools when enabled with ``--clients``; see the
 `mcp-server README <https://github.com/kubeflow/mcp-server#available-tools>`_ for their catalogs.
-Run ``kubeflow-mcp status`` to see the clients and tool counts of your installed version.
+Run ``kubeflow-mcp status`` to see the clients and tool counts of your installed version. Its
+counts cover client tools only: it reports 21 ``trainer`` tools, and the two server-level Health
+tools below bring the catalog to 23.
 
 Tool Catalog
 ------------
@@ -54,7 +56,8 @@ Tool Discovery Modes
      - Tools exposed
      - Description
    * - ``full``
-     - up to 23
+     - 23 with the default ``trainer`` client; more when ``optimizer``, ``spark`` or
+       ``pipelines`` is enabled
      - All persona-allowed tools registered directly (default mode; the default ``readonly``
        persona exposes 12 of the 23)
    * - ``progressive``
