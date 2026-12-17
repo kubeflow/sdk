@@ -907,8 +907,8 @@ class KubernetesBackend(RuntimeBackend):
                 If the function or function arguments are invalid.
         """
 
-        # Validate generic Python function properties.
-        validate_python_function(job.func)
+        # Validate the function and the arguments it is called with.
+        validate_python_function(job.func, func_args=job.func_args)
 
         # Get the function source for Spark-specific validation.
         func_source = textwrap.dedent(inspect.getsource(job.func))
@@ -922,23 +922,12 @@ class KubernetesBackend(RuntimeBackend):
                 f"{constants.FUNC_JOB_SCRIPT_DELIMITER!r}, which is not supported."
             )
 
-        if job.func_args is not None:
-            if not isinstance(job.func_args, dict):
-                raise ValueError("`job.func_args` must be a dictionary.")
-
-            if not all(isinstance(key, str) for key in job.func_args):
-                raise ValueError("All `job.func_args` keys must be strings.")
-
-            if not all(self._is_supported_func_arg(value) for value in job.func_args.values()):
-                raise ValueError(
-                    "`job.func_args` values must contain only JSON-like primitive types."
-                )
-
-        # Without func_args the function is called with no arguments.
-        try:
-            inspect.signature(job.func).bind(**(job.func_args or {}))
-        except TypeError as e:
-            raise ValueError(f"Invalid `job.func_args`: {e}") from e
+        # validate_python_function has already checked that func_args is a dictionary
+        # whose keys match the function's parameters.
+        if job.func_args is not None and not all(
+            self._is_supported_func_arg(value) for value in job.func_args.values()
+        ):
+            raise ValueError("`job.func_args` values must contain only JSON-like primitive types.")
 
     def submit_job(
         self,

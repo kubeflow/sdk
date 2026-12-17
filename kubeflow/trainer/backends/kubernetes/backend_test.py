@@ -84,7 +84,7 @@ TRAIN_JOB_WITH_CUSTOM_TRAINER = "train-job-with-custom-trainer"
 # --------------------------
 
 
-def sample_train_func() -> None:
+def sample_train_func(**kwargs) -> None:
     """Sample training function."""
     print("Hello World")
 
@@ -295,7 +295,7 @@ def get_custom_trainer(
     # with torchrun as the entrypoint and a fixed lambda for deterministic tests.
     func_script = (
         "\nread -r -d '' SCRIPT << EOM\n\n"
-        "def sample_train_func() -> None:\n"
+        "def sample_train_func(**kwargs) -> None:\n"
         '    """Sample training function."""\n'
         '    print("Hello World")\n\n'
         "sample_train_func(**{'learning_rate': 0.001, 'batch_size': 32})\n\n"

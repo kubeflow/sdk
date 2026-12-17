@@ -11,6 +11,9 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
+import importlib.util
+import sys
+
 import pytest
 
 from kubeflow.common import utils
@@ -24,6 +27,11 @@ from kubeflow.test.common import SUCCESS, TestCase
 def sample_function() -> None:
     """Sample function for testing."""
     print("Hello World")
+
+
+def sample_function_with_args(name: str, count: int = 1) -> None:
+    """Sample function with a required argument for testing."""
+    print(name * count)
 
 
 async def sample_async_function() -> None:
@@ -135,6 +143,37 @@ def test_validate_wait_for_job_status(test_case):
             expected_error=ValueError,
             expected_output="Decorated functions are not supported.",
         ),
+        TestCase(
+            name="function with its required argument",
+            expected_status=SUCCESS,
+            config={"func": sample_function_with_args, "func_args": {"name": "a"}},
+        ),
+        TestCase(
+            name="function without its required argument",
+            expected_status=SUCCESS,
+            config={"func": sample_function_with_args},
+            expected_error=ValueError,
+            expected_output="missing a required argument: 'name'",
+        ),
+        TestCase(
+            name="function with an unknown argument",
+            expected_status=SUCCESS,
+            config={"func": sample_function, "func_args": {"name": "a"}},
+            expected_error=ValueError,
+            expected_output="got an unexpected keyword argument 'name'",
+        ),
+        TestCase(
+            name="arguments are not checked when check_args is False",
+            expected_status=SUCCESS,
+            config={"func": sample_function_with_args, "check_args": False},
+        ),
+        TestCase(
+            name="function arguments that are not a dictionary",
+            expected_status=SUCCESS,
+            config={"func": sample_function_with_args, "func_args": ["a"]},
+            expected_error=ValueError,
+            expected_output="`func_args` must be a dictionary.",
+        ),
     ],
 )
 def test_validate_python_function(test_case):
@@ -142,9 +181,31 @@ def test_validate_python_function(test_case):
     print("Executing test:", test_case.name)
 
     func = test_case.config["func"]
+    func_args = test_case.config.get("func_args")
+    check_args = test_case.config.get("check_args", True)
 
     if test_case.expected_error:
         with pytest.raises(test_case.expected_error, match=test_case.expected_output):
-            utils.validate_python_function(func)
+            utils.validate_python_function(func, func_args=func_args, check_args=check_args)
     else:
-        utils.validate_python_function(func)
+        utils.validate_python_function(func, func_args=func_args, check_args=check_args)
+
+
+@pytest.mark.skipif(sys.version_info < (3, 14), reason="annotations are lazy from Python 3.14")
+def test_validate_python_function_lazy_annotations(tmp_path):
+    """Test that an annotation naming a module imported in the function body is not evaluated."""
+    module_file = tmp_path / "train_module.py"
+    module_file.write_text(
+        "def train(model: torch.nn.Module = None, lr: float = 0.1):\n"
+        "    import torch\n"
+        "\n"
+        "    print(model, lr)\n"
+    )
+    spec = importlib.util.spec_from_file_location("train_module", module_file)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    utils.validate_python_function(module.train, func_args={"lr": 0.2})
+
+    with pytest.raises(ValueError, match="unexpected keyword argument 'epochs'"):
+        utils.validate_python_function(module.train, func_args={"epochs": 1})

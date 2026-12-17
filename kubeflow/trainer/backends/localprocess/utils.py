@@ -207,8 +207,9 @@ def get_command_using_train_func(
     if not runtime.trainer:
         raise ValueError(f"Runtime must have a trainer: {runtime}")
 
-    # Validate the training function.
-    validate_python_function(train_func)
+    # This backend passes train_func_parameters as one positional dict, so the arguments
+    # are only checked when there are none and the function is called with no arguments.
+    validate_python_function(train_func, check_args=train_func_parameters is None)
 
     # Extract the function implementation.
     func_code = inspect.getsource(train_func)

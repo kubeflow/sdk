@@ -352,8 +352,8 @@ def get_command_using_train_func(
     if not runtime.trainer:
         raise ValueError(f"Runtime must have a trainer: {runtime}")
 
-    # Check if training function is callable.
-    validate_python_function(train_func)
+    # Check the training function and the arguments it is called with.
+    validate_python_function(train_func, func_args=train_func_parameters)
 
     # Extract the function implementation.
     func_code = inspect.getsource(train_func)

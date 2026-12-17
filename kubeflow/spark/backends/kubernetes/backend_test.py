@@ -1086,9 +1086,10 @@ def test_is_supported_func_arg(
             expected_status=FAILED,
             config={
                 "job": FuncJob(
-                    func=sample_func,
+                    func=sample_func_with_args,
                     func_args={
-                        "date": datetime.now(),
+                        "name": datetime.now(),
+                        "count": 1,
                     },
                 ),
             },
