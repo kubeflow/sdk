@@ -25,6 +25,10 @@ def simple_train_func():
     print("Training...")
 
 
+def train_func_with_lr(lr):
+    print(lr)
+
+
 @pytest.mark.parametrize(
     "test_case",
     [
@@ -188,12 +192,29 @@ def test_aggregate_status_from_containers(test_case: TestCase):
             expected_error=ValueError,
             expected_output="Lambda functions are not supported.",
         ),
+        TestCase(
+            name="function needs an argument without func_args",
+            expected_status=FAILED,
+            config={"func": train_func_with_lr},
+            expected_error=ValueError,
+            expected_output="missing a required argument: 'lr'",
+        ),
+        TestCase(
+            name="func_args has an argument the function does not take",
+            expected_status=FAILED,
+            config={"func": simple_train_func, "func_args": {"lr": 0.1}},
+            expected_error=ValueError,
+            expected_output="unexpected keyword argument 'lr'",
+        ),
     ],
 )
 def test_get_training_script_code(test_case: TestCase):
     """Test training script generation."""
 
-    trainer = types.CustomTrainer(func=test_case.config["func"])
+    trainer = types.CustomTrainer(
+        func=test_case.config["func"],
+        func_args=test_case.config.get("func_args"),
+    )
 
     if test_case.expected_status == SUCCESS:
         code = container_utils.get_training_script_code(trainer)

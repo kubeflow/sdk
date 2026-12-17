@@ -65,7 +65,7 @@ def get_training_script_code(trainer: types.CustomTrainer) -> str:
     import inspect
     import textwrap
 
-    validate_python_function(trainer.func)
+    validate_python_function(trainer.func, func_args=trainer.func_args)
     code = inspect.getsource(trainer.func)
     code = textwrap.dedent(code)
     if trainer.func_args is None:

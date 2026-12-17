@@ -1961,8 +1961,8 @@ def test_get_spark_application_cr_from_file_job(test_case: TestCase, mock_k8s_ba
             config={
                 "name": "test-job",
                 "namespace": "default",
-                "func": sample_function,
-                "func_args": {"a": 1, "b": 2},
+                "func": sample_function_with_args,
+                "func_args": {"name": "a", "age": 1},
                 "num_executors": 3,
                 "resources_per_executor": {
                     "cpu": "2",

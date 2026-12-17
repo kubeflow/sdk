@@ -22,7 +22,10 @@ import pytest
 
 from kubeflow.test.common import FAILED, SUCCESS, TestCase
 from kubeflow.trainer.backends.localprocess.backend import LocalProcessBackend
-from kubeflow.trainer.backends.localprocess.constants import LOCAL_RUNTIME_IMAGE
+from kubeflow.trainer.backends.localprocess.constants import (
+    LOCAL_EXEC_FILENAME,
+    LOCAL_RUNTIME_IMAGE,
+)
 from kubeflow.trainer.backends.localprocess.types import (
     LocalProcessBackendConfig,
     LocalRuntimeTrainer,
@@ -45,6 +48,11 @@ def dummy_training_function():
     """Dummy training function for testing."""
     print("Training started")
     return {"loss": 0.5, "accuracy": 0.95}
+
+
+def training_function_with_parameters(parameters):
+    """Training function that takes its parameters as one dict."""
+    print(parameters["lr"])
 
 
 @pytest.fixture
@@ -372,6 +380,57 @@ def test_train(local_backend, mock_train_environment, test_case):
         # Verify job is tracked
         jobs = local_backend.list_jobs(runtime=runtime)
         assert any(job.name == train_job_name for job in jobs)
+
+
+@pytest.mark.parametrize(
+    "test_case",
+    [
+        TestCase(
+            name="func_args are passed as one dict",
+            expected_status=SUCCESS,
+            config={"func_args": {"lr": 0.1}},
+        ),
+        TestCase(
+            name="function needs an argument without func_args",
+            expected_status=FAILED,
+            config={"func_args": None},
+            expected_error=ValueError,
+            expected_output="missing a required argument: 'parameters'",
+        ),
+    ],
+)
+def test_train_func_args(local_backend, tmp_path, test_case):
+    """Test LocalProcessBackend.train() with and without func_args."""
+    runtime = types.Runtime(
+        name=TORCH_RUNTIME,
+        trainer=types.RuntimeTrainer(
+            trainer_type=types.TrainerType.CUSTOM_TRAINER,
+            framework="torch",
+            num_nodes=1,
+            image=LOCAL_RUNTIME_IMAGE,
+        ),
+        kind=types.RuntimeKind.TRAINING_RUNTIME,
+    )
+    trainer = types.CustomTrainer(
+        func=training_function_with_parameters,
+        func_args=test_case.config["func_args"],
+    )
+
+    with (
+        patch("kubeflow.trainer.backends.localprocess.job.LocalJob.start") as mock_start,
+        patch("tempfile.mkdtemp", return_value=str(tmp_path)),
+    ):
+        if test_case.expected_status == FAILED:
+            with pytest.raises(test_case.expected_error, match=test_case.expected_output):
+                local_backend.train(runtime=runtime, trainer=trainer)
+            mock_start.assert_not_called()
+        else:
+            train_job_name = local_backend.train(runtime=runtime, trainer=trainer)
+            mock_start.assert_called_once()
+            func_file = tmp_path / LOCAL_EXEC_FILENAME.format(train_job_name)
+            assert func_file.read_text().endswith(
+                "\ntraining_function_with_parameters({'lr': 0.1})\n"
+            )
 
 
 @pytest.mark.parametrize(

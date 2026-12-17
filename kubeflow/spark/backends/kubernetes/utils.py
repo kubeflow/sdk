@@ -791,9 +791,10 @@ def get_command_using_spark_func(
 
     Raises:
         ValueError:
-            If ``func`` is not a supported Python function.
+            If ``func`` is not a supported Python function or cannot be called
+            with ``func_args``.
     """
-    validate_python_function(func)
+    validate_python_function(func, func_args=func_args)
 
     func_code = textwrap.dedent(
         inspect.getsource(func),

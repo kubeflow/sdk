@@ -15,7 +15,9 @@ import ast
 from collections.abc import Callable
 import inspect
 import os
+import sys
 import textwrap
+from typing import Any
 
 from kubernetes import config
 
@@ -67,16 +69,35 @@ def validate_wait_for_job_status(polling_interval: int, timeout: int) -> None:
         )
 
 
-def validate_python_function(func: Callable) -> None:
-    """Validate a Python function.
+def _get_signature(func: Callable) -> inspect.Signature:
+    """Get the signature of a function without evaluating its annotations.
+
+    Python 3.14 evaluates annotations lazily, so an annotation naming a module that the
+    function imports in its body would otherwise raise NameError here.
+    """
+    if sys.version_info >= (3, 14):
+        import annotationlib
+
+        return inspect.signature(func, annotation_format=annotationlib.Format.STRING)
+    return inspect.signature(func)
+
+
+def validate_python_function(
+    func: Callable, *, func_args: dict[str, Any] | None = None, check_args: bool = True
+) -> None:
+    """Validate a Python function and the arguments it will be called with.
 
     Args:
         func: The Python function to validate.
+        func_args: Keyword arguments the function will be called with. When None, the
+            function is called with no arguments, so it must not need any.
+        check_args: Whether to check that the function can be called as
+            ``func(**func_args)``, or as ``func()`` when ``func_args`` is None.
 
     Raises:
         ValueError: If the function is not a Python function, is asynchronous,
-            is a lambda function, is decorated, or its source cannot be
-            inspected or parsed.
+            is a lambda function, is decorated, its source cannot be inspected
+            or parsed, or it cannot be called with ``func_args``.
     """
     if not inspect.isfunction(func):
         raise ValueError("Function must be a Python function.")
@@ -109,3 +130,14 @@ def validate_python_function(func: Callable) -> None:
         for node in func_tree.body
     ):
         raise ValueError("Decorated functions are not supported.")
+
+    if not check_args:
+        return
+
+    if func_args is not None and not isinstance(func_args, dict):
+        raise ValueError("`func_args` must be a dictionary.")
+
+    try:
+        _get_signature(func).bind(**(func_args or {}))
+    except TypeError as e:
+        raise ValueError(f"Invalid `func_args`: {e}") from e

@@ -46,7 +46,7 @@ def _build_runtime() -> types.Runtime:
     )
 
 
-def sample_train_func() -> None:
+def sample_train_func(**kwargs) -> None:
     """Sample training function."""
     print("Hello World")
 
@@ -418,7 +418,7 @@ def test_get_script_for_python_packages(test_case):
                 "-c",
                 (
                     "\nread -r -d '' SCRIPT << EOM\n\n"
-                    "def sample_train_func() -> None:\n"
+                    "def sample_train_func(**kwargs) -> None:\n"
                     '    """Sample training function."""\n'
                     '    print("Hello World")\n\n'
                     "sample_train_func(**{'batch_size': 128, 'learning_rate': 0.001, 'epochs': 20})\n\n"
@@ -441,7 +441,7 @@ def test_get_script_for_python_packages(test_case):
                 "-c",
                 (
                     "\nread -r -d '' SCRIPT << EOM\n\n"
-                    "def sample_train_func() -> None:\n"
+                    "def sample_train_func(**kwargs) -> None:\n"
                     '    """Sample training function."""\n'
                     '    print("Hello World")\n\n'
                     "sample_train_func()\n\n"
@@ -462,6 +462,26 @@ def test_get_script_for_python_packages(test_case):
                     trainer=None,
                     kind=types.RuntimeKind.TRAINING_RUNTIME,
                 ),
+            },
+            expected_error=ValueError,
+        ),
+        TestCase(
+            name="raises when func_args misses an argument train_func needs",
+            expected_status=FAILED,
+            config={
+                "func": sample_train_func_kwargs,
+                "func_args": {"a": 1},
+                "runtime": _build_runtime(),
+            },
+            expected_error=ValueError,
+        ),
+        TestCase(
+            name="raises when func_args has an argument train_func does not take",
+            expected_status=FAILED,
+            config={
+                "func": sample_train_func_kwargs,
+                "func_args": {"a": 1, "b": "hi", "c": 0.2, "d": 4},
+                "runtime": _build_runtime(),
             },
             expected_error=ValueError,
         ),
@@ -488,7 +508,7 @@ def test_get_script_for_python_packages(test_case):
                 "-c",
                 (
                     "\nread -r -d '' SCRIPT << EOM\n\n"
-                    "def sample_train_func() -> None:\n"
+                    "def sample_train_func(**kwargs) -> None:\n"
                     '    """Sample training function."""\n'
                     '    print("Hello World")\n\n'
                     "sample_train_func(**{'a': 1, 'b': 2})\n\n"
@@ -555,7 +575,7 @@ def test_get_script_for_python_packages(test_case):
                     "    exit 1\n"
                     "fi\n\n"
                     "\nread -r -d '' SCRIPT << EOM\n\n"
-                    "def sample_train_func() -> None:\n"
+                    "def sample_train_func(**kwargs) -> None:\n"
                     '    """Sample training function."""\n'
                     '    print("Hello World")\n\n'
                     "sample_train_func()\n\n"
