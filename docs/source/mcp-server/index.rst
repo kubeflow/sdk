@@ -6,10 +6,10 @@ Let AI agents drive Kubeflow training workflows through natural language.
 Overview
 --------
 
-The `Kubeflow MCP Server <https://github.com/kubeflow/mcp-server>`_ exposes Kubeflow Trainer
-operations as `Model Context Protocol <https://modelcontextprotocol.io/>`_ tools, built on top
-of the Kubeflow SDK's ``TrainerClient``. It lets AI agents (Claude, Cursor, Claude Code, or any
-custom agent) plan, submit, monitor, and manage training jobs conversationally, without users
+The `Kubeflow MCP Server <https://github.com/kubeflow/mcp-server>`_ exposes Kubeflow Trainer,
+Optimizer, Spark and Pipelines operations as `Model Context Protocol <https://modelcontextprotocol.io/>`_
+tools, built on top of the Kubeflow SDK clients. It lets AI agents (Claude, Cursor, Claude Code,
+or any custom agent) plan, submit, monitor, and manage ML workloads conversationally, without users
 needing to learn Kubernetes or the Kubeflow SDK directly.
 
 It is developed and released as a separate project from the SDK — see
@@ -24,8 +24,9 @@ Benefits
 - **Preview-Before-Submit** - Every mutating operation requires explicit confirmation
 - **Security-First** - Persona gating, namespace enforcement, input validation, bearer/JWT auth
 - **Multi-Platform** - Auto-detects OpenShift, EKS, and GKE with platform-specific guidance
-- **Token-Efficient** - Progressive/semantic modes compress 23 tools into 2-3 meta-tools
-- **Extensible** - Plugin architecture for additional Kubeflow clients (optimizer and hub planned)
+- **Token-Efficient** - Progressive/semantic modes compress the registered tools into 2-3 meta-tools
+- **Extensible** - Plugin architecture for Kubeflow clients (``trainer``, ``optimizer``,
+  ``spark``, ``pipelines``; ``hub`` planned)
 
 Installation
 ------------
@@ -33,6 +34,13 @@ Installation
 .. code-block:: bash
 
    pip install kubeflow-mcp
+
+The Spark and Pipelines clients need an extra:
+
+.. code-block:: bash
+
+   pip install "kubeflow-mcp[spark]"
+   pip install "kubeflow-mcp[pipelines]"
 
 Alternatively, install from source:
 
@@ -110,8 +118,9 @@ Every mutating tool requires ``confirmed=True`` — agents always preview before
 How It Works
 ------------
 
-1. **Connect** - The server loads Kubeflow SDK clients (``trainer``, with ``optimizer`` and
-   ``hub`` planned) and registers their operations as MCP tools
+1. **Connect** - The server loads Kubeflow SDK clients (``trainer`` by default; ``optimizer``,
+   ``spark`` and ``pipelines`` via ``--clients``; ``hub`` planned) and registers their
+   operations as MCP tools
 2. **Filter by persona** - The active persona (``readonly``, ``data-scientist``,
    ``ml-engineer``, ``platform-admin``) determines which tools are visible to the caller
 3. **Preview, then confirm** - Mutating tools return a preview when called without
