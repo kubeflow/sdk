@@ -133,8 +133,22 @@ class DockerClientAdapter(BaseContainerClientAdapter):
         container.remove(force=force)
 
     def pull_image(self, image: str):
-        """Pull Docker image."""
-        self.client.images.pull(image)
+        """Pull Docker image.
+
+        Raises:
+            RuntimeError: If the pull stream reports an error.
+        """
+        from docker.utils import parse_repository_tag
+
+        repository, tag = parse_repository_tag(image)
+        # docker-py's images.pull() discards the pull stream, so an error such
+        # as a dropped connection or a full disk surfaces as "No such image".
+        # Read the stream and raise the daemon's own message instead.
+        for event in self.client.api.pull(
+            repository, tag=tag or "latest", stream=True, decode=True
+        ):
+            if isinstance(event, dict) and event.get("error"):
+                raise RuntimeError(event["error"])
 
     def image_exists(self, image: str) -> bool:
         """Check if Docker image exists locally."""

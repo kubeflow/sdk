@@ -12,11 +12,14 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from unittest.mock import MagicMock
+
 import pytest
 
 from kubeflow.common.constants import UNKNOWN
 from kubeflow.test.common import FAILED, SUCCESS, TestCase
 from kubeflow.trainer.backends.container import utils as container_utils
+from kubeflow.trainer.backends.container.adapters.docker import DockerClientAdapter
 from kubeflow.trainer.constants import constants
 from kubeflow.trainer.types import types
 
@@ -206,3 +209,57 @@ def test_get_training_script_code(test_case: TestCase):
             match=test_case.expected_output,
         ):
             container_utils.get_training_script_code(trainer)
+
+
+@pytest.mark.parametrize(
+    "test_case",
+    [
+        TestCase(
+            name="pull succeeds when the stream has no error",
+            expected_status=SUCCESS,
+            config={
+                "image": "pytorch/pytorch:2.5.1",
+                "events": [{"status": "Pulling fs layer"}, {"status": "Pull complete"}],
+            },
+            expected_output=("pytorch/pytorch", "2.5.1"),
+        ),
+        TestCase(
+            name="image without a tag pulls latest",
+            expected_status=SUCCESS,
+            config={"image": "localhost:5000/busybox", "events": []},
+            expected_output=("localhost:5000/busybox", "latest"),
+        ),
+        TestCase(
+            name="error in the pull stream is raised with its message",
+            expected_status=FAILED,
+            config={
+                "image": "localhost:5000/busybox:broken",
+                "events": [
+                    {"status": "Pulling fs layer"},
+                    {"error": "short read: expected 2206402 bytes but got 0: unexpected EOF"},
+                ],
+            },
+            expected_error=RuntimeError,
+            expected_output="short read: expected 2206402 bytes but got 0: unexpected EOF",
+        ),
+    ],
+)
+def test_maybe_pull_image_docker_stream(test_case):
+    print("Executing test:", test_case.name)
+    adapter = DockerClientAdapter.__new__(DockerClientAdapter)
+    adapter.client = MagicMock()
+    adapter.client.images.get.side_effect = Exception("No such image")
+    adapter.client.api.pull.return_value = iter(test_case.config["events"])
+
+    if test_case.expected_status == SUCCESS:
+        container_utils.maybe_pull_image(adapter, test_case.config["image"], "IfNotPresent")
+        repository, tag = test_case.expected_output
+        adapter.client.api.pull.assert_called_once_with(
+            repository, tag=tag, stream=True, decode=True
+        )
+    else:
+        with pytest.raises(test_case.expected_error) as exc_info:
+            container_utils.maybe_pull_image(adapter, test_case.config["image"], "IfNotPresent")
+        assert test_case.expected_output in str(exc_info.value)
+        assert "No such image" not in str(exc_info.value)
+    print("test execution complete")
