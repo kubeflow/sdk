@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from collections import defaultdict
 from collections.abc import Callable, Iterator
 import copy
 import logging
@@ -419,7 +420,62 @@ class KubernetesBackend(RuntimeBackend):
 
     def get_job(self, name: str) -> types.TrainJob:
         """Get the TrainJob object"""
+        return self.__get_trainjob_from_cr(self.__get_trainjob_cr(name))
 
+    def _get_jobs(self, names: list[str]) -> list[types.TrainJob]:
+        """Get several TrainJobs with a constant number of Runtime and Pod requests.
+
+        Unlike calling get_job() per name, every distinct Runtime is fetched once and the
+        Pods of all TrainJobs are listed in one request. Used by the optimizer to read the
+        TrainJobs of all Trials in an OptimizationJob.
+
+        Args:
+            names: Names of the TrainJobs in the backend namespace.
+
+        Returns:
+            The TrainJobs in the same order as names.
+        """
+        if not names:
+            return []
+
+        trainjob_crs = [self.__get_trainjob_cr(name) for name in names]
+
+        pods_by_trainjob: dict[str, list[models.IoK8sApiCoreV1Pod]] = defaultdict(list)
+        try:
+            response = self.core_api.list_namespaced_pod(
+                self.namespace,
+                label_selector=constants.PODS_LABEL_SELECTOR.format(
+                    trainjob_names=", ".join(names)
+                ),
+                async_req=True,
+            ).get(common_constants.DEFAULT_TIMEOUT)
+
+            pod_list = models.IoK8sApiCoreV1PodList.from_dict(response.to_dict())
+            for pod in pod_list.items if pod_list else []:
+                if not (pod.metadata and pod.metadata.labels):
+                    raise Exception(f"TrainJob Pod is invalid: {pod}")
+                pods_by_trainjob[pod.metadata.labels[constants.JOBSET_NAME_LABEL]].append(pod)
+        except multiprocessing.TimeoutError as e:
+            raise TimeoutError(
+                f"Timeout to list {constants.TRAINJOB_KIND}s' steps: {self.namespace}"
+            ) from e
+        except Exception as e:
+            raise RuntimeError(
+                f"Failed to list {constants.TRAINJOB_KIND}s' steps: {self.namespace}"
+            ) from e
+
+        runtimes: dict[str, types.Runtime] = {}
+        return [
+            self.__get_trainjob_from_cr(
+                trainjob_cr,
+                runtimes=runtimes,
+                pods=pods_by_trainjob[name],
+            )
+            for name, trainjob_cr in zip(names, trainjob_crs, strict=True)
+        ]
+
+    def __get_trainjob_cr(self, name: str) -> models.TrainerV1alpha1TrainJob:
+        """Get the TrainJob CR from Kubernetes API"""
         try:
             thread = self.custom_api.get_namespaced_custom_object(
                 constants.GROUP,
@@ -443,7 +499,7 @@ class KubernetesBackend(RuntimeBackend):
                 f"Failed to get {constants.TRAINJOB_KIND}: {self.namespace}/{name}"
             ) from e
 
-        return self.__get_trainjob_from_cr(trainjob)  # type: ignore
+        return trainjob  # type: ignore
 
     def get_job_logs(
         self,
@@ -657,7 +713,18 @@ class KubernetesBackend(RuntimeBackend):
     def __get_trainjob_from_cr(
         self,
         trainjob_cr: models.TrainerV1alpha1TrainJob,
+        *,
+        runtimes: dict[str, types.Runtime] | None = None,
+        pods: list[models.IoK8sApiCoreV1Pod] | None = None,
     ) -> types.TrainJob:
+        """Build the TrainJob from its CR.
+
+        Args:
+            trainjob_cr: The TrainJob CR.
+            runtimes: Runtimes by name, shared across calls so each Runtime is fetched once.
+                Missing Runtimes are fetched and added to it.
+            pods: The TrainJob's Pods, if already listed. Otherwise they are listed here.
+        """
         if not (
             trainjob_cr.metadata
             and trainjob_cr.metadata.name
@@ -670,7 +737,12 @@ class KubernetesBackend(RuntimeBackend):
         name = trainjob_cr.metadata.name
         namespace = trainjob_cr.metadata.namespace
 
-        runtime = self.get_runtime(trainjob_cr.spec.runtime_ref.name)
+        runtime_name = trainjob_cr.spec.runtime_ref.name
+        if runtimes is None:
+            runtimes = {}
+        if runtime_name not in runtimes:
+            runtimes[runtime_name] = self.get_runtime(runtime_name)
+        runtime = runtimes[runtime_name]
 
         # Construct the TrainJob from the CR.
         trainjob = types.TrainJob(
@@ -689,20 +761,22 @@ class KubernetesBackend(RuntimeBackend):
 
         # Add the TrainJob components, e.g. trainer nodes and initializer.
         try:
-            response = self.core_api.list_namespaced_pod(
-                namespace,
-                label_selector=constants.POD_LABEL_SELECTOR.format(trainjob_name=name),
-                async_req=True,
-            ).get(common_constants.DEFAULT_TIMEOUT)
+            if pods is None:
+                response = self.core_api.list_namespaced_pod(
+                    namespace,
+                    label_selector=constants.POD_LABEL_SELECTOR.format(trainjob_name=name),
+                    async_req=True,
+                ).get(common_constants.DEFAULT_TIMEOUT)
 
-            # Convert Pod to the correct format.
-            # This is required to convert Pod's container resources into API object from str
-            pod_list = models.IoK8sApiCoreV1PodList.from_dict(response.to_dict())
-            if not pod_list:
-                return trainjob
+                # Convert Pod to the correct format.
+                # This is required to convert Pod's container resources into API object from str
+                pod_list = models.IoK8sApiCoreV1PodList.from_dict(response.to_dict())
+                if not pod_list:
+                    return trainjob
+                pods = pod_list.items
 
             sorted_pods = sorted(
-                pod_list.items,
+                pods,
                 key=lambda pod: (
                     pod.metadata is not None and pod.metadata.creation_timestamp is not None,
                     pod.metadata.creation_timestamp if pod.metadata else None,

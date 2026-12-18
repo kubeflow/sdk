@@ -111,6 +111,10 @@ def optimizer_backend():
             return_value=Mock(to_dict=Mock(return_value={}))
         )
         backend.trainer_backend.get_job = Mock(side_effect=mock_trainer_get_job)
+        # Delegate to get_job, so tests that patch get_job also control the Trials' TrainJobs.
+        backend.trainer_backend._get_jobs = Mock(
+            side_effect=lambda names: [backend.trainer_backend.get_job(name) for name in names]
+        )
         backend.trainer_backend._read_pod_logs = Mock(return_value=iter(["test log content"]))
         yield backend
 
@@ -554,6 +558,15 @@ def test_get_job(optimizer_backend, test_case):
         assert test_case.expected_status != SUCCESS
         assert type(e) is test_case.expected_error
     print("test execution complete")
+
+
+def test_get_job_gets_trial_trainjobs_at_once(optimizer_backend) -> None:
+    """Test get_job reads the TrainJobs of all Trials with one trainer backend call."""
+    optimizer_backend.get_job(name=BASIC_OPTIMIZATION_JOB_NAME)
+
+    optimizer_backend.trainer_backend._get_jobs.assert_called_once_with(
+        [BASIC_TRIAL_NAME, BASIC_TRIAL_NAME_2]
+    )
 
 
 @pytest.mark.parametrize(

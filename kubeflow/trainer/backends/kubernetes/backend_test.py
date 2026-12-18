@@ -1685,6 +1685,80 @@ def test_get_job(kubernetes_backend, test_case):
     print("test execution complete")
 
 
+def list_namespaced_pod_of_jobs_response(*args, **kwargs):
+    """Return the Pods of both BASIC_TRAIN_JOB_NAME and JOB_WITH_POD_RESTARTS in one list."""
+    mock_thread = Mock()
+    mock_thread.get.return_value = models.IoK8sApiCoreV1PodList(
+        items=[*get_mock_pod_list().items, *get_mock_pod_list_with_restarts().items]
+    )
+    return mock_thread
+
+
+@pytest.mark.parametrize(
+    "test_case",
+    [
+        TestCase(
+            name="TrainJobs share one Runtime request and one Pod request",
+            expected_status=SUCCESS,
+            config={"names": [BASIC_TRAIN_JOB_NAME, JOB_WITH_POD_RESTARTS]},
+            expected_output=[
+                get_train_job_data_type(
+                    runtime_name=TORCH_RUNTIME,
+                    train_job_name=BASIC_TRAIN_JOB_NAME,
+                ),
+                get_train_job_with_restarted_pods_data_type(
+                    runtime_name=TORCH_RUNTIME,
+                    train_job_name=JOB_WITH_POD_RESTARTS,
+                ),
+            ],
+        ),
+        TestCase(
+            name="no TrainJobs sends no requests",
+            expected_status=SUCCESS,
+            config={"names": []},
+            expected_output=[],
+        ),
+        TestCase(
+            name="timeout error when getting a job",
+            expected_status=FAILED,
+            config={"names": [BASIC_TRAIN_JOB_NAME, TIMEOUT]},
+            expected_error=TimeoutError,
+        ),
+        TestCase(
+            name="runtime error when getting a job",
+            expected_status=FAILED,
+            config={"names": [BASIC_TRAIN_JOB_NAME, RUNTIME]},
+            expected_error=RuntimeError,
+        ),
+    ],
+)
+def test_get_jobs(kubernetes_backend, test_case):
+    """Test KubernetesBackend._get_jobs fetches each Runtime once and all Pods at once."""
+    print("Executing test:", test_case.name)
+    kubernetes_backend.core_api.list_namespaced_pod.side_effect = (
+        list_namespaced_pod_of_jobs_response
+    )
+    try:
+        jobs = kubernetes_backend._get_jobs(**test_case.config)
+
+        assert test_case.expected_status == SUCCESS
+        assert [asdict(job) for job in jobs] == [asdict(job) for job in test_case.expected_output]
+
+        expected_calls = 1 if test_case.config["names"] else 0
+        runtime_calls = [
+            c
+            for c in kubernetes_backend.custom_api.get_namespaced_custom_object.call_args_list
+            if c.args[3] == constants.TRAINING_RUNTIME_PLURAL
+        ]
+        assert len(runtime_calls) == expected_calls
+        assert kubernetes_backend.core_api.list_namespaced_pod.call_count == expected_calls
+
+    except Exception as e:
+        assert test_case.expected_status != SUCCESS
+        assert type(e) is test_case.expected_error
+    print("test execution complete")
+
+
 @pytest.mark.parametrize(
     "test_case",
     [
