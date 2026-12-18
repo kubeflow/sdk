@@ -1222,3 +1222,69 @@ def test_create_adapter_error_message_format():
         # Guard the patch target: the failure must come from the mocked adapter, not from
         # a genuinely unavailable Docker daemon.
         assert mock_docker.called
+
+
+def test_wait_for_job_status_honors_deadline_and_monotonic_clock(container_backend, monkeypatch):
+    """Test wait_for_job_status uses monotonic clock and checks at the exact deadline."""
+    import time
+
+    # Avoid network calls to the default GitHub runtime source in unit tests.
+    container_backend.cfg.runtime_source.sources = []
+    trainer = types.CustomTrainer(func=simple_train_func, num_nodes=1)
+    runtime = container_backend.get_runtime(constants.DEFAULT_TRAINING_RUNTIME)
+    job_name = container_backend.train(runtime=runtime, trainer=trainer)
+    container_id = container_backend._adapter.containers_created[0]["id"]
+
+    # Case 1: timeout=5, polling_interval=2 -> must poll at t=0, 2, 4, 5 and not sleep past t=5.
+    fake_clock = [0.0]
+    wall_clock = [1000.0]
+    polls = 0
+
+    def fake_monotonic():
+        return fake_clock[0]
+
+    def fake_time():
+        return wall_clock[0]
+
+    def fake_sleep(seconds):
+        fake_clock[0] += seconds
+        wall_clock[0] += seconds
+
+    orig_get_job = container_backend.get_job
+
+    def tracked_get_job(name):
+        nonlocal polls
+        polls += 1
+        return orig_get_job(name)
+
+    monkeypatch.setattr(time, "monotonic", fake_monotonic)
+    monkeypatch.setattr(time, "time", fake_time)
+    monkeypatch.setattr(time, "sleep", fake_sleep)
+    monkeypatch.setattr(container_backend, "get_job", tracked_get_job)
+
+    with pytest.raises(TimeoutError):
+        container_backend.wait_for_job_status(job_name, timeout=5, polling_interval=2)
+
+    assert polls == 4
+    assert fake_clock[0] == 5.0
+
+    # Case 2: job finishes on the final check at t=5 (and survives a wall-clock jump at poll 1).
+    fake_clock[0] = 0.0
+    wall_clock[0] = 1000.0
+    polls = 0
+
+    def get_job_completing_at_deadline(name):
+        nonlocal polls
+        polls += 1
+        if polls == 1:
+            # Simulate NTP forward jump on wall clock; monotonic wait must ignore it.
+            wall_clock[0] += 100.0
+        if polls == 4:
+            container_backend._adapter.set_container_status(container_id, "exited", 0)
+        return orig_get_job(name)
+
+    monkeypatch.setattr(container_backend, "get_job", get_job_completing_at_deadline)
+    result = container_backend.wait_for_job_status(job_name, timeout=5, polling_interval=2)
+    assert result.status == constants.TRAINJOB_COMPLETE
+    assert polls == 4
+    assert fake_clock[0] == 5.0
