@@ -54,14 +54,30 @@ class TrialConfig:
     """Trial configuration for hyperparameter optimization.
 
     Args:
-        num_trials (`int`): Number of trials to run. Defaults to 10.
-        parallel_trials (`int`): Number of trials to run in parallel. Defaults to 1.
+        num_trials (`int`): Number of trials to run. Must be at least 1. Defaults to 10.
+        parallel_trials (`int`): Number of trials to run in parallel. Must be at least 1.
+            Defaults to 1.
         max_failed_trials (`Optional[int]`): Maximum number of failed trials before stopping.
+            Must be at least 1 when set.
+
+    Raises:
+        TypeError: If a trial count is not an integer.
+        ValueError: If a trial count is less than 1.
     """
 
     num_trials: int = 10
     parallel_trials: int = 1
     max_failed_trials: int | None = None
+
+    def __post_init__(self):
+        for field_name in ("num_trials", "parallel_trials", "max_failed_trials"):
+            value = getattr(self, field_name)
+            if value is None and field_name == "max_failed_trials":
+                continue
+            if isinstance(value, bool) or not isinstance(value, int):
+                raise TypeError(f"{field_name} must be an integer, got {type(value).__name__}")
+            if value < 1:
+                raise ValueError(f"{field_name} must be at least 1, got {value}")
 
 
 @dataclass
