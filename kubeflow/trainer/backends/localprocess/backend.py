@@ -249,6 +249,9 @@ class LocalProcessBackend(RuntimeBackend):
             if trainjob.status in status:
                 return trainjob
 
+            if trainjob.status == constants.TRAINJOB_FAILED:
+                raise RuntimeError(f"TrainJob {name} is Failed")
+
             time.sleep(polling_interval)
 
         # Timeout reached

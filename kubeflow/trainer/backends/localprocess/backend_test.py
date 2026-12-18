@@ -16,7 +16,7 @@
 Unit tests for the LocalProcessBackend class in the Kubeflow Trainer SDK.
 """
 
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, PropertyMock, patch
 
 import pytest
 
@@ -472,6 +472,49 @@ def test_wait_for_job_status(local_backend, test_case):
     if test_case.expected_status == FAILED:
         with pytest.raises(test_case.expected_error):
             local_backend.wait_for_job_status(**test_case.config)
+
+
+@pytest.mark.parametrize("accept_failed_status", [False, True])
+def test_wait_for_job_status_failed_job(
+    local_backend: LocalProcessBackend,
+    mock_train_environment: dict[str, Mock],
+    accept_failed_status: bool,
+) -> None:
+    """A failed local subprocess finishes the wait on its first failed status."""
+    runtime = types.Runtime(
+        name=TORCH_RUNTIME,
+        trainer=mock_train_environment["get_trainer"].return_value,
+        kind=types.RuntimeKind.TRAINING_RUNTIME,
+    )
+    name = local_backend.train(
+        runtime=runtime,
+        trainer=types.CustomTrainer(func=dummy_training_function),
+        options=[Name(BASIC_TRAIN_JOB_NAME)],
+    )
+    callback = Mock()
+
+    with (
+        patch(
+            "kubeflow.trainer.backends.localprocess.job.LocalJob.status",
+            new_callable=PropertyMock,
+            return_value=constants.TRAINJOB_FAILED,
+        ),
+        patch("kubeflow.trainer.backends.localprocess.backend.time.sleep") as sleep,
+    ):
+        if accept_failed_status:
+            job = local_backend.wait_for_job_status(
+                name, status={constants.TRAINJOB_FAILED}, callbacks=[callback]
+            )
+            assert job.status == constants.TRAINJOB_FAILED
+        else:
+            with pytest.raises(RuntimeError, match=f"TrainJob {name} is Failed"):
+                local_backend.wait_for_job_status(
+                    name, timeout=3, polling_interval=1, callbacks=[callback]
+                )
+
+    callback.assert_called_once()
+    assert callback.call_args.args[0].status == constants.TRAINJOB_FAILED
+    sleep.assert_not_called()
 
 
 @pytest.mark.parametrize(
