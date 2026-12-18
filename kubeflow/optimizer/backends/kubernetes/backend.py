@@ -229,14 +229,14 @@ class KubernetesBackend(RuntimeBackend):
         if trial_name is None:
             # Get logs from the best current trial.
             best_trial = self._get_best_trial(name)
-            if best_trial is None:
+            if best_trial is None or not best_trial.best_trial_name:
                 # Get first trial if available.
                 optimization_job = self.get_job(name)
                 if not optimization_job.trials:
                     return
                 trial_name = optimization_job.trials[0].name
             else:
-                trial_name = best_trial.name
+                trial_name = best_trial.best_trial_name
             logger.debug(f"Getting logs from trial: {trial_name}")
 
         # Get the Trial's Pod name.
@@ -258,13 +258,27 @@ class KubernetesBackend(RuntimeBackend):
         """Get the best hyperparameters and metrics from an OptimizationJob"""
         best_trial = self._get_best_trial(name)
 
-        if best_trial is None:
+        if best_trial is None or not best_trial.best_trial_name:
             return None
 
-        return Result(
-            parameters=best_trial.parameters,
-            metrics=best_trial.metrics,
-        )
+        parameters = {
+            pa.name: pa.value
+            for pa in best_trial.parameter_assignments or []
+            if pa.name is not None and pa.value is not None
+        }
+
+        metrics = []
+        if best_trial.observation and best_trial.observation.metrics:
+            metrics = [
+                Metric(name=m.name, latest=m.latest, max=m.max, min=m.min)
+                for m in best_trial.observation.metrics
+                if m.name is not None
+                and m.latest is not None
+                and m.max is not None
+                and m.min is not None
+            ]
+
+        return Result(parameters=parameters, metrics=metrics)
 
     def wait_for_job_status(
         self,
@@ -390,50 +404,10 @@ class KubernetesBackend(RuntimeBackend):
                 f"Timeout getting {constants.OPTIMIZATION_JOB_KIND} events: {self.namespace}/{name}"
             ) from e
 
-    def _get_best_trial(self, name: str) -> Trial | None:
-        """Get the best current Trial for the OptimizationJob"""
-        optimization_job = self.__get_experiment_cr(name)
-
-        # Get the best trial from currentOptimalTrial
-        if (
-            optimization_job.status
-            and optimization_job.status.current_optimal_trial
-            and optimization_job.status.current_optimal_trial.best_trial_name
-        ):
-            best_trial_name = optimization_job.status.current_optimal_trial.best_trial_name
-
-            parameters = {}
-            if optimization_job.status.current_optimal_trial.parameter_assignments:
-                parameters = {
-                    pa.name: pa.value
-                    for pa in optimization_job.status.current_optimal_trial.parameter_assignments
-                    if pa.name is not None and pa.value is not None
-                }
-
-            metrics = []
-            if (
-                optimization_job.status.current_optimal_trial.observation
-                and optimization_job.status.current_optimal_trial.observation.metrics
-            ):
-                metrics = [
-                    Metric(name=m.name, latest=m.latest, max=m.max, min=m.min)
-                    for m in optimization_job.status.current_optimal_trial.observation.metrics
-                    if m.name is not None
-                    and m.latest is not None
-                    and m.max is not None
-                    and m.min is not None
-                ]
-
-            trainjob = self.trainer_backend.get_job(name=best_trial_name)
-
-            return Trial(
-                name=best_trial_name,
-                parameters=parameters,
-                metrics=metrics,
-                trainjob=trainjob,
-            )
-
-        return None
+    def _get_best_trial(self, name: str) -> models.V1beta1OptimalTrial | None:
+        """Read the best Trial recorded in the Experiment status."""
+        experiment = self.__get_experiment_cr(name)
+        return experiment.status.current_optimal_trial if experiment.status else None
 
     def __get_experiment_cr(self, name: str) -> models.V1beta1Experiment:
         """Get the Experiment CR from Kubernetes API"""
