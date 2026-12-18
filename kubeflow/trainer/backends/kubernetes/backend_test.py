@@ -1686,10 +1686,15 @@ def test_get_job(kubernetes_backend, test_case):
 
 
 def list_namespaced_pod_of_jobs_response(*args, **kwargs):
-    """Return the Pods of both BASIC_TRAIN_JOB_NAME and JOB_WITH_POD_RESTARTS in one list."""
+    """Return the Pods of BASIC_TRAIN_JOB_NAME and JOB_WITH_POD_RESTARTS named in the selector."""
+    pods = [*get_mock_pod_list().items, *get_mock_pod_list_with_restarts().items]
     mock_thread = Mock()
     mock_thread.get.return_value = models.IoK8sApiCoreV1PodList(
-        items=[*get_mock_pod_list().items, *get_mock_pod_list_with_restarts().items]
+        items=[
+            pod
+            for pod in pods
+            if pod.metadata.labels[constants.JOBSET_NAME_LABEL] in kwargs["label_selector"]
+        ]
     )
     return mock_thread
 
@@ -1700,7 +1705,31 @@ def list_namespaced_pod_of_jobs_response(*args, **kwargs):
         TestCase(
             name="TrainJobs share one Runtime request and one Pod request",
             expected_status=SUCCESS,
-            config={"names": [BASIC_TRAIN_JOB_NAME, JOB_WITH_POD_RESTARTS]},
+            config={
+                "names": [BASIC_TRAIN_JOB_NAME, JOB_WITH_POD_RESTARTS],
+                "runtime_requests": 1,
+                "pod_requests": 1,
+            },
+            expected_output=[
+                get_train_job_data_type(
+                    runtime_name=TORCH_RUNTIME,
+                    train_job_name=BASIC_TRAIN_JOB_NAME,
+                ),
+                get_train_job_with_restarted_pods_data_type(
+                    runtime_name=TORCH_RUNTIME,
+                    train_job_name=JOB_WITH_POD_RESTARTS,
+                ),
+            ],
+        ),
+        TestCase(
+            name="Pods are listed in batches of PODS_LABEL_SELECTOR_MAX_TRAINJOBS",
+            expected_status=SUCCESS,
+            config={
+                "names": [BASIC_TRAIN_JOB_NAME, JOB_WITH_POD_RESTARTS],
+                "max_trainjobs": 1,
+                "runtime_requests": 1,
+                "pod_requests": 2,
+            },
             expected_output=[
                 get_train_job_data_type(
                     runtime_name=TORCH_RUNTIME,
@@ -1715,7 +1744,7 @@ def list_namespaced_pod_of_jobs_response(*args, **kwargs):
         TestCase(
             name="no TrainJobs sends no requests",
             expected_status=SUCCESS,
-            config={"names": []},
+            config={"names": [], "runtime_requests": 0, "pod_requests": 0},
             expected_output=[],
         ),
         TestCase(
@@ -1733,25 +1762,34 @@ def list_namespaced_pod_of_jobs_response(*args, **kwargs):
     ],
 )
 def test_get_jobs(kubernetes_backend, test_case):
-    """Test KubernetesBackend._get_jobs fetches each Runtime once and all Pods at once."""
+    """Test KubernetesBackend._get_jobs fetches each Runtime once and batches Pod requests."""
     print("Executing test:", test_case.name)
     kubernetes_backend.core_api.list_namespaced_pod.side_effect = (
         list_namespaced_pod_of_jobs_response
     )
     try:
-        jobs = kubernetes_backend._get_jobs(**test_case.config)
+        with patch.object(
+            constants,
+            "PODS_LABEL_SELECTOR_MAX_TRAINJOBS",
+            test_case.config.get("max_trainjobs", constants.PODS_LABEL_SELECTOR_MAX_TRAINJOBS),
+        ):
+            jobs = kubernetes_backend._get_jobs(test_case.config["names"])
 
         assert test_case.expected_status == SUCCESS
         assert [asdict(job) for job in jobs] == [asdict(job) for job in test_case.expected_output]
+        # TrainJobs that share a Runtime must not share one mutable Runtime object.
+        assert len({id(job.runtime) for job in jobs}) == len(jobs)
 
-        expected_calls = 1 if test_case.config["names"] else 0
         runtime_calls = [
             c
             for c in kubernetes_backend.custom_api.get_namespaced_custom_object.call_args_list
             if c.args[3] == constants.TRAINING_RUNTIME_PLURAL
         ]
-        assert len(runtime_calls) == expected_calls
-        assert kubernetes_backend.core_api.list_namespaced_pod.call_count == expected_calls
+        assert len(runtime_calls) == test_case.config["runtime_requests"]
+        assert (
+            kubernetes_backend.core_api.list_namespaced_pod.call_count
+            == test_case.config["pod_requests"]
+        )
 
     except Exception as e:
         assert test_case.expected_status != SUCCESS

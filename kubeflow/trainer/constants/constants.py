@@ -131,6 +131,10 @@ PODS_LABEL_SELECTOR = (
     f"in ({DATASET_INITIALIZER}, {MODEL_INITIALIZER}, {LAUNCHER}, {NODE})"
 )
 
+# The maximum TrainJob names in one PODS_LABEL_SELECTOR request.
+# It keeps the request URL short enough for proxies in front of the API server.
+PODS_LABEL_SELECTOR_MAX_TRAINJOBS = 50
+
 # Handle environment variable for multiple URLs (comma-separated).
 # The first URL will be the index-url, and remaining ones are extra-index-urls.
 DEFAULT_PIP_INDEX_URLS = os.getenv("DEFAULT_PIP_INDEX_URLS", "https://pypi.org/simple").split(",")

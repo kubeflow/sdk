@@ -423,11 +423,11 @@ class KubernetesBackend(RuntimeBackend):
         return self.__get_trainjob_from_cr(self.__get_trainjob_cr(name))
 
     def _get_jobs(self, names: list[str]) -> list[types.TrainJob]:
-        """Get several TrainJobs with a constant number of Runtime and Pod requests.
+        """Get several TrainJobs, sharing Runtime requests and batching Pod requests.
 
         Unlike calling get_job() per name, every distinct Runtime is fetched once and the
-        Pods of all TrainJobs are listed in one request. Used by the optimizer to read the
-        TrainJobs of all Trials in an OptimizationJob.
+        Pods are listed for up to PODS_LABEL_SELECTOR_MAX_TRAINJOBS TrainJobs per request.
+        Used by the optimizer to read the TrainJobs of all Trials in an OptimizationJob.
 
         Args:
             names: Names of the TrainJobs in the backend namespace.
@@ -442,19 +442,21 @@ class KubernetesBackend(RuntimeBackend):
 
         pods_by_trainjob: dict[str, list[models.IoK8sApiCoreV1Pod]] = defaultdict(list)
         try:
-            response = self.core_api.list_namespaced_pod(
-                self.namespace,
-                label_selector=constants.PODS_LABEL_SELECTOR.format(
-                    trainjob_names=", ".join(names)
-                ),
-                async_req=True,
-            ).get(common_constants.DEFAULT_TIMEOUT)
+            for i in range(0, len(names), constants.PODS_LABEL_SELECTOR_MAX_TRAINJOBS):
+                batch = names[i : i + constants.PODS_LABEL_SELECTOR_MAX_TRAINJOBS]
+                response = self.core_api.list_namespaced_pod(
+                    self.namespace,
+                    label_selector=constants.PODS_LABEL_SELECTOR.format(
+                        trainjob_names=", ".join(batch)
+                    ),
+                    async_req=True,
+                ).get(common_constants.DEFAULT_TIMEOUT)
 
-            pod_list = models.IoK8sApiCoreV1PodList.from_dict(response.to_dict())
-            for pod in pod_list.items if pod_list else []:
-                if not (pod.metadata and pod.metadata.labels):
-                    raise Exception(f"TrainJob Pod is invalid: {pod}")
-                pods_by_trainjob[pod.metadata.labels[constants.JOBSET_NAME_LABEL]].append(pod)
+                pod_list = models.IoK8sApiCoreV1PodList.from_dict(response.to_dict())
+                for pod in pod_list.items if pod_list else []:
+                    if not (pod.metadata and pod.metadata.labels):
+                        raise Exception(f"TrainJob Pod is invalid: {pod}")
+                    pods_by_trainjob[pod.metadata.labels[constants.JOBSET_NAME_LABEL]].append(pod)
         except multiprocessing.TimeoutError as e:
             raise TimeoutError(
                 f"Timeout to list {constants.TRAINJOB_KIND}s' steps: {self.namespace}"
@@ -742,7 +744,8 @@ class KubernetesBackend(RuntimeBackend):
             runtimes = {}
         if runtime_name not in runtimes:
             runtimes[runtime_name] = self.get_runtime(runtime_name)
-        runtime = runtimes[runtime_name]
+        # Copy, so TrainJobs that share a Runtime don't share one mutable object.
+        runtime = copy.deepcopy(runtimes[runtime_name])
 
         # Construct the TrainJob from the CR.
         trainjob = types.TrainJob(
