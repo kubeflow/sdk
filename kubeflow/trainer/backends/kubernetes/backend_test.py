@@ -1685,7 +1685,7 @@ def test_get_job(kubernetes_backend, test_case):
     print("test execution complete")
 
 
-def list_namespaced_pod_of_jobs_response(*args, **kwargs):
+def list_namespaced_pod_of_jobs_response(*args, **kwargs) -> Mock:
     """Return the Pods of BASIC_TRAIN_JOB_NAME and JOB_WITH_POD_RESTARTS named in the selector."""
     pods = [*get_mock_pod_list().items, *get_mock_pod_list_with_restarts().items]
     mock_thread = Mock()
@@ -1708,7 +1708,7 @@ def list_namespaced_pod_of_jobs_response(*args, **kwargs):
             config={
                 "names": [BASIC_TRAIN_JOB_NAME, JOB_WITH_POD_RESTARTS],
                 "runtime_requests": 1,
-                "pod_requests": 1,
+                "pod_selectors": [[BASIC_TRAIN_JOB_NAME, JOB_WITH_POD_RESTARTS]],
             },
             expected_output=[
                 get_train_job_data_type(
@@ -1728,7 +1728,7 @@ def list_namespaced_pod_of_jobs_response(*args, **kwargs):
                 "names": [BASIC_TRAIN_JOB_NAME, JOB_WITH_POD_RESTARTS],
                 "max_trainjobs": 1,
                 "runtime_requests": 1,
-                "pod_requests": 2,
+                "pod_selectors": [[BASIC_TRAIN_JOB_NAME], [JOB_WITH_POD_RESTARTS]],
             },
             expected_output=[
                 get_train_job_data_type(
@@ -1744,7 +1744,7 @@ def list_namespaced_pod_of_jobs_response(*args, **kwargs):
         TestCase(
             name="no TrainJobs sends no requests",
             expected_status=SUCCESS,
-            config={"names": [], "runtime_requests": 0, "pod_requests": 0},
+            config={"names": [], "runtime_requests": 0, "pod_selectors": []},
             expected_output=[],
         ),
         TestCase(
@@ -1761,7 +1761,7 @@ def list_namespaced_pod_of_jobs_response(*args, **kwargs):
         ),
     ],
 )
-def test_get_jobs(kubernetes_backend, test_case):
+def test_get_jobs(kubernetes_backend, test_case) -> None:
     """Test KubernetesBackend._get_jobs fetches each Runtime once and batches Pod requests."""
     print("Executing test:", test_case.name)
     kubernetes_backend.core_api.list_namespaced_pod.side_effect = (
@@ -1786,10 +1786,14 @@ def test_get_jobs(kubernetes_backend, test_case):
             if c.args[3] == constants.TRAINING_RUNTIME_PLURAL
         ]
         assert len(runtime_calls) == test_case.config["runtime_requests"]
-        assert (
-            kubernetes_backend.core_api.list_namespaced_pod.call_count
-            == test_case.config["pod_requests"]
-        )
+        # Every Pod request selects only the TrainJobs of its own batch.
+        assert [
+            c.kwargs["label_selector"]
+            for c in kubernetes_backend.core_api.list_namespaced_pod.call_args_list
+        ] == [
+            constants.PODS_LABEL_SELECTOR.format(trainjob_names=", ".join(batch))
+            for batch in test_case.config["pod_selectors"]
+        ]
 
     except Exception as e:
         assert test_case.expected_status != SUCCESS
