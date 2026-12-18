@@ -278,7 +278,7 @@ def get_local_train_job_script(
     if isinstance(runtime.trainer, LocalRuntimeTrainer):
         runtime_trainer: LocalRuntimeTrainer = runtime.trainer
     else:
-        raise ValueError("Invalid Runtime Trainer type: {type(runtime.trainer)}")
+        raise ValueError(f"Invalid Runtime Trainer type: {type(runtime.trainer)}")
     dependency_script = "\n"
     if trainer.packages_to_install:
         dependency_script = get_dependencies_command(
