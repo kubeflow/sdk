@@ -139,8 +139,21 @@ class PodmanClientAdapter(BaseContainerClientAdapter):
         container.remove(force=force)
 
     def pull_image(self, image: str):
-        """Pull Podman image."""
-        self.client.images.pull(image)
+        """Pull Podman image.
+
+        Raises:
+            RuntimeError: If the pull stream reports an error.
+        """
+        # Without stream=True, podman-py's images.pull() ignores error events, so
+        # a pull that fails partway surfaces as "image not known" or not at all.
+        # Read the stream and raise the service's own message instead.
+        for event in self.client.images.pull(image, stream=True, decode=True):
+            if not isinstance(event, dict):
+                continue
+            # Some Podman versions send only errorDetail, without error.
+            error = event.get("error") or (event.get("errorDetail") or {}).get("message")
+            if error:
+                raise RuntimeError(error)
 
     def image_exists(self, image: str) -> bool:
         """Check if Podman image exists locally."""

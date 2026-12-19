@@ -187,12 +187,14 @@ def maybe_pull_image(adapter, image: str, pull_policy: str):
             return
         if policy == "always":
             logger.debug(f"Pulling image (Always): {image}")
-            adapter.pull_image(image)
+        elif adapter.image_exists(image):
             return
-        # IfNotPresent
-        if not adapter.image_exists(image):
+        else:
             logger.debug(f"Pulling image (IfNotPresent): {image}")
-            adapter.pull_image(image)
+        adapter.pull_image(image)
+        # A pull stream can end without an error event and without the image.
+        if not adapter.image_exists(image):
+            raise RuntimeError("image not present after pull")
     except Exception as e:
         raise RuntimeError(f"Failed to ensure image '{image}': {e}") from e
 
