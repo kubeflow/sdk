@@ -56,10 +56,9 @@ Tool Discovery Modes
      - Tools exposed
      - Description
    * - ``full``
-     - 23 with the default ``trainer`` client; more when ``optimizer``, ``spark`` or
-       ``pipelines`` is enabled
-     - All persona-allowed tools registered directly (default mode; the default ``readonly``
-       persona exposes 12 of the 23)
+     - 12 by default (``readonly`` persona), up to 23 with an unrestricted persona; more when
+       ``optimizer``, ``spark`` or ``pipelines`` is enabled
+     - All persona-allowed tools registered directly (default mode)
    * - ``progressive``
      - 3 meta-tools
      - Hierarchical discovery (~85 tokens); agents drill down by phase
