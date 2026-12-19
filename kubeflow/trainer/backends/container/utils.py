@@ -179,7 +179,12 @@ def maybe_pull_image(adapter, image: str, pull_policy: str):
     Raises:
         RuntimeError: If image is not found or pull fails.
     """
-    policy = pull_policy.lower()
+    policy = pull_policy.casefold()
+    if policy not in ("always", "ifnotpresent", "never"):
+        raise ValueError(
+            f"Unsupported pull policy {pull_policy!r}. "
+            "Use 'Always', 'IfNotPresent' or 'Never'."
+        )
     try:
         if policy == "never":
             if not adapter.image_exists(image):

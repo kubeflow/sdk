@@ -37,7 +37,14 @@ Configuration options:
 
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+
+
+PULL_POLICIES = {
+    "always": "Always",
+    "ifnotpresent": "IfNotPresent",
+    "never": "Never",
+}
 
 
 class TrainingRuntimeSource(BaseModel):
@@ -58,6 +65,17 @@ class TrainingRuntimeSource(BaseModel):
 
 class ContainerBackendConfig(BaseModel):
     pull_policy: str = Field(default="IfNotPresent")
+
+    @field_validator("pull_policy")
+    @classmethod
+    def _validate_pull_policy(cls, value: str) -> str:
+        """Accept the case variants that work today and reject everything else."""
+        if value.casefold() not in PULL_POLICIES:
+            raise ValueError(
+                f"Unsupported pull policy {value!r}. "
+                "Use 'Always', 'IfNotPresent' or 'Never'."
+            )
+        return value
     auto_remove: bool = Field(default=True)
     container_host: str | None = Field(default=None)
     container_runtime: Literal["docker", "podman"] | None = Field(default=None)
