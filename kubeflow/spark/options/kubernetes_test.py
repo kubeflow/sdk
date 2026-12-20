@@ -1123,3 +1123,34 @@ def test_dependencies_incompatible_backend(
         assert resource.spec.deps is None
 
     print("test execution complete")
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"key": "k", "operator": "Exists", "value": "v"},
+        {"key": "k", "operator": "Equalz"},
+        {"key": "k", "operator": "exists"},
+        {"key": "k", "effect": "NoSchedul"},
+        {"key": "k", "effect": "noschedule"},
+    ],
+)
+def test_toleration_rejects_invalid_fields(kwargs):
+    """Tolerations Kubernetes would reject fail when the option is built."""
+    with pytest.raises(ValueError):
+        Toleration(**kwargs)
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"key": "k", "operator": "Equal", "value": "v", "effect": "NoSchedule"},
+        {"key": "k", "operator": "Exists", "value": "", "effect": "NoExecute"},
+        {"key": "k", "operator": "Exists", "effect": ""},
+    ],
+)
+def test_toleration_accepts_valid_fields(kwargs):
+    """Valid tolerations are still built."""
+    option = Toleration(**kwargs)
+
+    assert option.operator == kwargs["operator"]
