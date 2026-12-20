@@ -260,7 +260,7 @@ def test_maybe_pull_image_never_missing_image_raises():
     assert adapter.pulled == []
 
 
-@pytest.mark.parametrize("policy", ["Never ", " never", "never_pull", "Alway", "", "   "])
+@pytest.mark.parametrize("policy", ["never_pull", "Alway", "", "   "])
 def test_maybe_pull_image_rejects_unknown_policy(policy):
     adapter = FakeImageAdapter(exists=False)
 
@@ -270,14 +270,39 @@ def test_maybe_pull_image_rejects_unknown_policy(policy):
     assert adapter.pulled == []
 
 
-@pytest.mark.parametrize("policy", ["Always", "always", "ifnotpresent", "never"])
-def test_container_backend_config_accepts_case_variants(policy):
+@pytest.mark.parametrize("policy", ["Never ", " never", "\tNEVER\n"])
+def test_maybe_pull_image_strips_whitespace_before_matching(policy):
+    adapter = FakeImageAdapter(exists=False)
+
+    # Treated as Never, so it raises instead of pulling. A padded value used to
+    # miss the match and pull through the IfNotPresent fallback.
+    with pytest.raises(RuntimeError, match="pull policy is Never"):
+        container_utils.maybe_pull_image(adapter, "img", policy)
+
+    assert adapter.pulled == []
+
+
+@pytest.mark.parametrize(
+    "policy, expected",
+    [
+        ("Always", "Always"),
+        ("always", "Always"),
+        ("IfNotPresent", "IfNotPresent"),
+        ("ifnotpresent", "IfNotPresent"),
+        ("Never", "Never"),
+        ("never", "Never"),
+        ("Never ", "Never"),
+        (" never", "Never"),
+        ("\tAlways\n", "Always"),
+    ],
+)
+def test_container_backend_config_stores_the_canonical_policy(policy, expected):
     from kubeflow.trainer.backends.container.types import ContainerBackendConfig
 
-    assert ContainerBackendConfig(pull_policy=policy).pull_policy == policy
+    assert ContainerBackendConfig(pull_policy=policy).pull_policy == expected
 
 
-@pytest.mark.parametrize("policy", ["Never ", " never", "never_pull", "Alway", ""])
+@pytest.mark.parametrize("policy", ["never_pull", "Alway", "", "   "])
 def test_container_backend_config_rejects_unknown_pull_policy(policy):
     from pydantic import ValidationError
 
