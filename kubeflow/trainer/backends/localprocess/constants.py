@@ -91,4 +91,4 @@ LOCAL_EXEC_FILENAME = "train_{}.py"
 PYTHON_PACKAGE_NAME_RE = re.compile(r"^\s*([A-Za-z0-9][A-Za-z0-9._-]*)")
 
 # Name of the single training step in the local process backend.
-DEFAULT_TRAIN_STEP_NAME = "train"
+TRAIN_STEP_NAME = "train"

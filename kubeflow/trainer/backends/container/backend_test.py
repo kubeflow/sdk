@@ -899,6 +899,14 @@ def test_get_job(container_backend, test_case):
             },
         ),
         TestCase(
+            name="get logs with follow default multi-node returns only node-0",
+            expected_status=SUCCESS,
+            config={
+                "follow": True,
+                "num_nodes": 2,
+            },
+        ),
+        TestCase(
             name="get logs from node-1 in multi-node job",
             expected_status=SUCCESS,
             config={
