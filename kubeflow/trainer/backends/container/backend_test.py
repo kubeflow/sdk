@@ -842,6 +842,47 @@ def test_get_job(container_backend, test_case):
     print("test execution complete")
 
 
+def test_get_job_reads_each_container_status_once(container_backend):
+    """A container that exits between two reads must not leave a Failed job with Running steps.
+
+    The step list and the aggregated TrainJob status have to come from the same
+    observation of the runtime. When they do not, a job can report Failed while
+    its steps still show Running, which is what kubeflow/sdk#1108 describes.
+    """
+    trainer = types.CustomTrainer(func=simple_train_func, num_nodes=2)
+    runtime = container_backend.get_runtime(constants.DEFAULT_TRAINING_RUNTIME)
+    job_name = container_backend.train(runtime=runtime, trainer=trainer)
+
+    adapter = container_backend._adapter
+    container_count = len(adapter.containers_created)
+    assert container_count == 2
+
+    original_container_status = adapter.container_status
+    reads = {"count": 0}
+
+    def container_status_that_changes_after_the_first_pass(container_id):
+        reads["count"] += 1
+        # The first pass sees both workers running; from the second pass on one
+        # of them has exited with an error.
+        if reads["count"] > container_count:
+            return ("exited", 17)
+        return original_container_status(container_id)
+
+    adapter.container_status = container_status_that_changes_after_the_first_pass
+
+    job = container_backend.get_job(job_name)
+
+    assert reads["count"] == container_count, (
+        "each container status must be read once, so the steps and the job status "
+        f"describe the same moment (read {reads['count']} times for "
+        f"{container_count} containers)"
+    )
+    if job.status == constants.TRAINJOB_FAILED:
+        assert any(step.status == constants.TRAINJOB_FAILED for step in job.steps), (
+            "a Failed job must not report steps that are all still Running"
+        )
+
+
 @pytest.mark.parametrize(
     "test_case",
     [

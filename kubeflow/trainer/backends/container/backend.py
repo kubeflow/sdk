@@ -697,6 +697,15 @@ class ContainerBackend(RuntimeBackend):
         except Exception:
             creation_timestamp = datetime.now()
 
+        # Read every container's status once, so the step list and the aggregated
+        # TrainJob status come from the same observation. Querying the runtime
+        # twice let a container finish in between, which reported a Failed job
+        # whose steps still showed Running.
+        container_statuses = {
+            container["id"]: container_utils.get_container_status(self._adapter, container["id"])
+            for container in containers
+        }
+
         # Build steps from containers
         steps = []
         for container in sorted(containers, key=lambda c: c["name"]):
@@ -705,7 +714,7 @@ class ContainerBackend(RuntimeBackend):
                 types.Step(
                     name=step_name,
                     pod_name=container["name"],
-                    status=container_utils.get_container_status(self._adapter, container["id"]),
+                    status=container_statuses[container["id"]],
                 )
             )
 
@@ -718,7 +727,9 @@ class ContainerBackend(RuntimeBackend):
             runtime=job_runtime,
             steps=steps,
             num_nodes=num_nodes,
-            status=container_utils.aggregate_container_statuses(self._adapter, containers),
+            status=container_utils.aggregate_status_from_containers(
+                [container_statuses[container["id"]] for container in containers]
+            ),
         )
 
     def list_jobs(self, runtime: types.Runtime | None = None) -> list[types.TrainJob]:
