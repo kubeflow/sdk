@@ -877,10 +877,11 @@ def test_get_job_reads_each_container_status_once(container_backend):
         f"describe the same moment (read {reads['count']} times for "
         f"{container_count} containers)"
     )
-    if job.status == constants.TRAINJOB_FAILED:
-        assert any(step.status == constants.TRAINJOB_FAILED for step in job.steps), (
-            "a Failed job must not report steps that are all still Running"
-        )
+    # Both containers are still running at the single observation, so the job and
+    # both steps have to agree on that. A regression that assigns every step
+    # UNKNOWN while keeping the Running aggregate would fail here.
+    assert job.status == constants.TRAINJOB_RUNNING
+    assert [step.status for step in job.steps] == [constants.TRAINJOB_RUNNING] * container_count
 
 
 @pytest.mark.parametrize(
