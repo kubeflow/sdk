@@ -583,3 +583,129 @@ def test_get_job_status(local_backend, test_case):
 
     status = local_backend._LocalProcessBackend__get_job_status(job)
     assert status == test_case.expected_output
+
+
+@pytest.mark.parametrize(
+    "test_case",
+    [
+        TestCase(
+            name="failure in get_local_runtime_trainer removes venv_dir",
+            expected_status=FAILED,
+            config={
+                "cleanup_venv": True,
+                "fail_step": "get_trainer",
+                "error": ValueError("Runtime nonexistent not found"),
+            },
+            expected_error=ValueError,
+        ),
+        TestCase(
+            name="failure in get_local_train_job_script removes venv_dir",
+            expected_status=FAILED,
+            config={
+                "cleanup_venv": True,
+                "fail_step": "get_script",
+                "error": ValueError("Lambda functions are not supported."),
+            },
+            expected_error=ValueError,
+        ),
+        TestCase(
+            name="failure during setup with cleanup_venv=False still removes venv_dir",
+            expected_status=FAILED,
+            config={
+                "cleanup_venv": False,
+                "fail_step": "get_script",
+                "error": ValueError("Lambda functions are not supported."),
+            },
+            expected_error=ValueError,
+        ),
+        TestCase(
+            name="failure in LocalJob.start removes venv_dir and leaves no registered job",
+            expected_status=FAILED,
+            config={
+                "cleanup_venv": True,
+                "fail_step": "start",
+                "error": RuntimeError("can't start new thread"),
+            },
+            expected_error=RuntimeError,
+        ),
+    ],
+)
+def test_train_cleans_up_venv_on_setup_failure(tmp_path, mock_train_environment, test_case):
+    """Test that LocalProcessBackend.train() removes venv_dir when setup fails before start."""
+    backend = LocalProcessBackend(
+        LocalProcessBackendConfig(cleanup_venv=test_case.config["cleanup_venv"])
+    )
+    venv_dir = tmp_path / "test-venv"
+    venv_dir.mkdir()
+
+    mocks = mock_train_environment
+    mocks["mkdtemp"].return_value = str(venv_dir)
+    error = test_case.config["error"]
+    mocks[test_case.config["fail_step"]].side_effect = error
+
+    runtime = types.Runtime(
+        name=TORCH_RUNTIME,
+        trainer=types.RuntimeTrainer(
+            trainer_type=types.TrainerType.CUSTOM_TRAINER,
+            framework="torch",
+            num_nodes=1,
+            image=LOCAL_RUNTIME_IMAGE,
+        ),
+        kind=types.RuntimeKind.TRAINING_RUNTIME,
+    )
+    trainer = types.CustomTrainer(func=dummy_training_function)
+
+    with pytest.raises(test_case.expected_error, match=str(error)):
+        backend.train(runtime=runtime, trainer=trainer)
+
+    assert not venv_dir.exists()
+    assert backend.list_jobs() == []
+
+
+def test_train_lambda_cleans_up_real_temp_dir(local_backend, tmp_path):
+    """End-to-end regression test: invalid lambda cleans up the created temp directory."""
+    venv_dir = tmp_path / "lambda-venv"
+    venv_dir.mkdir()
+
+    with (
+        patch("tempfile.mkdtemp", return_value=str(venv_dir)),
+        pytest.raises(ValueError, match="Lambda functions are not supported"),
+    ):
+        local_backend.train(
+            runtime=TORCH_RUNTIME,
+            trainer=types.CustomTrainer(func=lambda: None),
+        )
+
+    assert not venv_dir.exists()
+    assert local_backend.list_jobs() == []
+
+
+def test_train_failure_before_mkdtemp_does_not_call_rmtree(local_backend):
+    """Validation failures before temp dir creation should not call shutil.rmtree."""
+    with (
+        patch("kubeflow.trainer.backends.localprocess.backend.shutil.rmtree") as mock_rmtree,
+        pytest.raises(ValueError, match="CustomTrainer must be set"),
+    ):
+        local_backend.train(runtime=TORCH_RUNTIME, trainer=None)
+
+    mock_rmtree.assert_not_called()
+
+
+def test_train_cleanup_uses_ignore_errors(local_backend, tmp_path, mock_train_environment):
+    """Cleanup failure must not mask the original setup exception."""
+    venv_dir = tmp_path / "test-venv"
+    venv_dir.mkdir()
+    mocks = mock_train_environment
+    mocks["mkdtemp"].return_value = str(venv_dir)
+    mocks["get_script"].side_effect = ValueError("script build failed")
+
+    with (
+        patch("kubeflow.trainer.backends.localprocess.backend.shutil.rmtree") as mock_rmtree,
+        pytest.raises(ValueError, match="script build failed"),
+    ):
+        local_backend.train(
+            runtime=TORCH_RUNTIME,
+            trainer=types.CustomTrainer(func=dummy_training_function),
+        )
+
+    mock_rmtree.assert_called_once_with(str(venv_dir), ignore_errors=True)
