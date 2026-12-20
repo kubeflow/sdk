@@ -12,9 +12,16 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from kubeflow_katib_api import models
 import pytest
 
-from kubeflow.optimizer.backends.kubernetes.utils import convert_value
+from kubeflow.optimizer.backends.kubernetes.utils import (
+    convert_value,
+    get_algorithm_from_katib_spec,
+    get_objectives_from_katib_spec,
+)
+from kubeflow.optimizer.types.algorithm_types import GridSearch, RandomSearch
+from kubeflow.optimizer.types.optimization_types import Direction, Objective
 from kubeflow.test.common import FAILED, SUCCESS, TestCase
 
 
@@ -46,4 +53,133 @@ def test_convert_value(test_case: TestCase):
         assert test_case.expected_status == SUCCESS
         assert result == test_case.expected_output
         assert isinstance(result, type(test_case.expected_output))
+    print("test execution complete")
+
+
+@pytest.mark.parametrize(
+    "test_case",
+    [
+        TestCase(
+            name="grid-search",
+            config={"algorithm": models.V1beta1AlgorithmSpec(algorithmName="grid")},
+            expected_output=GridSearch(),
+        ),
+        TestCase(
+            name="random-search-with-setting",
+            config={
+                "algorithm": models.V1beta1AlgorithmSpec(
+                    algorithmName="random",
+                    algorithmSettings=[
+                        models.V1beta1AlgorithmSetting(name="random_state", value="42")
+                    ],
+                )
+            },
+            expected_output=RandomSearch(random_state=42),
+        ),
+        TestCase(
+            name="random-search-default",
+            config={"algorithm": models.V1beta1AlgorithmSpec(algorithmName="random")},
+            expected_output=RandomSearch(random_state=None),
+        ),
+        TestCase(
+            name="random-search-none-setting",
+            config={
+                "algorithm": models.V1beta1AlgorithmSpec(
+                    algorithmName="random",
+                    algorithmSettings=[
+                        models.V1beta1AlgorithmSetting(name="random_state", value=None)
+                    ],
+                )
+            },
+            expected_output=RandomSearch(random_state=None),
+        ),
+        TestCase(
+            name="unsupported-algorithm",
+            config={
+                "algorithm": models.V1beta1AlgorithmSpec(algorithmName="bayesianoptimization"),
+                "error_msg": "Kubeflow SDK doesn't support bayesianoptimization algorithm.",
+            },
+            expected_status=FAILED,
+            expected_error=ValueError,
+        ),
+        TestCase(
+            name="missing-algorithm-name",
+            config={
+                "algorithm": models.V1beta1AlgorithmSpec(algorithmName=None),
+                "error_msg": "Kubeflow SDK doesn't support None algorithm.",
+            },
+            expected_status=FAILED,
+            expected_error=ValueError,
+        ),
+    ],
+)
+def test_get_algorithm_from_katib_spec(test_case: TestCase):
+    """Test get_algorithm_from_katib_spec parses supported and unsupported specs."""
+    print("Executing test:", test_case.name)
+    try:
+        result = get_algorithm_from_katib_spec(test_case.config["algorithm"])
+    except Exception as e:
+        assert test_case.expected_status == FAILED
+        assert isinstance(e, test_case.expected_error)
+        assert test_case.config["error_msg"] in str(e)
+    else:
+        assert test_case.expected_status == SUCCESS
+        assert result == test_case.expected_output
+    print("test execution complete")
+
+
+@pytest.mark.parametrize(
+    "test_case",
+    [
+        TestCase(
+            name="single-objective",
+            config={
+                "objective": models.V1beta1ObjectiveSpec(
+                    objectiveMetricName="loss",
+                    type="minimize",
+                )
+            },
+            expected_output=[Objective(metric="loss", direction=Direction.MINIMIZE)],
+        ),
+        TestCase(
+            name="objective-with-additional-metrics",
+            config={
+                "objective": models.V1beta1ObjectiveSpec(
+                    objectiveMetricName="accuracy",
+                    additionalMetricNames=["f1", "precision"],
+                    type="maximize",
+                )
+            },
+            expected_output=[
+                Objective(metric="accuracy", direction=Direction.MAXIMIZE),
+                Objective(metric="f1", direction=Direction.MAXIMIZE),
+                Objective(metric="precision", direction=Direction.MAXIMIZE),
+            ],
+        ),
+        TestCase(
+            name="missing-objective-metric",
+            config={
+                "objective": models.V1beta1ObjectiveSpec(
+                    objectiveMetricName=None,
+                    type="minimize",
+                ),
+                "error_msg": "Objective metric name cannot be empty",
+            },
+            expected_status=FAILED,
+            expected_error=ValueError,
+        ),
+    ],
+)
+def test_get_objectives_from_katib_spec(test_case: TestCase):
+    """Test get_objectives_from_katib_spec handles metrics and missing metric names."""
+    print("Executing test:", test_case.name)
+    try:
+        result = get_objectives_from_katib_spec(test_case.config["objective"])
+    except Exception as e:
+        assert test_case.expected_status == FAILED
+        assert isinstance(e, test_case.expected_error)
+        assert test_case.config["error_msg"] in str(e)
+    else:
+        assert test_case.expected_status == SUCCESS
+        assert result == test_case.expected_output
     print("test execution complete")
