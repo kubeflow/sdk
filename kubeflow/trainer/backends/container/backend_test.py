@@ -33,7 +33,10 @@ from kubeflow.trainer.backends.container.adapters.base import (
     BaseContainerClientAdapter,
 )
 from kubeflow.trainer.backends.container.backend import ContainerBackend
-from kubeflow.trainer.backends.container.types import ContainerBackendConfig
+from kubeflow.trainer.backends.container.types import (
+    ContainerBackendConfig,
+    TrainingRuntimeSource,
+)
 from kubeflow.trainer.constants import constants
 from kubeflow.trainer.types import types
 
@@ -228,7 +231,12 @@ def container_backend():
     """Provide ContainerBackend with mocked adapter."""
     with patch("kubeflow.trainer.backends.container.backend.DockerClientAdapter") as mock_docker:
         mock_docker.return_value = MockContainerAdapter()
-        backend = ContainerBackend(ContainerBackendConfig())
+        # No runtime sources: a unit test must not reach the network, and runtime
+        # discovery would otherwise fetch from github://kubeflow/trainer before
+        # falling back to the bundled runtimes.
+        backend = ContainerBackend(
+            ContainerBackendConfig(runtime_source=TrainingRuntimeSource(sources=[]))
+        )
         return backend
 
 
@@ -858,10 +866,11 @@ def test_get_job_reads_each_container_status_once(container_backend):
     assert container_count == 2
 
     original_container_status = adapter.container_status
-    reads = {"count": 0}
+    reads = {"count": 0, "container_ids": []}
 
     def container_status_that_changes_after_the_first_pass(container_id):
         reads["count"] += 1
+        reads["container_ids"].append(container_id)
         # The first pass sees both workers running; from the second pass on one
         # of them has exited with an error.
         if reads["count"] > container_count:
@@ -877,6 +886,12 @@ def test_get_job_reads_each_container_status_once(container_backend):
         f"describe the same moment (read {reads['count']} times for "
         f"{container_count} containers)"
     )
+    # Counting reads is not enough: reading one container twice would also make
+    # two reads and return Running for both steps. Every container has to be the
+    # one that was read.
+    assert sorted(reads["container_ids"]) == sorted(
+        container["id"] for container in adapter.containers_created
+    ), "every container status must be read, not one container read twice"
     # Both containers are still running at the single observation, so the job and
     # both steps have to agree on that. A regression that assigns every step
     # UNKNOWN while keeping the Running aggregate would fail here.
