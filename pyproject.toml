@@ -46,7 +46,7 @@ spark = [
   "kubeflow-spark-api>=2.6.0,<2.7",
 
 ]
-hub = ["model-registry>=0.3.14,<0.4"]
+hub = ["model-registry[boto3,olot]>=0.3.14,<0.4"]
 pipelines = ["kfp[kubernetes]>=2.17.0,<2.18"]
 
 [dependency-groups]
