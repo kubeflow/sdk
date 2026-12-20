@@ -56,6 +56,7 @@ class KubernetesBackend(RuntimeBackend):
         self.core_api = client.CoreV1Api(k8s_client)
 
         self.namespace = cfg.namespace
+        self._missing_runtimes: set[str] = set()
 
         # Perform control-plane version metadata verification.
         self.verify_backend()
@@ -673,14 +674,17 @@ class KubernetesBackend(RuntimeBackend):
         runtime_name = trainjob_cr.spec.runtime_ref.name
         try:
             runtime = self.get_runtime(runtime_name)
+            self._missing_runtimes.discard(runtime_name)
         except RuntimeError as e:
             # The runtime can be deleted while its TrainJobs still exist.
             if not (isinstance(e.__cause__, client.ApiException) and e.__cause__.status == 404):
                 raise
-            logger.warning(
-                f"Runtime {runtime_name} of {constants.TRAINJOB_KIND} {namespace}/{name} "
-                "is not found, it may have been deleted"
-            )
+            if runtime_name not in self._missing_runtimes:
+                self._missing_runtimes.add(runtime_name)
+                logger.warning(
+                    f"Runtime {runtime_name} no longer exists. TrainJobs that reference it "
+                    "are returned without a runtime"
+                )
             runtime = None
 
         # Construct the TrainJob from the CR.
@@ -808,12 +812,7 @@ class KubernetesBackend(RuntimeBackend):
                 )
             )
 
-            # Without a runtime num_nodes is unknown, so expect every node Pod.
-            num_nodes = trainjob.num_nodes or sum(
-                1 for step in trainjob.steps if step.name.startswith(constants.NODE)
-            )
-
-            if num_running_nodes and num_nodes == num_running_nodes:
+            if trainjob.num_nodes and trainjob.num_nodes == num_running_nodes:
                 trainjob.status = constants.TRAINJOB_RUNNING
 
         return trainjob

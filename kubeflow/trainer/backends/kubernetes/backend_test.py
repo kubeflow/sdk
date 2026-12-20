@@ -1601,12 +1601,12 @@ def test_train(kubernetes_backend, test_case):
             ),
         ),
         TestCase(
-            name="reports Running from the node Pods when the runtime is deleted",
+            name="keeps Created status when num_nodes is unknown and the runtime is deleted",
             expected_status=SUCCESS,
             config={"name": RUNNING_JOB_WITH_DELETED_RUNTIME},
             expected_output=get_train_job_with_deleted_runtime_data_type(
                 train_job_name=RUNNING_JOB_WITH_DELETED_RUNTIME,
-                status=constants.TRAINJOB_RUNNING,
+                status=constants.TRAINJOB_CREATED,
             ),
         ),
         TestCase(
@@ -1639,7 +1639,9 @@ def test_get_job(kubernetes_backend, test_case, caplog):
         assert test_case.expected_status == SUCCESS
         assert asdict(job) == asdict(test_case.expected_output)
         if job.runtime is None:
-            assert DELETED_RUNTIME in caplog.text
+            assert caplog.text.count(DELETED_RUNTIME) == 1
+            kubernetes_backend.get_job(**test_case.config)
+            assert caplog.text.count(DELETED_RUNTIME) == 1
 
     except Exception as e:
         assert type(e) is test_case.expected_error
