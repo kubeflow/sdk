@@ -18,6 +18,7 @@ Unit tests for DockerClientAdapter.
 The Docker SDK client is mocked, so no Docker daemon or network is required.
 """
 
+from typing import Any
 from unittest.mock import MagicMock, call, patch
 
 import pytest
@@ -44,7 +45,7 @@ def adapter(client: MagicMock) -> DockerClientAdapter:
     return instance
 
 
-def make_container(**attrs) -> MagicMock:
+def make_container(**attrs: Any) -> MagicMock:
     container = MagicMock()
     for key, value in attrs.items():
         setattr(container, key, value)
