@@ -19,7 +19,7 @@ Tests the ContainerBackend class with mocked container adapters.
 """
 
 from collections.abc import Iterator
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 import os
 from pathlib import Path
 import shutil
@@ -36,6 +36,9 @@ from kubeflow.trainer.backends.container.backend import ContainerBackend
 from kubeflow.trainer.backends.container.types import ContainerBackendConfig
 from kubeflow.trainer.constants import constants
 from kubeflow.trainer.types import types
+
+# Fake user ID, so that tests do not depend on the user running them
+FAKE_UID = 1234
 
 
 # Mock Container Adapter
@@ -247,6 +250,20 @@ def simple_train_func():
     print("Training")
 
 
+@contextmanager
+def fake_host_sockets(*socket_paths: str) -> Iterator[None]:
+    """Make socket detection see only the given paths, whatever is running on the host.
+
+    Args:
+        *socket_paths: Paths that should appear to exist. All other paths appear missing.
+    """
+    with (
+        patch("os.getuid", return_value=FAKE_UID, create=True),
+        patch("pathlib.Path.exists", lambda path, **kwargs: str(path) in socket_paths),
+    ):
+        yield
+
+
 # Tests
 @pytest.mark.parametrize(
     "test_case",
@@ -257,6 +274,10 @@ def simple_train_func():
         ),
         TestCase(
             name="auto-detect falls back to podman",
+            expected_status=SUCCESS,
+        ),
+        TestCase(
+            name="auto-detect tries rootless podman socket first",
             expected_status=SUCCESS,
         ),
         TestCase(
@@ -272,6 +293,7 @@ def test_backend_initialization(test_case):
     try:
         if test_case.name == "auto-detect docker first":
             with (
+                fake_host_sockets(),
                 patch(
                     "kubeflow.trainer.backends.container.backend.DockerClientAdapter"
                 ) as mock_docker,
@@ -292,6 +314,7 @@ def test_backend_initialization(test_case):
 
         elif test_case.name == "auto-detect falls back to podman":
             with (
+                fake_host_sockets(),
                 patch(
                     "kubeflow.trainer.backends.container.backend.DockerClientAdapter"
                 ) as mock_docker,
@@ -314,8 +337,29 @@ def test_backend_initialization(test_case):
                 mock_podman_instance.ping.assert_called_once()
                 assert test_case.expected_status == SUCCESS
 
+        elif test_case.name == "auto-detect tries rootless podman socket first":
+            user_sock = f"/run/user/{FAKE_UID}/podman/podman.sock"
+            with (
+                fake_host_sockets(user_sock),
+                patch(
+                    "kubeflow.trainer.backends.container.backend.DockerClientAdapter"
+                ) as mock_docker,
+                patch(
+                    "kubeflow.trainer.backends.container.backend.PodmanClientAdapter"
+                ) as mock_podman,
+            ):
+                mock_docker.return_value.ping.side_effect = Exception("Docker not available")
+
+                _ = ContainerBackend(ContainerBackendConfig())
+
+                # The first Podman attempt succeeds, so a single call proves it was tried first
+                mock_podman.assert_called_once_with(f"unix://{user_sock}")
+                mock_podman.return_value.ping.assert_called_once()
+                assert test_case.expected_status == SUCCESS
+
         elif test_case.name == "both unavailable raises error":
             with (
+                fake_host_sockets(),
                 patch(
                     "kubeflow.trainer.backends.container.backend.DockerClientAdapter"
                 ) as mock_docker,
