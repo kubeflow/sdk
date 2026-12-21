@@ -74,11 +74,12 @@ E2E_OBJECT_STORE=seaweedfs E2E_S3_BUCKETS=e2e make test-e2e-setup-cluster
 uv run papermill examples/spark/iceberg_seaweedfs.ipynb /tmp/iceberg_seaweedfs.ipynb
 ```
 
-The notebook accepts `S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET`, and `S3_SECRET_NAME`
-Papermill parameters. The current SDK uses Spark 4.2.1, while Iceberg 1.12.0 publishes
-a Spark 4.1 runtime as its newest artifact. This example uses that artifact on Spark 4.2.1
-as an experimental combination; it needs an end-to-end run before it can be considered
-verified. The cluster must also be able to reach Maven Central to resolve the JARs.
+The notebook accepts `S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET`, `S3_SECRET_NAME`, and
+`ICEBERG_RUNTIME_JAR` Papermill parameters. The SDK uses Spark 4.2.1, but the latest
+Iceberg release does not publish a Spark 4.2 runtime. The example therefore pins an
+Apache Iceberg 1.13.0 snapshot JAR built for Spark 4.2. Apache snapshots can be removed
+before the final release, so this remains experimental. The cluster must be able to reach
+Apache's snapshot repository and Maven Central to resolve the JARs.
 
 ## Batch Job APIs
 
