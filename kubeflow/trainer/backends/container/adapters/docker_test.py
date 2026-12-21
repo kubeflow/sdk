@@ -18,7 +18,7 @@ Unit tests for DockerClientAdapter.
 The Docker SDK client is mocked, so no Docker daemon or network is required.
 """
 
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, call, patch
 
 import pytest
 
@@ -51,103 +51,219 @@ def make_container(**attrs) -> MagicMock:
     return container
 
 
-def test_init_uses_environment_defaults_without_host() -> None:
+@pytest.mark.parametrize(
+    "test_case",
+    [
+        TestCase(
+            name="no host uses environment defaults",
+            config={"args": {}},
+            expected_output={
+                "client_factory": "from_env",
+                "from_env_calls": [call()],
+                "docker_client_calls": [],
+            },
+        ),
+        TestCase(
+            name="explicit host connects to that host",
+            config={"args": {"host": "unix:///custom.sock"}},
+            expected_output={
+                "client_factory": "DockerClient",
+                "from_env_calls": [],
+                "docker_client_calls": [call(base_url="unix:///custom.sock")],
+            },
+        ),
+        TestCase(
+            name="missing docker package raises a helpful ImportError",
+            expected_status=FAILED,
+            config={"args": {}, "docker_installed": False},
+            expected_error=ImportError,
+        ),
+    ],
+)
+def test_init(test_case: TestCase) -> None:
+    """Test DockerClientAdapter.__init__ builds the Docker client or explains how to install it."""
+    print("Executing test:", test_case.name)
     fake_docker = MagicMock()
+    docker_module = fake_docker if test_case.config.get("docker_installed", True) else None
 
-    with patch.dict("sys.modules", {"docker": fake_docker}):
-        adapter = DockerClientAdapter()
-
-    fake_docker.from_env.assert_called_once_with()
-    assert adapter.client is fake_docker.from_env.return_value
-    assert adapter._runtime_type == "docker"
-
-
-def test_init_uses_explicit_host() -> None:
-    fake_docker = MagicMock()
-
-    with patch.dict("sys.modules", {"docker": fake_docker}):
-        adapter = DockerClientAdapter(host="unix:///custom.sock")
-
-    fake_docker.DockerClient.assert_called_once_with(base_url="unix:///custom.sock")
-    fake_docker.from_env.assert_not_called()
-    assert adapter.client is fake_docker.DockerClient.return_value
+    with patch.dict("sys.modules", {"docker": docker_module}):
+        if test_case.expected_status == SUCCESS:
+            adapter = DockerClientAdapter(**test_case.config["args"])
+            expected = test_case.expected_output
+            client_factory = getattr(fake_docker, expected["client_factory"])
+            assert adapter.client is client_factory.return_value
+            assert fake_docker.from_env.call_args_list == expected["from_env_calls"]
+            assert fake_docker.DockerClient.call_args_list == expected["docker_client_calls"]
+            assert adapter._runtime_type == "docker"
+        else:
+            with pytest.raises(test_case.expected_error, match=r"pip install kubeflow\[docker\]"):
+                DockerClientAdapter(**test_case.config["args"])
+    print("test execution complete")
 
 
-def test_init_raises_helpful_error_when_docker_package_missing() -> None:
-    with (
-        patch.dict("sys.modules", {"docker": None}),
-        pytest.raises(ImportError, match=r"pip install kubeflow\[docker\]"),
-    ):
-        DockerClientAdapter()
-
-
-def test_create_network_skips_creation_when_network_exists(
-    adapter: DockerClientAdapter, client: MagicMock
+@pytest.mark.parametrize(
+    "test_case",
+    [
+        TestCase(
+            name="existing network is reused without creating a new one",
+            config={"network_exists": True},
+            expected_output={"result": "net", "create_calls": []},
+        ),
+        TestCase(
+            name="missing network is created with the given labels",
+            config={"network_exists": False},
+            expected_output={
+                "result": "net",
+                "create_calls": [call(name="net", check_duplicate=True, labels={"k": "v"})],
+            },
+        ),
+    ],
+)
+def test_create_network(
+    test_case: TestCase, adapter: DockerClientAdapter, client: MagicMock
 ) -> None:
+    """Test DockerClientAdapter.create_network reuses or creates the network."""
+    print("Executing test:", test_case.name)
+    if not test_case.config["network_exists"]:
+        client.networks.get.side_effect = Exception("not found")
+
     result = adapter.create_network("net", {"k": "v"})
 
-    assert result == "net"
+    assert result == test_case.expected_output["result"]
     client.networks.get.assert_called_once_with("net")
-    client.networks.create.assert_not_called()
+    assert client.networks.create.call_args_list == test_case.expected_output["create_calls"]
+    print("test execution complete")
 
 
-def test_create_network_creates_when_missing(
-    adapter: DockerClientAdapter, client: MagicMock
+@pytest.mark.parametrize(
+    "test_case",
+    [
+        TestCase(
+            name="existing network is removed",
+            config={"network_exists": True},
+            expected_output={"remove_calls": [call()]},
+        ),
+        TestCase(
+            name="lookup error is ignored and nothing is removed",
+            config={"network_exists": False},
+            expected_output={"remove_calls": []},
+        ),
+    ],
+)
+def test_delete_network(
+    test_case: TestCase, adapter: DockerClientAdapter, client: MagicMock
 ) -> None:
-    client.networks.get.side_effect = Exception("not found")
-
-    result = adapter.create_network("net", {"k": "v"})
-
-    assert result == "net"
-    client.networks.create.assert_called_once_with(
-        name="net", check_duplicate=True, labels={"k": "v"}
-    )
-
-
-def test_delete_network_removes_network(adapter: DockerClientAdapter, client: MagicMock) -> None:
-    network = MagicMock()
-    client.networks.get.return_value = network
+    """Test DockerClientAdapter.delete_network removes the network and ignores lookup errors."""
+    print("Executing test:", test_case.name)
+    network = client.networks.get.return_value
+    if not test_case.config["network_exists"]:
+        client.networks.get.side_effect = Exception("not found")
 
     adapter.delete_network("net")
 
-    network.remove.assert_called_once_with()
+    client.networks.get.assert_called_once_with("net")
+    assert network.remove.call_args_list == test_case.expected_output["remove_calls"]
+    print("test execution complete")
 
 
-def test_delete_network_ignores_errors(adapter: DockerClientAdapter, client: MagicMock) -> None:
-    client.networks.get.side_effect = Exception("boom")
-
-    adapter.delete_network("net")
-
-
-def test_create_and_start_container_runs_detached_and_returns_id(
-    adapter: DockerClientAdapter, client: MagicMock
+@pytest.mark.parametrize(
+    "test_case",
+    [
+        TestCase(
+            name="container runs detached and its id is returned",
+            config={
+                "args": {
+                    "image": "img:1",
+                    "command": ["python", "-c", "print(1)"],
+                    "name": "job-0",
+                    "network_id": "net",
+                    "environment": {"A": "1"},
+                    "labels": {"l": "v"},
+                    "volumes": {"/host": {"bind": "/c", "mode": "rw"}},
+                    "working_dir": "/work",
+                },
+            },
+            expected_output={
+                "container_id": "abc123",
+                "run_kwargs": {
+                    "image": "img:1",
+                    "command": ("python", "-c", "print(1)"),
+                    "name": "job-0",
+                    "detach": True,
+                    "working_dir": "/work",
+                    "network": "net",
+                    "environment": {"A": "1"},
+                    "labels": {"l": "v"},
+                    "volumes": {"/host": {"bind": "/c", "mode": "rw"}},
+                    "auto_remove": False,
+                },
+            },
+        ),
+        TestCase(
+            name="empty environment, labels and volumes are passed through unchanged",
+            config={
+                "args": {
+                    "image": "img:1",
+                    "command": ["true"],
+                    "name": "job-1",
+                    "network_id": "net",
+                    "environment": {},
+                    "labels": {},
+                    "volumes": {},
+                    "working_dir": "/",
+                },
+            },
+            expected_output={
+                "container_id": "abc123",
+                "run_kwargs": {
+                    "image": "img:1",
+                    "command": ("true",),
+                    "name": "job-1",
+                    "detach": True,
+                    "working_dir": "/",
+                    "network": "net",
+                    "environment": {},
+                    "labels": {},
+                    "volumes": {},
+                    "auto_remove": False,
+                },
+            },
+        ),
+        TestCase(
+            name="docker error propagates to the caller",
+            expected_status=FAILED,
+            config={
+                "args": {
+                    "image": "missing:1",
+                    "command": ["true"],
+                    "name": "job-2",
+                    "network_id": "net",
+                    "environment": {},
+                    "labels": {},
+                    "volumes": {},
+                    "working_dir": "/",
+                },
+                "error": RuntimeError("image not found"),
+            },
+            expected_error=RuntimeError,
+        ),
+    ],
+)
+def test_create_and_start_container(
+    test_case: TestCase, adapter: DockerClientAdapter, client: MagicMock
 ) -> None:
-    client.containers.run.return_value = make_container(id="abc123")
-
-    container_id = adapter.create_and_start_container(
-        image="img:1",
-        command=["python", "-c", "print(1)"],
-        name="job-0",
-        network_id="net",
-        environment={"A": "1"},
-        labels={"l": "v"},
-        volumes={"/host": {"bind": "/c", "mode": "rw"}},
-        working_dir="/work",
-    )
-
-    assert container_id == "abc123"
-    client.containers.run.assert_called_once_with(
-        image="img:1",
-        command=("python", "-c", "print(1)"),
-        name="job-0",
-        detach=True,
-        working_dir="/work",
-        network="net",
-        environment={"A": "1"},
-        labels={"l": "v"},
-        volumes={"/host": {"bind": "/c", "mode": "rw"}},
-        auto_remove=False,
-    )
+    """Test DockerClientAdapter.create_and_start_container starts a detached container."""
+    print("Executing test:", test_case.name)
+    if test_case.expected_status == SUCCESS:
+        client.containers.run.return_value = make_container(id="abc123")
+        container_id = adapter.create_and_start_container(**test_case.config["args"])
+        assert container_id == test_case.expected_output["container_id"]
+        client.containers.run.assert_called_once_with(**test_case.expected_output["run_kwargs"])
+    else:
+        client.containers.run.side_effect = test_case.config["error"]
+        with pytest.raises(test_case.expected_error, match="image not found"):
+            adapter.create_and_start_container(**test_case.config["args"])
+    print("test execution complete")
 
 
 @pytest.mark.parametrize(
@@ -178,6 +294,8 @@ def test_create_and_start_container_runs_detached_and_returns_id(
 def test_container_logs(
     test_case: TestCase, adapter: DockerClientAdapter, client: MagicMock
 ) -> None:
+    """Test DockerClientAdapter.container_logs decodes streamed and non-streamed logs."""
+    print("Executing test:", test_case.name)
     container = make_container()
     container.logs.return_value = test_case.config["logs"]
     client.containers.get.return_value = container
@@ -187,21 +305,33 @@ def test_container_logs(
 
     assert output == test_case.expected_output
     container.logs.assert_called_once_with(stream=follow, follow=follow)
+    print("test execution complete")
 
 
-def test_image_exists_true_when_image_found(
-    adapter: DockerClientAdapter, client: MagicMock
-) -> None:
-    assert adapter.image_exists("img:1") is True
+@pytest.mark.parametrize(
+    "test_case",
+    [
+        TestCase(
+            name="image found locally returns True",
+            config={"image_found": True},
+            expected_output=True,
+        ),
+        TestCase(
+            name="image lookup error returns False",
+            config={"image_found": False},
+            expected_output=False,
+        ),
+    ],
+)
+def test_image_exists(test_case: TestCase, adapter: DockerClientAdapter, client: MagicMock) -> None:
+    """Test DockerClientAdapter.image_exists reports whether the image is available locally."""
+    print("Executing test:", test_case.name)
+    if not test_case.config["image_found"]:
+        client.images.get.side_effect = Exception("not found")
+
+    assert adapter.image_exists("img:1") is test_case.expected_output
     client.images.get.assert_called_once_with("img:1")
-
-
-def test_image_exists_false_when_lookup_fails(
-    adapter: DockerClientAdapter, client: MagicMock
-) -> None:
-    client.images.get.side_effect = Exception("not found")
-
-    assert adapter.image_exists("img:1") is False
+    print("test execution complete")
 
 
 @pytest.mark.parametrize(
@@ -233,6 +363,8 @@ def test_image_exists_false_when_lookup_fails(
 def test_run_oneoff_container(
     test_case: TestCase, adapter: DockerClientAdapter, client: MagicMock
 ) -> None:
+    """Test DockerClientAdapter.run_oneoff_container returns output or raises RuntimeError."""
+    print("Executing test:", test_case.name)
     if test_case.expected_status == SUCCESS:
         client.containers.run.return_value = test_case.config["output"]
         assert adapter.run_oneoff_container("img", ["echo", "hello"]) == test_case.expected_output
@@ -243,6 +375,7 @@ def test_run_oneoff_container(
         client.containers.run.side_effect = test_case.config["error"]
         with pytest.raises(test_case.expected_error, match="One-off container failed to run"):
             adapter.run_oneoff_container("img", ["echo", "hello"])
+    print("test execution complete")
 
 
 @pytest.mark.parametrize(
@@ -268,24 +401,28 @@ def test_run_oneoff_container(
             config={"status": "exited", "attrs": {}},
             expected_output=("exited", None),
         ),
+        TestCase(
+            name="container lookup error reports unknown status",
+            config={"lookup_fails": True},
+            expected_output=("unknown", None),
+        ),
     ],
 )
 def test_container_status(
     test_case: TestCase, adapter: DockerClientAdapter, client: MagicMock
 ) -> None:
-    client.containers.get.return_value = make_container(
-        status=test_case.config["status"], attrs=test_case.config["attrs"]
-    )
+    """Test DockerClientAdapter.container_status reports status and exit code."""
+    print("Executing test:", test_case.name)
+    if test_case.config.get("lookup_fails", False):
+        client.containers.get.side_effect = Exception("gone")
+    else:
+        client.containers.get.return_value = make_container(
+            status=test_case.config["status"], attrs=test_case.config["attrs"]
+        )
 
     assert adapter.container_status("abc") == test_case.expected_output
-
-
-def test_container_status_unknown_when_lookup_fails(
-    adapter: DockerClientAdapter, client: MagicMock
-) -> None:
-    client.containers.get.side_effect = Exception("gone")
-
-    assert adapter.container_status("abc") == ("unknown", None)
+    client.containers.get.assert_called_once_with("abc")
+    print("test execution complete")
 
 
 @pytest.mark.parametrize(
@@ -313,77 +450,128 @@ def test_container_status_unknown_when_lookup_fails(
             config={"networks": {}},
             expected_output=None,
         ),
+        TestCase(
+            name="returns None when container lookup fails",
+            config={"lookup_fails": True},
+            expected_output=None,
+        ),
     ],
 )
 def test_get_container_ip(
     test_case: TestCase, adapter: DockerClientAdapter, client: MagicMock
 ) -> None:
+    """Test DockerClientAdapter.get_container_ip finds the IP on the given network."""
+    print("Executing test:", test_case.name)
+    lookup_fails = test_case.config.get("lookup_fails", False)
     container = make_container(
-        attrs={"NetworkSettings": {"Networks": test_case.config["networks"]}}
+        attrs={"NetworkSettings": {"Networks": test_case.config.get("networks", {})}}
     )
-    client.containers.get.return_value = container
+    if lookup_fails:
+        client.containers.get.side_effect = Exception("gone")
+    else:
+        client.containers.get.return_value = container
 
     assert adapter.get_container_ip("abc", "net") == test_case.expected_output
-    container.reload.assert_called_once_with()
+    client.containers.get.assert_called_once_with("abc")
+    if not lookup_fails:
+        container.reload.assert_called_once_with()
+    print("test execution complete")
 
 
-def test_get_container_ip_none_when_lookup_fails(
-    adapter: DockerClientAdapter, client: MagicMock
+@pytest.mark.parametrize(
+    "test_case",
+    [
+        TestCase(
+            name="containers are mapped to summaries and filters are passed through",
+            config={
+                "args": {"filters": {"label": ["job=a"]}},
+                "containers": [
+                    {
+                        "id": "c1",
+                        "name": "first",
+                        "labels": {"job": "a"},
+                        "status": "running",
+                        "attrs": {"Created": "2025-01-01"},
+                    },
+                    {"id": "c2", "name": "second", "labels": {}, "status": "exited", "attrs": {}},
+                ],
+            },
+            expected_output=[
+                {
+                    "id": "c1",
+                    "name": "first",
+                    "labels": {"job": "a"},
+                    "status": "running",
+                    "created": "2025-01-01",
+                },
+                {"id": "c2", "name": "second", "labels": {}, "status": "exited", "created": ""},
+            ],
+        ),
+        TestCase(
+            name="no filters lists all containers without filtering",
+            config={"args": {}, "containers": []},
+            expected_output=[],
+        ),
+        TestCase(
+            name="docker error returns an empty list",
+            config={"args": {}, "list_fails": True},
+            expected_output=[],
+        ),
+    ],
+)
+def test_list_containers(
+    test_case: TestCase, adapter: DockerClientAdapter, client: MagicMock
 ) -> None:
-    client.containers.get.side_effect = Exception("gone")
+    """Test DockerClientAdapter.list_containers maps containers to summaries."""
+    print("Executing test:", test_case.name)
+    if test_case.config.get("list_fails", False):
+        client.containers.list.side_effect = Exception("boom")
+    else:
+        client.containers.list.return_value = [
+            make_container(**container) for container in test_case.config["containers"]
+        ]
+    args = test_case.config["args"]
 
-    assert adapter.get_container_ip("abc", "net") is None
+    result = adapter.list_containers(**args)
 
-
-def test_list_containers_maps_fields_and_passes_filters(
-    adapter: DockerClientAdapter, client: MagicMock
-) -> None:
-    first = make_container(
-        id="c1", labels={"job": "a"}, status="running", attrs={"Created": "2025-01-01"}
-    )
-    first.name = "first"
-    second = make_container(id="c2", labels={}, status="exited", attrs={})
-    second.name = "second"
-    client.containers.list.return_value = [first, second]
-    filters = {"label": ["job=a"]}
-
-    result = adapter.list_containers(filters=filters)
-
-    client.containers.list.assert_called_once_with(all=True, filters=filters)
-    assert result == [
-        {
-            "id": "c1",
-            "name": "first",
-            "labels": {"job": "a"},
-            "status": "running",
-            "created": "2025-01-01",
-        },
-        {"id": "c2", "name": "second", "labels": {}, "status": "exited", "created": ""},
-    ]
+    assert result == test_case.expected_output
+    client.containers.list.assert_called_once_with(all=True, filters=args.get("filters"))
+    print("test execution complete")
 
 
-def test_list_containers_returns_empty_list_on_error(
-    adapter: DockerClientAdapter, client: MagicMock
-) -> None:
-    client.containers.list.side_effect = Exception("boom")
+@pytest.mark.parametrize(
+    "test_case",
+    [
+        TestCase(
+            name="network summary includes its labels",
+            config={"attrs": {"Labels": {"k": "v"}}},
+            expected_output={"id": "n1", "name": "net", "labels": {"k": "v"}},
+        ),
+        TestCase(
+            name="network without labels reports empty labels",
+            config={"attrs": {}},
+            expected_output={"id": "n1", "name": "net", "labels": {}},
+        ),
+        TestCase(
+            name="network lookup error returns None",
+            config={"lookup_fails": True},
+            expected_output=None,
+        ),
+    ],
+)
+def test_get_network(test_case: TestCase, adapter: DockerClientAdapter, client: MagicMock) -> None:
+    """Test DockerClientAdapter.get_network returns a network summary or None."""
+    print("Executing test:", test_case.name)
+    if test_case.config.get("lookup_fails", False):
+        client.networks.get.side_effect = Exception("not found")
+    else:
+        network = MagicMock(id="n1", attrs=test_case.config["attrs"])
+        network.name = "net"
+        client.networks.get.return_value = network
 
-    assert adapter.list_containers() == []
-
-
-def test_get_network_returns_summary(adapter: DockerClientAdapter, client: MagicMock) -> None:
-    network = MagicMock(id="n1", attrs={"Labels": {"k": "v"}})
-    network.name = "net"
-    client.networks.get.return_value = network
-
-    assert adapter.get_network("net") == {"id": "n1", "name": "net", "labels": {"k": "v"}}
-
-
-def test_get_network_returns_none_when_lookup_fails(
-    adapter: DockerClientAdapter, client: MagicMock
-) -> None:
-    client.networks.get.side_effect = Exception("not found")
-
-    assert adapter.get_network("net") is None
+    assert adapter.get_network("net") == test_case.expected_output
+    client.networks.get.assert_called_once_with("net")
+    print("test execution complete")
 
 
 @pytest.mark.parametrize(
@@ -421,6 +609,8 @@ def test_get_network_returns_none_when_lookup_fails(
 def test_wait_for_container(
     test_case: TestCase, adapter: DockerClientAdapter, client: MagicMock
 ) -> None:
+    """Test DockerClientAdapter.wait_for_container returns the exit code or raises."""
+    print("Executing test:", test_case.name)
     container = make_container()
     client.containers.get.return_value = container
 
@@ -432,3 +622,4 @@ def test_wait_for_container(
         container.wait.side_effect = test_case.config["error"]
         with pytest.raises(test_case.expected_error):
             adapter.wait_for_container("abc", timeout=5)
+    print("test execution complete")
