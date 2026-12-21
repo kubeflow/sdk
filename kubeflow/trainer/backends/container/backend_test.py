@@ -254,11 +254,15 @@ def simple_train_func():
 def fake_host_sockets(*socket_paths: str) -> Iterator[None]:
     """Make socket detection see only the given paths, whatever is running on the host.
 
+    The home directory is faked too, because looking it up fails for a fake user ID when HOME
+    is unset.
+
     Args:
         *socket_paths: Paths that should appear to exist. All other paths appear missing.
     """
     with (
         patch("os.getuid", return_value=FAKE_UID, create=True),
+        patch("pathlib.Path.home", return_value=Path("/home/fake")),
         patch("pathlib.Path.exists", lambda path, **kwargs: str(path) in socket_paths),
     ):
         yield
