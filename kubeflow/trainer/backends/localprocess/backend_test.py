@@ -761,3 +761,37 @@ def test_train_start_failure_preserves_existing_job_with_same_name(
     jobs = local_backend.list_jobs()
     assert len(jobs) == 1
     assert jobs[0].name == BASIC_TRAIN_JOB_NAME
+
+
+def test_train_exception_after_thread_launch_keeps_job_and_venv(
+    local_backend: LocalProcessBackend,
+    tmp_path: Path,
+    mock_train_environment: dict[str, Any],
+) -> None:
+    """If start() raises after the thread launched, keep the handle and venv_dir."""
+    from kubeflow.trainer.backends.localprocess.job import LocalJob
+
+    venv_dir = tmp_path / "launched-venv"
+    venv_dir.mkdir()
+
+    def launch_then_raise(job: LocalJob) -> None:
+        job._ident = 12345
+        raise TimeoutError("interrupted after launch")
+
+    mocks = mock_train_environment
+    mocks["mkdtemp"].return_value = str(venv_dir)
+
+    with (
+        patch.object(LocalJob, "start", new=launch_then_raise),
+        pytest.raises(TimeoutError, match="interrupted after launch"),
+    ):
+        local_backend.train(
+            runtime=TORCH_RUNTIME,
+            trainer=types.CustomTrainer(func=dummy_training_function),
+            options=[Name(name=BASIC_TRAIN_JOB_NAME)],
+        )
+
+    assert venv_dir.exists()
+    jobs = local_backend.list_jobs()
+    assert len(jobs) == 1
+    assert jobs[0].name == BASIC_TRAIN_JOB_NAME

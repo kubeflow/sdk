@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 from collections.abc import Callable, Iterator
+import contextlib
 from datetime import datetime
 import logging
 import random
@@ -147,6 +148,8 @@ class LocalProcessBackend(RuntimeBackend):
             # start the job.
             train_job.start()
         except Exception:
+            if train_job is not None and train_job.ident is not None:
+                raise
             if train_job is not None:
                 self.__unregister_job(trainjob_name, train_job)
             shutil.rmtree(venv_dir, ignore_errors=True)
@@ -316,7 +319,8 @@ class LocalProcessBackend(RuntimeBackend):
                 continue
             existing_job.steps = [s for s in existing_job.steps if s.job is not job]
             if not existing_job.steps:
-                self.__local_jobs.remove(existing_job)
+                with contextlib.suppress(ValueError):
+                    self.__local_jobs.remove(existing_job)
 
     def __convert_local_runtime_to_runtime(self, local_runtime) -> types.Runtime:
         return types.Runtime(
