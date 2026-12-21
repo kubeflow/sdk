@@ -107,6 +107,7 @@ class LocalProcessBackend(RuntimeBackend):
         # create temp dir
         venv_dir = tempfile.mkdtemp(prefix=trainjob_name)
         logger.debug(f"operating in {venv_dir}")
+        train_job: LocalJob | None = None
 
         try:
             # get local runtime trainer
@@ -137,18 +138,19 @@ class LocalProcessBackend(RuntimeBackend):
                 dependencies=[],
             )
 
+            self.__register_job(
+                train_job_name=trainjob_name,
+                step_name="train",
+                job=train_job,
+                runtime=runtime,
+            )
             # start the job.
             train_job.start()
         except Exception:
+            if train_job is not None:
+                self.__unregister_job(trainjob_name, train_job)
             shutil.rmtree(venv_dir, ignore_errors=True)
             raise
-
-        self.__register_job(
-            train_job_name=trainjob_name,
-            step_name="train",
-            job=train_job,
-            runtime=runtime,
-        )
 
         return trainjob_name
 
@@ -307,6 +309,14 @@ class LocalProcessBackend(RuntimeBackend):
             _job.steps.append(_step)
         else:
             logger.warning(f"Step '{step_name}' already registered.")
+
+    def __unregister_job(self, train_job_name: str, job: LocalJob) -> None:
+        for existing_job in list(self.__local_jobs):
+            if existing_job.name != train_job_name or existing_job.steps is None:
+                continue
+            existing_job.steps = [s for s in existing_job.steps if s.job is not job]
+            if not existing_job.steps:
+                self.__local_jobs.remove(existing_job)
 
     def __convert_local_runtime_to_runtime(self, local_runtime) -> types.Runtime:
         return types.Runtime(

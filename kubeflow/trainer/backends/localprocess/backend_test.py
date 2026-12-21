@@ -16,6 +16,8 @@
 Unit tests for the LocalProcessBackend class in the Kubeflow Trainer SDK.
 """
 
+from pathlib import Path
+from typing import Any
 from unittest.mock import Mock, patch
 
 import pytest
@@ -630,7 +632,11 @@ def test_get_job_status(local_backend, test_case):
         ),
     ],
 )
-def test_train_cleans_up_venv_on_setup_failure(tmp_path, mock_train_environment, test_case):
+def test_train_cleans_up_venv_on_setup_failure(
+    tmp_path: Path,
+    mock_train_environment: dict[str, Any],
+    test_case: TestCase,
+) -> None:
     """Test that LocalProcessBackend.train() removes venv_dir when setup fails before start."""
     backend = LocalProcessBackend(
         LocalProcessBackendConfig(cleanup_venv=test_case.config["cleanup_venv"])
@@ -662,7 +668,10 @@ def test_train_cleans_up_venv_on_setup_failure(tmp_path, mock_train_environment,
     assert backend.list_jobs() == []
 
 
-def test_train_lambda_cleans_up_real_temp_dir(local_backend, tmp_path):
+def test_train_lambda_cleans_up_real_temp_dir(
+    local_backend: LocalProcessBackend,
+    tmp_path: Path,
+) -> None:
     """End-to-end regression test: invalid lambda cleans up the created temp directory."""
     venv_dir = tmp_path / "lambda-venv"
     venv_dir.mkdir()
@@ -680,7 +689,9 @@ def test_train_lambda_cleans_up_real_temp_dir(local_backend, tmp_path):
     assert local_backend.list_jobs() == []
 
 
-def test_train_failure_before_mkdtemp_does_not_call_rmtree(local_backend):
+def test_train_failure_before_mkdtemp_does_not_call_rmtree(
+    local_backend: LocalProcessBackend,
+) -> None:
     """Validation failures before temp dir creation should not call shutil.rmtree."""
     with (
         patch("kubeflow.trainer.backends.localprocess.backend.shutil.rmtree") as mock_rmtree,
@@ -691,7 +702,11 @@ def test_train_failure_before_mkdtemp_does_not_call_rmtree(local_backend):
     mock_rmtree.assert_not_called()
 
 
-def test_train_cleanup_uses_ignore_errors(local_backend, tmp_path, mock_train_environment):
+def test_train_cleanup_uses_ignore_errors(
+    local_backend: LocalProcessBackend,
+    tmp_path: Path,
+    mock_train_environment: dict[str, Any],
+) -> None:
     """Cleanup failure must not mask the original setup exception."""
     venv_dir = tmp_path / "test-venv"
     venv_dir.mkdir()
@@ -709,3 +724,40 @@ def test_train_cleanup_uses_ignore_errors(local_backend, tmp_path, mock_train_en
         )
 
     mock_rmtree.assert_called_once_with(str(venv_dir), ignore_errors=True)
+
+
+def test_train_start_failure_preserves_existing_job_with_same_name(
+    local_backend: LocalProcessBackend,
+    tmp_path: Path,
+    mock_train_environment: dict[str, Any],
+) -> None:
+    """A failed start for a duplicate job name must not remove the existing job."""
+    first_venv = tmp_path / "first-venv"
+    second_venv = tmp_path / "second-venv"
+    first_venv.mkdir()
+    second_venv.mkdir()
+
+    mocks = mock_train_environment
+    mocks["mkdtemp"].side_effect = [str(first_venv), str(second_venv)]
+    trainer = types.CustomTrainer(func=dummy_training_function)
+
+    job_name = local_backend.train(
+        runtime=TORCH_RUNTIME,
+        trainer=trainer,
+        options=[Name(name=BASIC_TRAIN_JOB_NAME)],
+    )
+    assert job_name == BASIC_TRAIN_JOB_NAME
+
+    mocks["start"].side_effect = RuntimeError("can't start new thread")
+    with pytest.raises(RuntimeError, match="can't start new thread"):
+        local_backend.train(
+            runtime=TORCH_RUNTIME,
+            trainer=trainer,
+            options=[Name(name=BASIC_TRAIN_JOB_NAME)],
+        )
+
+    assert first_venv.exists()
+    assert not second_venv.exists()
+    jobs = local_backend.list_jobs()
+    assert len(jobs) == 1
+    assert jobs[0].name == BASIC_TRAIN_JOB_NAME
