@@ -22,8 +22,10 @@ from kubeflow.common.types import KubernetesBackendConfig
 from kubeflow.spark.api.spark_client import SparkClient
 from kubeflow.spark.options import Labels
 from kubeflow.spark.types.types import (
+    ConcurrencyPolicy,
     FileJob,
     FuncJob,
+    ScheduledSparkJob,
     SparkJob,
 )
 from kubeflow.test.common import FAILED, SUCCESS, TestCase
@@ -173,3 +175,103 @@ def test_submit_job_success(job, options):
             spark_conf=None,
             options=options,
         )
+
+
+@pytest.mark.parametrize(
+    "job,kwargs",
+    [
+        (
+            FileJob(file_source="s3://bucket/job.py"),
+            {},
+        ),
+        (
+            FileJob(file_source="s3://bucket/job.py"),
+            {
+                "time_zone": "UTC",
+                "concurrency_policy": ConcurrencyPolicy.FORBID,
+                "suspend": True,
+                "num_executors": 2,
+                "resources_per_executor": {"cpu": "1", "memory": "2Gi"},
+                "spark_conf": {"spark.sql.shuffle.partitions": "10"},
+                "options": [Labels({"team": "ml"})],
+            },
+        ),
+        (
+            FuncJob(func=lambda: None),
+            {},
+        ),
+    ],
+)
+def test_schedule_job_success(job, kwargs):
+    """Test successful schedule_job."""
+
+    with patch("kubeflow.spark.api.spark_client.KubernetesBackend") as mock_backend:
+        backend = mock_backend.return_value
+        backend.schedule_job.return_value = ScheduledSparkJob(
+            name="spark-job-123",
+            namespace="default",
+            schedule="0 2 * * *",
+        )
+
+        client = SparkClient()
+
+        name = client.schedule_job(job=job, schedule="0 2 * * *", **kwargs)
+
+        assert name == "spark-job-123"
+
+        backend.schedule_job.assert_called_once_with(
+            job=job,
+            schedule="0 2 * * *",
+            time_zone=kwargs.get("time_zone"),
+            concurrency_policy=kwargs.get("concurrency_policy"),
+            suspend=kwargs.get("suspend"),
+            num_executors=kwargs.get("num_executors"),
+            resources_per_executor=kwargs.get("resources_per_executor"),
+            options=kwargs.get("options"),
+            spark_conf=kwargs.get("spark_conf"),
+        )
+
+
+@pytest.mark.parametrize(
+    "job,backend_error",
+    [
+        ("not-a-job", TypeError("job must be an instance of FileJob or FuncJob.")),
+        (FileJob(file_source=""), ValueError("`job.file_source` must be a non-empty string.")),
+    ],
+)
+def test_schedule_job_validation(job, backend_error):
+    """Test schedule_job propagates validation errors from the backend."""
+
+    with patch("kubeflow.spark.api.spark_client.KubernetesBackend") as mock_backend:
+        mock_backend.return_value.schedule_job.side_effect = backend_error
+
+        client = SparkClient()
+
+        with pytest.raises(type(backend_error)):
+            client.schedule_job(job=job, schedule="0 2 * * *")
+
+
+def test_scheduled_job_lifecycle_delegates_to_backend():
+    """Test get, list and delete of scheduled jobs delegate to the backend."""
+
+    with patch("kubeflow.spark.api.spark_client.KubernetesBackend") as mock_backend:
+        backend = mock_backend.return_value
+        scheduled_job = ScheduledSparkJob(
+            name="nightly-etl",
+            namespace="default",
+            schedule="0 2 * * *",
+            schedule_state="Scheduled",
+        )
+        backend.get_scheduled_job.return_value = scheduled_job
+        backend.list_scheduled_jobs.return_value = [scheduled_job]
+
+        client = SparkClient()
+
+        assert client.get_scheduled_job("nightly-etl") == scheduled_job
+        backend.get_scheduled_job.assert_called_once_with("nightly-etl")
+
+        assert client.list_scheduled_jobs() == [scheduled_job]
+        backend.list_scheduled_jobs.assert_called_once_with()
+
+        client.delete_scheduled_job("nightly-etl")
+        backend.delete_scheduled_job.assert_called_once_with("nightly-etl")

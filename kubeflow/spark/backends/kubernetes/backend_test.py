@@ -23,6 +23,7 @@ from kubernetes import client
 from kubernetes.client import ApiException
 import pytest
 
+from kubeflow.common import constants as common_constants
 from kubeflow.common.types import KubernetesBackendConfig
 from kubeflow.spark.backends.kubernetes import constants
 from kubeflow.spark.backends.kubernetes.backend import KubernetesBackend
@@ -31,6 +32,7 @@ from kubeflow.spark.backends.kubernetes.utils import (
 )
 from kubeflow.spark.options import Labels, Name
 from kubeflow.spark.types.types import (
+    ConcurrencyPolicy,
     FileJob,
     FuncJob,
     SparkConnectInfo,
@@ -175,6 +177,35 @@ def get_spark_connect(
     )
 
 
+def get_scheduled_spark_application(
+    name: str,
+    namespace: str = DEFAULT_NAMESPACE,
+    schedule_state: str | None = "Scheduled",
+) -> models.SparkV1beta2ScheduledSparkApplication:
+    """Create a mock ScheduledSparkApplication."""
+    status = None
+    if schedule_state:
+        status = models.SparkV1beta2ScheduledSparkApplicationStatus(
+            schedule_state=schedule_state,
+            last_run_name=f"{name}-1798000000",
+            last_run=datetime(2026, 12, 20, 2, 0, 0),
+            next_run=datetime(2026, 12, 21, 2, 0, 0),
+        )
+    return models.SparkV1beta2ScheduledSparkApplication(
+        api_version=f"{constants.SPARK_APPLICATION_GROUP}/{constants.SPARK_APPLICATION_VERSION}",
+        kind=constants.SCHEDULED_SPARK_APPLICATION_KIND,
+        metadata=models.IoK8sApimachineryPkgApisMetaV1ObjectMeta(
+            name=name,
+            namespace=namespace,
+        ),
+        spec=models.SparkV1beta2ScheduledSparkApplicationSpec(
+            schedule="0 2 * * *",
+            template=get_spark_application(name, namespace).spec,
+        ),
+        status=status,
+    )
+
+
 def create_mock_thread(response=None):
     """Create mock thread that returns response on .get()."""
     mock_thread = Mock()
@@ -217,6 +248,16 @@ def mock_get_response(name: str) -> dict:
 def mock_list_response(*args, **kwargs) -> dict:
     """Return mock list response."""
     plural = kwargs.get("plural")
+
+    if plural == constants.SCHEDULED_SPARK_APPLICATION_PLURAL:
+        return models.SparkV1beta2ScheduledSparkApplicationList(
+            api_version=f"{constants.SPARK_APPLICATION_GROUP}/{constants.SPARK_APPLICATION_VERSION}",
+            kind="ScheduledSparkApplicationList",
+            items=[
+                get_scheduled_spark_application("scheduled-1"),
+                get_scheduled_spark_application("scheduled-2", schedule_state=None),
+            ],
+        ).to_dict()
 
     if plural == constants.SPARK_APPLICATION_PLURAL:
         return get_spark_application_list(
@@ -281,6 +322,9 @@ def _mock_create(*args, **kw):
     elif namespace == RUNTIME:
         return create_error_thread(RuntimeError())
     body = kw.get("body", {})
+    if body.get("kind") == constants.SCHEDULED_SPARK_APPLICATION_KIND:
+        # The API server echoes the created object; the operator sets status later.
+        return create_mock_thread(response=body)
     if body.get("kind") == constants.SPARK_APPLICATION_KIND:
         return create_mock_thread(response=mock_create_spark_application_response(*args, **kw))
     return create_mock_thread(response=mock_create_response(*args, **kw))
@@ -297,6 +341,10 @@ def _mock_get(*args, **kw):
     mock_thread = Mock()
 
     def get_with_exception(timeout=None):
+        if kw.get("plural") == constants.SCHEDULED_SPARK_APPLICATION_PLURAL:
+            if name.startswith("scheduled-"):
+                return get_scheduled_spark_application(name).to_dict()
+            raise ApiException(status=404, reason="Not Found")
         return mock_get_response(name)
 
     mock_thread.get = Mock(side_effect=get_with_exception)
@@ -1980,5 +2028,276 @@ def test_get_job_logs(kubernetes_backend, test_case):
             assert type(e) is test_case.expected_error
         else:
             raise
+
+    print("test execution complete")
+
+
+# --------------------------
+# Scheduled Spark jobs
+# --------------------------
+
+
+@pytest.mark.parametrize(
+    "test_case",
+    [
+        TestCase(
+            name="valid file job schedule",
+            expected_status=SUCCESS,
+            config={
+                "job": FileJob(file_source="s3://bucket/job.py"),
+                "schedule": "0 2 * * *",
+            },
+        ),
+        TestCase(
+            name="all schedule fields and options",
+            expected_status=SUCCESS,
+            config={
+                "job": FileJob(file_source="s3://bucket/job.py", args=["--date", "today"]),
+                "schedule": "@every 5m",
+                "time_zone": "UTC",
+                "concurrency_policy": ConcurrencyPolicy.FORBID,
+                "suspend": True,
+                "num_executors": 3,
+                "spark_conf": {"spark.sql.shuffle.partitions": "10"},
+                "options": [Name("nightly-etl"), Labels({"team": "ml"})],
+            },
+        ),
+        TestCase(
+            name="valid function job schedule",
+            expected_status=SUCCESS,
+            config={
+                "job": FuncJob(func=sample_func),
+                "schedule": "0 * * * *",
+            },
+        ),
+        TestCase(
+            name="invalid file job",
+            expected_status=FAILED,
+            config={"job": FileJob(file_source=""), "schedule": "0 2 * * *"},
+            expected_error=ValueError,
+        ),
+        TestCase(
+            name="invalid job type",
+            expected_status=FAILED,
+            config={"job": "not-a-job", "schedule": "0 2 * * *"},
+            expected_error=TypeError,
+        ),
+        TestCase(
+            name="timeout creating ScheduledSparkApplication",
+            expected_status=FAILED,
+            config={
+                "namespace": TIMEOUT,
+                "job": FileJob(file_source="s3://bucket/job.py"),
+                "schedule": "0 2 * * *",
+            },
+            expected_error=TimeoutError,
+        ),
+        TestCase(
+            name="runtime error creating ScheduledSparkApplication",
+            expected_status=FAILED,
+            config={
+                "namespace": RUNTIME,
+                "job": FileJob(file_source="s3://bucket/job.py"),
+                "schedule": "0 2 * * *",
+            },
+            expected_error=RuntimeError,
+        ),
+    ],
+)
+def test_schedule_job(kubernetes_backend, test_case):
+    """Test KubernetesBackend.schedule_job()."""
+    print("Executing test:", test_case.name)
+
+    try:
+        kubernetes_backend.namespace = test_case.config.get("namespace", DEFAULT_NAMESPACE)
+
+        scheduled_job = kubernetes_backend.schedule_job(
+            job=test_case.config["job"],
+            schedule=test_case.config["schedule"],
+            time_zone=test_case.config.get("time_zone"),
+            concurrency_policy=test_case.config.get("concurrency_policy"),
+            suspend=test_case.config.get("suspend"),
+            num_executors=test_case.config.get("num_executors"),
+            options=test_case.config.get("options"),
+            spark_conf=test_case.config.get("spark_conf"),
+        )
+
+        assert test_case.expected_status == SUCCESS
+
+        create = kubernetes_backend.custom_api.create_namespaced_custom_object
+        kwargs = create.call_args.kwargs
+        assert kwargs["plural"] == constants.SCHEDULED_SPARK_APPLICATION_PLURAL
+        assert kwargs["namespace"] == DEFAULT_NAMESPACE
+        body = kwargs["body"]
+        assert body["kind"] == constants.SCHEDULED_SPARK_APPLICATION_KIND
+        assert body["spec"]["schedule"] == test_case.config["schedule"]
+        assert body["spec"]["template"]["mode"] == "cluster"
+
+        assert scheduled_job.schedule == test_case.config["schedule"]
+        assert scheduled_job.namespace == DEFAULT_NAMESPACE
+
+        if test_case.config.get("options"):
+            assert scheduled_job.name == "nightly-etl"
+            assert body["metadata"]["labels"]["team"] == "ml"
+            assert body["spec"]["timeZone"] == "UTC"
+            assert body["spec"]["concurrencyPolicy"] == "Forbid"
+            assert body["spec"]["suspend"] is True
+            assert scheduled_job.suspend is True
+            assert scheduled_job.concurrency_policy == "Forbid"
+            assert body["spec"]["template"]["executor"]["instances"] == 3
+            assert body["spec"]["template"]["sparkConf"]["spark.sql.shuffle.partitions"] == "10"
+        else:
+            assert scheduled_job.name.startswith("spark-job-")
+            assert "timeZone" not in body["spec"]
+            assert "concurrencyPolicy" not in body["spec"]
+            assert "suspend" not in body["spec"]
+
+    except Exception as e:
+        assert type(e) is test_case.expected_error
+
+    print("test execution complete")
+
+
+@pytest.mark.parametrize(
+    "test_case",
+    [
+        TestCase(
+            name="scheduled job found",
+            expected_status=SUCCESS,
+            config={"name": "scheduled-nightly"},
+        ),
+        TestCase(
+            name="scheduled job not found",
+            expected_status=FAILED,
+            config={"name": "unknown-schedule"},
+            expected_error=RuntimeError,
+        ),
+        TestCase(
+            name="timeout getting scheduled job",
+            expected_status=FAILED,
+            config={"namespace": TIMEOUT, "name": "scheduled-nightly"},
+            expected_error=TimeoutError,
+        ),
+        TestCase(
+            name="runtime error getting scheduled job",
+            expected_status=FAILED,
+            config={"namespace": RUNTIME, "name": "scheduled-nightly"},
+            expected_error=RuntimeError,
+        ),
+    ],
+)
+def test_get_scheduled_job(kubernetes_backend, test_case):
+    """Test KubernetesBackend.get_scheduled_job()."""
+    print("Executing test:", test_case.name)
+
+    try:
+        kubernetes_backend.namespace = test_case.config.get("namespace", DEFAULT_NAMESPACE)
+
+        scheduled_job = kubernetes_backend.get_scheduled_job(test_case.config["name"])
+
+        assert test_case.expected_status == SUCCESS
+        get = kubernetes_backend.custom_api.get_namespaced_custom_object
+        assert get.call_args.kwargs["plural"] == constants.SCHEDULED_SPARK_APPLICATION_PLURAL
+        assert scheduled_job.name == "scheduled-nightly"
+        assert scheduled_job.schedule == "0 2 * * *"
+        assert scheduled_job.schedule_state == "Scheduled"
+        assert scheduled_job.last_run_name == "scheduled-nightly-1798000000"
+        assert scheduled_job.next_run == datetime(2026, 12, 21, 2, 0, 0)
+
+    except Exception as e:
+        assert type(e) is test_case.expected_error
+
+    print("test execution complete")
+
+
+@pytest.mark.parametrize(
+    "test_case",
+    [
+        TestCase(
+            name="list scheduled jobs",
+            expected_status=SUCCESS,
+            config={},
+            expected_output=["scheduled-1", "scheduled-2"],
+        ),
+        TestCase(
+            name="timeout listing scheduled jobs",
+            expected_status=FAILED,
+            config={"namespace": TIMEOUT},
+            expected_error=TimeoutError,
+        ),
+        TestCase(
+            name="runtime error listing scheduled jobs",
+            expected_status=FAILED,
+            config={"namespace": RUNTIME},
+            expected_error=RuntimeError,
+        ),
+    ],
+)
+def test_list_scheduled_jobs(kubernetes_backend, test_case):
+    """Test KubernetesBackend.list_scheduled_jobs()."""
+    print("Executing test:", test_case.name)
+
+    try:
+        kubernetes_backend.namespace = test_case.config.get("namespace", DEFAULT_NAMESPACE)
+
+        scheduled_jobs = kubernetes_backend.list_scheduled_jobs()
+
+        assert test_case.expected_status == SUCCESS
+        listing = kubernetes_backend.custom_api.list_namespaced_custom_object
+        assert listing.call_args.kwargs["plural"] == constants.SCHEDULED_SPARK_APPLICATION_PLURAL
+        assert [j.name for j in scheduled_jobs] == test_case.expected_output
+        assert scheduled_jobs[0].schedule_state == "Scheduled"
+        assert scheduled_jobs[1].schedule_state == common_constants.UNKNOWN
+
+    except Exception as e:
+        assert type(e) is test_case.expected_error
+
+    print("test execution complete")
+
+
+@pytest.mark.parametrize(
+    "test_case",
+    [
+        TestCase(
+            name="valid delete scheduled job",
+            expected_status=SUCCESS,
+            config={"name": "scheduled-nightly"},
+        ),
+        TestCase(
+            name="scheduled job not found",
+            expected_status=FAILED,
+            config={"name": "unknown-schedule"},
+            expected_error=RuntimeError,
+        ),
+        TestCase(
+            name="timeout deleting scheduled job",
+            expected_status=FAILED,
+            config={"namespace": TIMEOUT, "name": "scheduled-nightly"},
+            expected_error=TimeoutError,
+        ),
+        TestCase(
+            name="runtime error deleting scheduled job",
+            expected_status=FAILED,
+            config={"namespace": RUNTIME, "name": "scheduled-nightly"},
+            expected_error=RuntimeError,
+        ),
+    ],
+)
+def test_delete_scheduled_job(kubernetes_backend, test_case):
+    """Test KubernetesBackend.delete_scheduled_job()."""
+    print("Executing test:", test_case.name)
+
+    try:
+        kubernetes_backend.namespace = test_case.config.get("namespace", DEFAULT_NAMESPACE)
+
+        kubernetes_backend.delete_scheduled_job(test_case.config["name"])
+
+        assert test_case.expected_status == SUCCESS
+        delete = kubernetes_backend.custom_api.delete_namespaced_custom_object
+        assert delete.call_args.kwargs["plural"] == constants.SCHEDULED_SPARK_APPLICATION_PLURAL
+        assert delete.call_args.kwargs["name"] == test_case.config["name"]
+
+    except Exception as e:
+        assert type(e) is test_case.expected_error
 
     print("test execution complete")

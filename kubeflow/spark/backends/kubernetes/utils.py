@@ -33,8 +33,10 @@ from kubeflow.common import constants as common_constants
 from kubeflow.common.utils import validate_python_function
 from kubeflow.spark.backends.kubernetes import constants
 from kubeflow.spark.types.types import (
+    ConcurrencyPolicy,
     Driver,
     Executor,
+    ScheduledSparkJob,
     SparkConnectInfo,
     SparkConnectState,
     SparkJob,
@@ -1005,3 +1007,90 @@ def get_spark_application_info_from_cr(
         num_executors=num_executors,
         driver_pod_name=driver_pod_name,
     )
+
+
+# ----------------------------------------------------------------------
+# Scheduled Spark job utility functions
+# ----------------------------------------------------------------------
+
+
+def get_scheduled_spark_application_cr(
+    spark_application: models.SparkV1beta2SparkApplication,
+    schedule: str,
+    time_zone: str | None = None,
+    concurrency_policy: ConcurrencyPolicy | str | None = None,
+    suspend: bool | None = None,
+) -> models.SparkV1beta2ScheduledSparkApplication:
+    """Wrap a SparkApplication into a ScheduledSparkApplication custom resource.
+
+    The SparkApplication spec becomes the template of every scheduled run. Its
+    metadata (name, namespace, labels and annotations, including any set through
+    options) is reused for the ScheduledSparkApplication. The Spark Operator copies
+    these labels to every run it creates.
+
+    Args:
+        spark_application: SparkApplication built for a FileJob or FuncJob.
+        schedule: Cron schedule on which the job runs.
+        time_zone: Time zone in which the schedule is interpreted.
+        concurrency_policy: Policy for concurrent runs. If not set, the Spark
+            Operator default (``Allow``) is used.
+        suspend: Whether subsequent runs are suspended.
+
+    Returns:
+        ScheduledSparkApplication custom resource model.
+    """
+    if isinstance(concurrency_policy, ConcurrencyPolicy):
+        concurrency_policy = concurrency_policy.value
+
+    return models.SparkV1beta2ScheduledSparkApplication(
+        api_version=f"{constants.SPARK_APPLICATION_GROUP}/{constants.SPARK_APPLICATION_VERSION}",
+        kind=constants.SCHEDULED_SPARK_APPLICATION_KIND,
+        metadata=models.IoK8sApimachineryPkgApisMetaV1ObjectMeta(
+            name=spark_application.metadata.name,
+            namespace=spark_application.metadata.namespace,
+            labels=spark_application.metadata.labels,
+            annotations=spark_application.metadata.annotations,
+        ),
+        spec=models.SparkV1beta2ScheduledSparkApplicationSpec(
+            schedule=schedule,
+            time_zone=time_zone,
+            concurrency_policy=concurrency_policy,
+            suspend=suspend,
+            template=spark_application.spec,
+        ),
+    )
+
+
+def get_scheduled_spark_job_from_cr(
+    cr: models.SparkV1beta2ScheduledSparkApplication,
+) -> ScheduledSparkJob:
+    """Convert ScheduledSparkApplication CR to ScheduledSparkJob.
+
+    Args:
+        cr: ScheduledSparkApplication custom resource.
+
+    Returns:
+        ScheduledSparkJob information object.
+    """
+    if not (cr.metadata and cr.metadata.name and cr.spec):
+        raise ValueError(f"ScheduledSparkApplication CR is invalid: {cr}")
+
+    scheduled_job = ScheduledSparkJob(
+        name=cr.metadata.name,
+        namespace=cr.metadata.namespace or "",
+        schedule=cr.spec.schedule,
+        time_zone=cr.spec.time_zone,
+        concurrency_policy=cr.spec.concurrency_policy,
+        suspend=bool(cr.spec.suspend),
+        creation_timestamp=cr.metadata.creation_timestamp,
+    )
+
+    if cr.status:
+        if cr.status.schedule_state:
+            scheduled_job.schedule_state = cr.status.schedule_state
+        scheduled_job.reason = cr.status.reason
+        scheduled_job.last_run_name = cr.status.last_run_name
+        scheduled_job.last_run = cr.status.last_run
+        scheduled_job.next_run = cr.status.next_run
+
+    return scheduled_job

@@ -44,6 +44,8 @@ from kubeflow.spark.backends.kubernetes.utils import (
     build_spark_connect_cr,
     generate_job_name,
     generate_session_name,
+    get_scheduled_spark_application_cr,
+    get_scheduled_spark_job_from_cr,
     get_spark_application_cr_from_file_job,
     get_spark_application_cr_from_func_job,
     get_spark_application_info_from_cr,
@@ -51,10 +53,12 @@ from kubeflow.spark.backends.kubernetes.utils import (
     read_pod_logs,
 )
 from kubeflow.spark.types.types import (
+    ConcurrencyPolicy,
     Driver,
     Executor,
     FileJob,
     FuncJob,
+    ScheduledSparkJob,
     SparkConnectInfo,
     SparkConnectState,
     SparkJob,
@@ -939,6 +943,59 @@ class KubernetesBackend(RuntimeBackend):
             except TypeError as e:
                 raise ValueError(f"Invalid `job.func_args`: {e}") from e
 
+    def _build_spark_application(
+        self,
+        job: FileJob | FuncJob,
+        num_executors: int | None = None,
+        resources_per_executor: dict[str, str] | None = None,
+        options: list | None = None,
+        spark_conf: dict[str, str] | None = None,
+    ) -> models.SparkV1beta2SparkApplication:
+        """Validate a job and build its SparkApplication custom resource.
+
+        Args:
+            job: File-based or function-based Spark workload definition.
+            num_executors: Number of executor instances.
+            resources_per_executor: Resource requirements per executor.
+            options: List of additional Spark configuration options.
+            spark_conf: Spark configuration properties to set on the SparkApplication.
+
+        Returns:
+            SparkApplication custom resource model.
+
+        Raises:
+            ValueError: If job validation fails.
+            TypeError: If the job type is invalid.
+        """
+        self._validate_job(job)
+
+        job_name = generate_job_name()
+
+        if isinstance(job, FileJob):
+            return get_spark_application_cr_from_file_job(
+                name=job_name,
+                namespace=self.namespace,
+                main_file=job.file_source,
+                arguments=job.args,
+                num_executors=num_executors,
+                resources_per_executor=resources_per_executor,
+                options=options,
+                backend=self,
+                spark_conf=spark_conf,
+            )
+
+        return get_spark_application_cr_from_func_job(
+            name=job_name,
+            namespace=self.namespace,
+            func=job.func,
+            func_args=job.func_args,
+            num_executors=num_executors,
+            resources_per_executor=resources_per_executor,
+            options=options,
+            backend=self,
+            spark_conf=spark_conf,
+        )
+
     def submit_job(
         self,
         job: FileJob | FuncJob,
@@ -977,35 +1034,13 @@ class KubernetesBackend(RuntimeBackend):
             RuntimeError:
                 If SparkApplication creation fails.
         """
-        self._validate_job(job)
-
-        job_name = generate_job_name()
-
-        if isinstance(job, FileJob):
-            spark_application = get_spark_application_cr_from_file_job(
-                name=job_name,
-                namespace=self.namespace,
-                main_file=job.file_source,
-                arguments=job.args,
-                num_executors=num_executors,
-                resources_per_executor=resources_per_executor,
-                options=options,
-                backend=self,
-                spark_conf=spark_conf,
-            )
-
-        else:
-            spark_application = get_spark_application_cr_from_func_job(
-                name=job_name,
-                namespace=self.namespace,
-                func=job.func,
-                func_args=job.func_args,
-                num_executors=num_executors,
-                resources_per_executor=resources_per_executor,
-                options=options,
-                backend=self,
-                spark_conf=spark_conf,
-            )
+        spark_application = self._build_spark_application(
+            job=job,
+            num_executors=num_executors,
+            resources_per_executor=resources_per_executor,
+            options=options,
+            spark_conf=spark_conf,
+        )
 
         # The Name option may override the auto-generated name.
         job_name = spark_application.metadata.name
@@ -1304,3 +1339,204 @@ class KubernetesBackend(RuntimeBackend):
                 ) from e
 
         return _stream()
+
+    # ------------------------------------------------------------------
+    # Scheduled Spark batch jobs
+    # ------------------------------------------------------------------
+
+    def schedule_job(
+        self,
+        job: FileJob | FuncJob,
+        schedule: str,
+        time_zone: str | None = None,
+        concurrency_policy: ConcurrencyPolicy | str | None = None,
+        suspend: bool | None = None,
+        num_executors: int | None = None,
+        resources_per_executor: dict[str, str] | None = None,
+        options: list | None = None,
+        spark_conf: dict[str, str] | None = None,
+    ) -> ScheduledSparkJob:
+        """Create a ScheduledSparkApplication that runs a job on a cron schedule.
+
+        Args:
+            job: File-based or function-based Spark workload definition.
+            schedule: Cron schedule on which the job runs, for example ``"0 2 * * *"``.
+            time_zone: Time zone in which the schedule is interpreted.
+            concurrency_policy: Policy for concurrent runs.
+            suspend: Whether subsequent runs are suspended.
+            num_executors: Number of executor instances.
+            resources_per_executor: Resource requirements per executor.
+            options: List of additional Spark configuration options.
+            spark_conf: Spark configuration properties to set on each run.
+
+        Returns:
+            ScheduledSparkJob information object.
+
+        Raises:
+            ValueError: If job validation fails.
+            TimeoutError: If ScheduledSparkApplication creation times out.
+            RuntimeError: If ScheduledSparkApplication creation fails.
+        """
+        spark_application = self._build_spark_application(
+            job=job,
+            num_executors=num_executors,
+            resources_per_executor=resources_per_executor,
+            options=options,
+            spark_conf=spark_conf,
+        )
+
+        scheduled_spark_application = get_scheduled_spark_application_cr(
+            spark_application=spark_application,
+            schedule=schedule,
+            time_zone=time_zone,
+            concurrency_policy=concurrency_policy,
+            suspend=suspend,
+        )
+
+        name = scheduled_spark_application.metadata.name
+
+        logger.info("Creating ScheduledSparkApplication '%s'", name)
+
+        try:
+            thread = self.custom_api.create_namespaced_custom_object(
+                group=constants.SPARK_APPLICATION_GROUP,
+                version=constants.SPARK_APPLICATION_VERSION,
+                namespace=self.namespace,
+                plural=constants.SCHEDULED_SPARK_APPLICATION_PLURAL,
+                body=scheduled_spark_application.to_dict(),
+                async_req=True,
+            )
+            response = thread.get(common_constants.DEFAULT_TIMEOUT)
+
+        except multiprocessing.TimeoutError as e:
+            raise TimeoutError(
+                f"Timeout creating scheduled Spark job: {self.namespace}/{name}"
+            ) from e
+
+        except Exception as e:
+            raise RuntimeError(
+                f"Failed to create scheduled Spark job: {self.namespace}/{name}: {e}"
+            ) from e
+
+        cr = models.SparkV1beta2ScheduledSparkApplication.from_dict(response)
+
+        return get_scheduled_spark_job_from_cr(cr)
+
+    def get_scheduled_job(self, name: str) -> ScheduledSparkJob:
+        """Get information about a scheduled Spark job.
+
+        Args:
+            name: Name of the ScheduledSparkApplication.
+
+        Returns:
+            ScheduledSparkJob information object.
+
+        Raises:
+            TimeoutError: If retrieving the ScheduledSparkApplication times out.
+            RuntimeError: If the ScheduledSparkApplication is not found or cannot be retrieved.
+        """
+        try:
+            thread = self.custom_api.get_namespaced_custom_object(
+                group=constants.SPARK_APPLICATION_GROUP,
+                version=constants.SPARK_APPLICATION_VERSION,
+                namespace=self.namespace,
+                plural=constants.SCHEDULED_SPARK_APPLICATION_PLURAL,
+                name=name,
+                async_req=True,
+            )
+            response = thread.get(common_constants.DEFAULT_TIMEOUT)
+
+        except multiprocessing.TimeoutError as e:
+            raise TimeoutError(
+                f"Timeout to get scheduled Spark job: {self.namespace}/{name}"
+            ) from e
+
+        except client.ApiException as e:
+            if e.status == 404:
+                raise RuntimeError(f"Scheduled Spark job not found: {self.namespace}/{name}") from e
+
+            raise RuntimeError(
+                f"Failed to get scheduled Spark job: {self.namespace}/{name}: {e}"
+            ) from e
+
+        except Exception as e:
+            raise RuntimeError(f"Failed to get scheduled Spark job: {self.namespace}/{name}") from e
+
+        cr = models.SparkV1beta2ScheduledSparkApplication.from_dict(response)
+
+        return get_scheduled_spark_job_from_cr(cr)
+
+    def list_scheduled_jobs(self) -> list[ScheduledSparkJob]:
+        """List scheduled Spark jobs.
+
+        Returns:
+            List of ScheduledSparkJob information objects.
+
+        Raises:
+            TimeoutError: If listing ScheduledSparkApplications times out.
+            RuntimeError: If the ScheduledSparkApplications cannot be listed.
+        """
+        try:
+            thread = self.custom_api.list_namespaced_custom_object(
+                group=constants.SPARK_APPLICATION_GROUP,
+                version=constants.SPARK_APPLICATION_VERSION,
+                namespace=self.namespace,
+                plural=constants.SCHEDULED_SPARK_APPLICATION_PLURAL,
+                async_req=True,
+            )
+            response = thread.get(common_constants.DEFAULT_TIMEOUT)
+
+        except multiprocessing.TimeoutError as e:
+            raise TimeoutError(
+                f"Timeout to list {constants.SCHEDULED_SPARK_APPLICATION_KIND}s "
+                f"in namespace: {self.namespace}"
+            ) from e
+
+        except Exception as e:
+            raise RuntimeError(
+                f"Failed to list {constants.SCHEDULED_SPARK_APPLICATION_KIND}s "
+                f"in namespace: {self.namespace}"
+            ) from e
+
+        scheduled_list = models.SparkV1beta2ScheduledSparkApplicationList.from_dict(response)
+
+        return [get_scheduled_spark_job_from_cr(cr) for cr in scheduled_list.items]
+
+    def delete_scheduled_job(self, name: str) -> None:
+        """Delete a scheduled Spark job.
+
+        The Spark Operator also deletes the SparkApplications created by its runs.
+
+        Args:
+            name: Name of the ScheduledSparkApplication to delete.
+
+        Raises:
+            TimeoutError: If deleting the ScheduledSparkApplication times out.
+            RuntimeError: If the ScheduledSparkApplication is not found or cannot be deleted.
+        """
+        kind = constants.SCHEDULED_SPARK_APPLICATION_KIND
+
+        try:
+            thread = self.custom_api.delete_namespaced_custom_object(
+                group=constants.SPARK_APPLICATION_GROUP,
+                version=constants.SPARK_APPLICATION_VERSION,
+                namespace=self.namespace,
+                plural=constants.SCHEDULED_SPARK_APPLICATION_PLURAL,
+                name=name,
+                async_req=True,
+            )
+            thread.get(common_constants.DEFAULT_TIMEOUT)
+
+            logger.info("Deleted scheduled Spark job '%s'", name)
+
+        except multiprocessing.TimeoutError as e:
+            raise TimeoutError(f"Timeout to delete {kind}: {self.namespace}/{name}") from e
+
+        except client.ApiException as e:
+            if e.status == 404:
+                raise RuntimeError(f"{kind} not found: {self.namespace}/{name}") from e
+
+            raise RuntimeError(f"Failed to delete {kind}: {self.namespace}/{name}") from e
+
+        except Exception as e:
+            raise RuntimeError(f"Failed to delete {kind}: {self.namespace}/{name}") from e

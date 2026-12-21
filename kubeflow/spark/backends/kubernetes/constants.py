@@ -37,6 +37,10 @@ SPARK_APPLICATION_VERSION = "v1beta2"
 SPARK_APPLICATION_PLURAL = "sparkapplications"
 SPARK_APPLICATION_KIND = "SparkApplication"
 
+# ScheduledSparkApplication CRD
+SCHEDULED_SPARK_APPLICATION_PLURAL = "scheduledsparkapplications"
+SCHEDULED_SPARK_APPLICATION_KIND = "ScheduledSparkApplication"
+
 # Default values; keep major.minor aligned with pyspark-client in pyproject.toml
 DEFAULT_SPARK_VERSION = "4.2.1"
 DEFAULT_SPARK_IMAGE = "apache/spark:4.2.1"

@@ -26,10 +26,12 @@ from kubeflow.spark.options import (
     Toleration,
 )
 from kubeflow.spark.types.types import (
+    ConcurrencyPolicy,
     Driver,
     Executor,
     FileJob,
     FuncJob,
+    ScheduledSparkJob,
     SparkConnectInfo,
     SparkConnectState,
     SparkJob,
@@ -40,10 +42,12 @@ __all__ = [
     # Core API
     "SparkClient",
     # Types
+    "ConcurrencyPolicy",
     "Driver",
     "Executor",
     "FileJob",
     "FuncJob",
+    "ScheduledSparkJob",
     "SparkConnectInfo",
     "SparkConnectState",
     "SparkJob",
