@@ -26,7 +26,7 @@ from kubeflow_katib_api import models
 from kubernetes import client, config
 
 import kubeflow.common.constants as common_constants
-from kubeflow.common.types import KubernetesBackendConfig
+from kubeflow.common.types import Event, KubernetesBackendConfig
 import kubeflow.common.utils as common_utils
 from kubeflow.optimizer.backends.base import RuntimeBackend
 from kubeflow.optimizer.backends.kubernetes import utils
@@ -42,7 +42,7 @@ from kubeflow.optimizer.types.optimization_types import (
 )
 from kubeflow.trainer.backends.kubernetes.backend import KubernetesBackend as TrainerBackend
 import kubeflow.trainer.constants.constants as trainer_constants
-from kubeflow.trainer.types.types import Event, TrainJobTemplate
+from kubeflow.trainer.types.types import TrainJobTemplate
 
 logger = logging.getLogger(__name__)
 
@@ -352,43 +352,14 @@ class KubernetesBackend(RuntimeBackend):
         for trial in job.trials:
             optimization_job_resources.add(trial.name)
 
-        events = []
-        try:
-            # Retrieve events from the namespace
-            event_response: models.IoK8sApiCoreV1EventList = self.core_api.list_namespaced_event(
-                namespace=self.namespace,
-                async_req=True,
-            ).get(common_constants.DEFAULT_TIMEOUT)
-
-            # Filter events related to OptimizationJob resources
-            for event in event_response.items:
-                if not (event.metadata and event.involved_object and event.first_timestamp):
-                    continue
-
-                involved_object = event.involved_object
-
-                # Check if event is related to OptimizationJob resources
-                if (
-                    involved_object.kind in {constants.EXPERIMENT_KIND, constants.TRIAL_KIND}
-                    and involved_object.name in optimization_job_resources
-                ):
-                    events.append(
-                        Event(
-                            involved_object_kind=involved_object.kind,
-                            involved_object_name=involved_object.name,
-                            message=event.message or "",
-                            reason=event.reason or "",
-                            event_time=event.first_timestamp,
-                        )
-                    )
-
-            # Sort events by first occurrence time
-            events.sort(key=lambda e: e.event_time)
-            return events
-        except multiprocessing.TimeoutError as e:
-            raise TimeoutError(
-                f"Timeout getting {constants.OPTIMIZATION_JOB_KIND} events: {self.namespace}/{name}"
-            ) from e
+        return common_utils.get_kubernetes_job_events(
+            core_api=self.core_api,
+            namespace=self.namespace,
+            job_name=name,
+            job_kind=constants.OPTIMIZATION_JOB_KIND,
+            resource_names=optimization_job_resources,
+            allowed_kinds={constants.EXPERIMENT_KIND, constants.TRIAL_KIND},
+        )
 
     def _get_best_trial(self, name: str) -> Trial | None:
         """Get the best current Trial for the OptimizationJob"""

@@ -28,7 +28,7 @@ from unittest.mock import Mock, patch
 from kubeflow_katib_api import models
 import pytest
 
-from kubeflow.common.types import KubernetesBackendConfig
+from kubeflow.common.types import Event, KubernetesBackendConfig
 from kubeflow.optimizer.backends.kubernetes.backend import KubernetesBackend
 from kubeflow.optimizer.constants import constants
 from kubeflow.optimizer.types.algorithm_types import RandomSearch
@@ -57,7 +57,6 @@ import kubeflow.trainer.constants.constants as trainer_constants
 from kubeflow.trainer.types import types as trainer_types
 from kubeflow.trainer.types.types import (
     CustomTrainer,
-    Event,
     Runtime,
     RuntimeTrainer,
     Step,
