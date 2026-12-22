@@ -2345,7 +2345,7 @@ def _scheduled_template_application() -> models.SparkV1beta2SparkApplication:
         ),
     ],
 )
-def test_get_scheduled_spark_application_cr(test_case):
+def test_get_scheduled_spark_application_cr(test_case: TestCase) -> None:
     """Test wrapping a SparkApplication into a ScheduledSparkApplication."""
     print("Executing test:", test_case.name)
 
@@ -2401,7 +2401,7 @@ def test_get_scheduled_spark_application_cr(test_case):
         ),
     ],
 )
-def test_get_scheduled_spark_application_cr_validation(test_case):
+def test_get_scheduled_spark_application_cr_validation(test_case: TestCase) -> None:
     """Test the policy and name checks of get_scheduled_spark_application_cr."""
     print("Executing test:", test_case.name)
 
@@ -2425,7 +2425,9 @@ def test_get_scheduled_spark_application_cr_validation(test_case):
     print("test execution complete")
 
 
-def test_get_scheduled_spark_application_cr_warns_on_annotations(caplog):
+def test_get_scheduled_spark_application_cr_warns_on_annotations(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
     """Annotations are not copied to runs by the operator, so the user is warned."""
     spark_application = _scheduled_template_application()
 
@@ -2507,7 +2509,7 @@ def test_get_scheduled_spark_application_cr_warns_on_annotations(caplog):
         ),
     ],
 )
-def test_get_scheduled_spark_job_from_cr(test_case):
+def test_get_scheduled_spark_job_from_cr(test_case: TestCase) -> None:
     """Test converting a ScheduledSparkApplication CR to ScheduledSparkJob."""
     print("Executing test:", test_case.name)
 
