@@ -338,9 +338,14 @@ class SparkClient:
         ``wait_for_job_status()``. The name of the most recent run is available as
         ``get_scheduled_job(name).last_run_name``.
 
-        The schedule, time zone and concurrency policy are validated by the Spark
-        Operator. If they are invalid, ``get_scheduled_job()`` returns a
-        ``schedule_state`` of ``FailedValidation`` with the error in ``reason``.
+        The schedule and time zone are validated by the Spark Operator. If they are
+        invalid, ``get_scheduled_job()`` returns a ``schedule_state`` of
+        ``FailedValidation`` with the error in ``reason``.
+
+        The name, from the ``Name`` option or generated, must be at most 43 characters,
+        because each run is named ``<name>-<timestamp>``. Annotations set through options
+        stay on the schedule and are not copied to its runs; use ``Labels`` for metadata
+        that runs need.
 
         Args:
             job:
@@ -357,7 +362,7 @@ class SparkClient:
             concurrency_policy:
                 What to do when a run is due while the previous run is still running.
                 One of ``ConcurrencyPolicy.ALLOW``, ``FORBID`` or ``REPLACE``.
-                If not set, the Spark Operator default (``Allow``) is used.
+                Defaults to ``ALLOW``.
 
             suspend:
                 Whether subsequent runs are suspended.
@@ -380,7 +385,8 @@ class SparkClient:
 
         Raises:
             ValueError:
-                If the job definition is invalid.
+                If the job definition or concurrency policy is invalid, or the name is
+                longer than 43 characters.
 
             TypeError:
                 If the job type is invalid.

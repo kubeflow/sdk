@@ -1026,21 +1026,48 @@ def get_scheduled_spark_application_cr(
     The SparkApplication spec becomes the template of every scheduled run. Its
     metadata (name, namespace, labels and annotations, including any set through
     options) is reused for the ScheduledSparkApplication. The Spark Operator copies
-    these labels to every run it creates.
+    the labels to every run it creates, but not the annotations.
 
     Args:
         spark_application: SparkApplication built for a FileJob or FuncJob.
         schedule: Cron schedule on which the job runs.
         time_zone: Time zone in which the schedule is interpreted.
-        concurrency_policy: Policy for concurrent runs. If not set, the Spark
-            Operator default (``Allow``) is used.
+        concurrency_policy: Policy for concurrent runs. Defaults to ``Allow``. It is
+            always sent explicitly, because the Spark Operator skips every run after
+            the first one when the field is unset or not one of its policies.
         suspend: Whether subsequent runs are suspended.
 
     Returns:
         ScheduledSparkApplication custom resource model.
+
+    Raises:
+        ValueError: If the concurrency policy is unknown or the name is too long
+            for the names of its runs.
     """
-    if isinstance(concurrency_policy, ConcurrencyPolicy):
-        concurrency_policy = concurrency_policy.value
+    if concurrency_policy is None:
+        concurrency_policy = ConcurrencyPolicy.ALLOW
+    try:
+        concurrency_policy = ConcurrencyPolicy(concurrency_policy).value
+    except ValueError as e:
+        allowed = [p.value for p in ConcurrencyPolicy]
+        raise ValueError(
+            f"Invalid concurrency_policy: {concurrency_policy!r}. Must be one of {allowed}."
+        ) from e
+
+    name = spark_application.metadata.name
+    if len(name) > constants.SCHEDULED_SPARK_JOB_MAX_NAME_LENGTH:
+        raise ValueError(
+            f"Scheduled Spark job name {name!r} is {len(name)} characters long. It must be at "
+            f"most {constants.SCHEDULED_SPARK_JOB_MAX_NAME_LENGTH} characters, because each run "
+            "is named '<name>-<timestamp>' and must fit in 63 characters."
+        )
+
+    if spark_application.metadata.annotations:
+        logger.warning(
+            "Annotations on scheduled Spark job '%s' are set on the ScheduledSparkApplication "
+            "only. The Spark Operator does not copy them to its runs.",
+            name,
+        )
 
     return models.SparkV1beta2ScheduledSparkApplication(
         api_version=f"{constants.SPARK_APPLICATION_GROUP}/{constants.SPARK_APPLICATION_VERSION}",

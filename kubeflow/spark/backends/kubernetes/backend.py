@@ -1373,7 +1373,8 @@ class KubernetesBackend(RuntimeBackend):
             ScheduledSparkJob information object.
 
         Raises:
-            ValueError: If job validation fails.
+            ValueError: If job validation fails, the concurrency policy is unknown, or
+                the name is too long for the names of its runs.
             TimeoutError: If ScheduledSparkApplication creation times out.
             RuntimeError: If ScheduledSparkApplication creation fails.
         """

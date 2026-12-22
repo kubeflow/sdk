@@ -2083,6 +2083,26 @@ def test_get_job_logs(kubernetes_backend, test_case):
             expected_error=TypeError,
         ),
         TestCase(
+            name="unknown concurrency policy",
+            expected_status=FAILED,
+            config={
+                "job": FileJob(file_source="s3://bucket/job.py"),
+                "schedule": "0 2 * * *",
+                "concurrency_policy": "forbid",
+            },
+            expected_error=ValueError,
+        ),
+        TestCase(
+            name="name too long for run names",
+            expected_status=FAILED,
+            config={
+                "job": FileJob(file_source="s3://bucket/job.py"),
+                "schedule": "0 2 * * *",
+                "options": [Name("a" * 44)],
+            },
+            expected_error=ValueError,
+        ),
+        TestCase(
             name="timeout creating ScheduledSparkApplication",
             expected_status=FAILED,
             config={
@@ -2149,7 +2169,8 @@ def test_schedule_job(kubernetes_backend, test_case):
         else:
             assert scheduled_job.name.startswith("spark-job-")
             assert "timeZone" not in body["spec"]
-            assert "concurrencyPolicy" not in body["spec"]
+            assert body["spec"]["concurrencyPolicy"] == "Allow"
+            assert scheduled_job.concurrency_policy == "Allow"
             assert "suspend" not in body["spec"]
 
     except Exception as e:

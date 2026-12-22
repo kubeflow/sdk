@@ -2306,13 +2306,13 @@ def _scheduled_template_application() -> models.SparkV1beta2SparkApplication:
     "test_case",
     [
         TestCase(
-            name="schedule only",
+            name="schedule only sends Allow explicitly",
             expected_status=SUCCESS,
             config={"schedule": "0 2 * * *"},
             expected_output={
                 "schedule": "0 2 * * *",
                 "timeZone": None,
-                "concurrencyPolicy": None,
+                "concurrencyPolicy": "Allow",
                 "suspend": None,
             },
         ),
@@ -2333,7 +2333,7 @@ def _scheduled_template_application() -> models.SparkV1beta2SparkApplication:
             },
         ),
         TestCase(
-            name="string policy is passed through",
+            name="valid string policy is accepted",
             expected_status=SUCCESS,
             config={"schedule": "0 * * * *", "concurrency_policy": "Replace"},
             expected_output={
@@ -2375,6 +2375,69 @@ def test_get_scheduled_spark_application_cr(test_case):
     assert body["spec"]["template"] == spark_application.spec.to_dict()
 
     print("test execution complete")
+
+
+@pytest.mark.parametrize(
+    "test_case",
+    [
+        TestCase(
+            name="unknown policy",
+            expected_status=FAILED,
+            config={"concurrency_policy": "forbid"},
+            expected_error=ValueError,
+            expected_output="Invalid concurrency_policy: 'forbid'",
+        ),
+        TestCase(
+            name="name at the limit",
+            expected_status=SUCCESS,
+            config={"name": "a" * constants.SCHEDULED_SPARK_JOB_MAX_NAME_LENGTH},
+        ),
+        TestCase(
+            name="name over the limit",
+            expected_status=FAILED,
+            config={"name": "a" * (constants.SCHEDULED_SPARK_JOB_MAX_NAME_LENGTH + 1)},
+            expected_error=ValueError,
+            expected_output="must be at most 43 characters",
+        ),
+    ],
+)
+def test_get_scheduled_spark_application_cr_validation(test_case):
+    """Test the policy and name checks of get_scheduled_spark_application_cr."""
+    print("Executing test:", test_case.name)
+
+    spark_application = _scheduled_template_application()
+    if "name" in test_case.config:
+        spark_application.metadata.name = test_case.config["name"]
+
+    try:
+        cr = get_scheduled_spark_application_cr(
+            spark_application=spark_application,
+            schedule="0 2 * * *",
+            concurrency_policy=test_case.config.get("concurrency_policy"),
+        )
+        assert test_case.expected_status == SUCCESS
+        assert cr.metadata.name == test_case.config["name"]
+
+    except Exception as e:
+        assert type(e) is test_case.expected_error
+        assert test_case.expected_output in str(e)
+
+    print("test execution complete")
+
+
+def test_get_scheduled_spark_application_cr_warns_on_annotations(caplog):
+    """Annotations are not copied to runs by the operator, so the user is warned."""
+    spark_application = _scheduled_template_application()
+
+    with caplog.at_level("WARNING", logger="kubeflow.spark.backends.kubernetes.utils"):
+        get_scheduled_spark_application_cr(spark_application, schedule="0 2 * * *")
+    assert "does not copy them to its runs" in caplog.text
+
+    caplog.clear()
+    spark_application.metadata.annotations = None
+    with caplog.at_level("WARNING", logger="kubeflow.spark.backends.kubernetes.utils"):
+        get_scheduled_spark_application_cr(spark_application, schedule="0 2 * * *")
+    assert caplog.text == ""
 
 
 @pytest.mark.parametrize(
