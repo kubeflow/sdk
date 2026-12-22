@@ -12,9 +12,18 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from kubeflow_katib_api import models
 import pytest
 
-from kubeflow.optimizer.backends.kubernetes.utils import convert_value
+from kubeflow.optimizer.backends.kubernetes.utils import (
+    convert_value,
+    get_search_space_from_katib_spec,
+)
+from kubeflow.optimizer.types.search_types import (
+    CategoricalSearchSpace,
+    ContinuousSearchSpace,
+    Distribution,
+)
 from kubeflow.test.common import FAILED, SUCCESS, TestCase
 
 
@@ -46,4 +55,75 @@ def test_convert_value(test_case: TestCase):
         assert test_case.expected_status == SUCCESS
         assert result == test_case.expected_output
         assert isinstance(result, type(test_case.expected_output))
+    print("test execution complete")
+
+
+def _double_param(name, minimum, maximum, distribution=None):
+    return models.V1beta1ParameterSpec(
+        name=name,
+        parameterType="double",
+        feasibleSpace=models.V1beta1FeasibleSpace(
+            min=minimum, max=maximum, distribution=distribution
+        ),
+    )
+
+
+@pytest.mark.parametrize(
+    "test_case",
+    [
+        TestCase(
+            name="continuous without distribution defaults to uniform",
+            config={"parameters": [_double_param("lr", "0.01", "0.1")]},
+            expected_output={
+                "lr": ContinuousSearchSpace(min=0.01, max=0.1, distribution=Distribution.UNIFORM)
+            },
+        ),
+        TestCase(
+            name="continuous with explicit logUniform is preserved",
+            config={"parameters": [_double_param("lr", "0.01", "0.1", "logUniform")]},
+            expected_output={
+                "lr": ContinuousSearchSpace(
+                    min=0.01, max=0.1, distribution=Distribution.LOG_UNIFORM
+                )
+            },
+        ),
+        TestCase(
+            name="continuous lower bound of zero is accepted",
+            config={"parameters": [_double_param("x", "0", "1", "uniform")]},
+            expected_output={
+                "x": ContinuousSearchSpace(min=0.0, max=1.0, distribution=Distribution.UNIFORM)
+            },
+        ),
+        TestCase(
+            name="categorical parameters are parsed into choices",
+            config={
+                "parameters": [
+                    models.V1beta1ParameterSpec(
+                        name="opt",
+                        parameterType="categorical",
+                        feasibleSpace=models.V1beta1FeasibleSpace(list=["adam", "sgd"]),
+                    )
+                ]
+            },
+            expected_output={"opt": CategoricalSearchSpace(choices=["adam", "sgd"])},
+        ),
+        TestCase(
+            name="continuous missing max is rejected",
+            config={"parameters": [_double_param("lr", "0.01", None)]},
+            expected_status=FAILED,
+            expected_error=ValueError,
+        ),
+    ],
+)
+def test_get_search_space_from_katib_spec(test_case: TestCase):
+    """Test search-space parsing, including Katib's optional distribution field."""
+    print("Executing test:", test_case.name)
+    try:
+        result = get_search_space_from_katib_spec(test_case.config["parameters"])
+    except Exception as e:
+        assert test_case.expected_status == FAILED
+        assert isinstance(e, test_case.expected_error)
+    else:
+        assert test_case.expected_status == SUCCESS
+        assert result == test_case.expected_output
     print("test execution complete")
