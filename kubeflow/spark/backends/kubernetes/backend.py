@@ -36,7 +36,7 @@ from pyspark.sql import SparkSession
 
 from kubeflow.common import constants as common_constants, utils
 from kubeflow.common.types import KubernetesBackendConfig
-from kubeflow.common.utils import validate_python_function
+from kubeflow.common.utils import validate_python_function, validate_resource_name
 from kubeflow.spark.backends.base import RuntimeBackend
 from kubeflow.spark.backends.kubernetes import constants
 from kubeflow.spark.backends.kubernetes.utils import (
@@ -298,11 +298,15 @@ class KubernetesBackend(RuntimeBackend):
             name: Name of the SparkConnect session to delete.
 
         Raises:
+            ValueError:
+                If the name is empty or ".".
             TimeoutError:
                 If deleting the SparkConnect resource times out.
             RuntimeError:
                 If the SparkConnect resource cannot be deleted.
         """
+        validate_resource_name(name)
+
         try:
             thread = self.custom_api.delete_namespaced_custom_object(
                 group=constants.SPARK_CONNECT_GROUP,
@@ -1170,9 +1174,11 @@ class KubernetesBackend(RuntimeBackend):
                 Name of the SparkApplication to delete.
 
         Raises:
+            ValueError: If the name is empty or ".".
             TimeoutError: If deleting the SparkApplication times out.
             RuntimeError: If the SparkApplication is not found or cannot be deleted.
         """
+        validate_resource_name(name)
 
         try:
             thread = self.custom_api.delete_namespaced_custom_object(
