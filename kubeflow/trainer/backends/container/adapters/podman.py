@@ -125,8 +125,15 @@ class PodmanClientAdapter(BaseContainerClientAdapter):
         else:
             if isinstance(logs, bytes):
                 yield logs.decode("utf-8", errors="ignore")
+            elif isinstance(logs, str):
+                yield logs
             else:
-                yield str(logs)
+                # podman-py returns an iterator of frames, not bytes, when stream is False.
+                frames = (
+                    frame if isinstance(frame, bytes) else str(frame).encode("utf-8")
+                    for frame in logs
+                )
+                yield b"".join(frames).decode("utf-8", errors="ignore")
 
     def stop_container(self, container_id: str, timeout: int = 10):
         """Stop Podman container."""
