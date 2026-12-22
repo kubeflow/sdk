@@ -691,6 +691,12 @@ def test_list_sessions(kubernetes_backend, test_case):
             config={"name": "."},
             expected_error=ValueError,
         ),
+        TestCase(
+            name="value error for parent directory name",
+            expected_status=FAILED,
+            config={"name": ".."},
+            expected_error=ValueError,
+        ),
     ],
 )
 def test_delete_session(kubernetes_backend, test_case):
@@ -1859,6 +1865,12 @@ def test_list_jobs(kubernetes_backend, test_case):
             name="value error for current directory name",
             expected_status=FAILED,
             config={"job_name": "."},
+            expected_error=ValueError,
+        ),
+        TestCase(
+            name="value error for parent directory name",
+            expected_status=FAILED,
+            config={"job_name": ".."},
             expected_error=ValueError,
         ),
     ],

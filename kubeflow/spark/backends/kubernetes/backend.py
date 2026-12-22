@@ -299,7 +299,7 @@ class KubernetesBackend(RuntimeBackend):
 
         Raises:
             ValueError:
-                If the name is empty or ".".
+                If the name is empty, "." or "..".
             TimeoutError:
                 If deleting the SparkConnect resource times out.
             RuntimeError:
@@ -1174,7 +1174,7 @@ class KubernetesBackend(RuntimeBackend):
                 Name of the SparkApplication to delete.
 
         Raises:
-            ValueError: If the name is empty or ".".
+            ValueError: If the name is empty, "." or "..".
             TimeoutError: If deleting the SparkApplication times out.
             RuntimeError: If the SparkApplication is not found or cannot be deleted.
         """

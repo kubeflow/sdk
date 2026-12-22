@@ -259,6 +259,12 @@ def test_get_component_namespace(test_case, monkeypatch):
             config={"name": "."},
             expected_error=ValueError,
         ),
+        TestCase(
+            name="parent directory segment",
+            expected_status=FAILED,
+            config={"name": ".."},
+            expected_error=ValueError,
+        ),
     ],
 )
 def test_validate_resource_name(test_case):

@@ -72,16 +72,16 @@ def validate_resource_name(name: str) -> None:
 
     With an empty name or ".", the request URL points at the resource collection instead
     of one resource, so a delete call removes every resource in the namespace. The API
-    server cannot reject such a request because it is a valid collection delete. The name
-    format itself is left to the API server.
+    server cannot reject such a request because it is a valid collection delete. With "..",
+    the URL points at the parent path. The name format itself is left to the API server.
 
     Args:
         name: The resource name to validate.
 
     Raises:
-        ValueError: If the name is empty or ".".
+        ValueError: If the name is empty, "." or "..".
     """
-    if name in {"", "."}:
+    if name in {"", ".", ".."}:
         raise ValueError(f"Resource name must identify a single resource, got name={name!r}")
 
 
