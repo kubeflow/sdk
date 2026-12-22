@@ -58,11 +58,13 @@ class TrialConfig:
         parallel_trials (`int`): Number of trials to run in parallel. Must be at least 1.
             Defaults to 1.
         max_failed_trials (`Optional[int]`): Maximum number of failed trials before stopping.
-            Must be at least 1 when set.
+            Must be at least 0 when set; 0 is valid (Katib's webhook only
+            rejects negative values) and means stop on the first failure.
 
     Raises:
         TypeError: If a trial count is not an integer.
-        ValueError: If a trial count is less than 1.
+        ValueError: If num_trials/parallel_trials is less than 1, or
+            max_failed_trials is negative.
     """
 
     num_trials: int = 10
@@ -76,8 +78,11 @@ class TrialConfig:
                 continue
             if isinstance(value, bool) or not isinstance(value, int):
                 raise TypeError(f"{field_name} must be an integer, got {type(value).__name__}")
-            if value < 1:
-                raise ValueError(f"{field_name} must be at least 1, got {value}")
+            minimum = 0 if field_name == "max_failed_trials" else 1
+            if value < minimum:
+                raise ValueError(
+                    f"{field_name} must be at least {minimum}, got {value}"
+                )
 
 
 @dataclass

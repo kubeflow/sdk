@@ -56,10 +56,9 @@ from kubeflow.test.common import FAILED, SUCCESS, TestCase
             expected_error=ValueError,
         ),
         TestCase(
-            name="zero max_failed_trials raises ValueError",
-            expected_status=FAILED,
+            name="zero max_failed_trials is valid",
+            expected_status=SUCCESS,
             config={"max_failed_trials": 0},
-            expected_error=ValueError,
         ),
         TestCase(
             name="negative max_failed_trials raises ValueError",
