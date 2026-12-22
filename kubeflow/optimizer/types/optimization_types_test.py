@@ -92,7 +92,7 @@ from kubeflow.test.common import FAILED, SUCCESS, TestCase
         ),
     ],
 )
-def test_trial_config(test_case):
+def test_trial_config(test_case: TestCase):
     """Test TrialConfig validation of trial counts."""
     print("Executing test:", test_case.name)
 
@@ -100,6 +100,10 @@ def test_trial_config(test_case):
         trial_config = TrialConfig(**test_case.config)
         for field_name, value in test_case.config.items():
             assert getattr(trial_config, field_name) == value
+        if not test_case.config:
+            assert trial_config.num_trials == 10
+            assert trial_config.parallel_trials == 1
+            assert trial_config.max_failed_trials is None
     else:
         with pytest.raises(test_case.expected_error):
             TrialConfig(**test_case.config)

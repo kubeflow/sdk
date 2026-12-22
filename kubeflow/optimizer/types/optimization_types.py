@@ -80,9 +80,7 @@ class TrialConfig:
                 raise TypeError(f"{field_name} must be an integer, got {type(value).__name__}")
             minimum = 0 if field_name == "max_failed_trials" else 1
             if value < minimum:
-                raise ValueError(
-                    f"{field_name} must be at least {minimum}, got {value}"
-                )
+                raise ValueError(f"{field_name} must be at least {minimum}, got {value}")
 
 
 @dataclass
