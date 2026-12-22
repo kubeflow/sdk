@@ -207,6 +207,7 @@ def test_get_training_script_code(test_case: TestCase):
         ):
             container_utils.get_training_script_code(trainer)
 
+
 @pytest.mark.parametrize("job_name", ["../escape", "/tmp/escape", "", "."])
 def test_create_workdir_rejects_path_traversal(tmp_path, monkeypatch, job_name):
     monkeypatch.setenv("HOME", str(tmp_path))
@@ -215,20 +216,11 @@ def test_create_workdir_rejects_path_traversal(tmp_path, monkeypatch, job_name):
     assert not (tmp_path / "escape").exists()
 
 
+
 def test_create_workdir_creates_directory_under_home(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
     workdir = container_utils.create_workdir("my-job")
     expected = tmp_path / ".kubeflow" / "trainer" / "containers" / "my-job"
     assert workdir == str(expected.resolve())
     assert expected.is_dir()
-
-
-
-
-
-
-
-
-
-
 
