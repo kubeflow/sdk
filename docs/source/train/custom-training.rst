@@ -153,8 +153,10 @@ the training script reports for the first time:
 
    job = client.get_job(job_name)
    if job.trainer_status:
-       print(f"Progress: {job.trainer_status.progress_percentage}%")
-       print(f"ETA:      {job.trainer_status.estimated_remaining_seconds}s")
+       if job.trainer_status.progress_percentage is not None:
+           print(f"Progress: {job.trainer_status.progress_percentage}%")
+       if job.trainer_status.estimated_remaining_seconds is not None:
+           print(f"ETA:      {job.trainer_status.estimated_remaining_seconds}s")
        for metric in job.trainer_status.metrics:
            print(f"{metric.name}: {metric.value}")
 
