@@ -1158,7 +1158,7 @@ def test_get_runtime(kubernetes_backend, test_case):
         ),
     ],
 )
-def test_list_runtimes(kubernetes_backend, test_case, caplog):
+def test_list_runtimes(kubernetes_backend, test_case, caplog: pytest.LogCaptureFixture):
     """Test KubernetesBackend.list_runtimes with both success and error scenarios."""
     print("Executing test:", test_case.name)
 

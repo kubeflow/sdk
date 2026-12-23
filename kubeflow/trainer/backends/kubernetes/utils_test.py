@@ -59,8 +59,10 @@ def sample_train_func_kwargs(a: int, b: str, c: float) -> str:
 def _build_replicated_job(
     trainer: bool = True,
     pod_template: bool = True,
+    limits: dict[str, str] | None = None,
 ) -> models.JobsetV1alpha2ReplicatedJob:
     """Build a ReplicatedJob with one GPU per node and, optionally, the trainer container."""
+    limits = limits or {constants.GPU_LABEL: "1"}
     return models.JobsetV1alpha2ReplicatedJob(
         name=constants.NODE,
         template=models.IoK8sApiBatchV1JobTemplateSpec(
@@ -77,9 +79,10 @@ def _build_replicated_job(
                                     image="example.com/image",
                                     resources=models.IoK8sApiCoreV1ResourceRequirements(
                                         limits={
-                                            constants.GPU_LABEL: (
-                                                models.IoK8sApimachineryPkgApiResourceQuantity("1")
+                                            name: models.IoK8sApimachineryPkgApiResourceQuantity(
+                                                value
                                             )
+                                            for name, value in limits.items()
                                         }
                                     ),
                                 )
@@ -149,7 +152,7 @@ def _build_training_runtime(
         ),
     ],
 )
-def test_get_runtime_trainer(test_case: TestCase):
+def test_get_runtime_trainer(test_case: TestCase) -> None:
     print("Executing test:", test_case.name)
     trainer = utils.get_runtime_trainer(
         framework="torch",
@@ -217,9 +220,22 @@ def test_get_runtime_trainer(test_case: TestCase):
                 "trainer.kubeflow.org/trainjob-ancestor-step)"
             ),
         ),
+        TestCase(
+            name="runtime with unsupported trainer resource limits is invalid",
+            expected_status=FAILED,
+            config={
+                "runtime": _build_training_runtime(
+                    replicated_jobs=[_build_replicated_job(limits={"memory": "1Gi"})]
+                )
+            },
+            expected_output=(
+                "TrainingRuntime test-runtime is invalid: "
+                "can't get the device type from trainer container limits ['memory']"
+            ),
+        ),
     ],
 )
-def test_validate_runtime_cr(test_case: TestCase):
+def test_validate_runtime_cr(test_case: TestCase) -> None:
     print("Executing test:", test_case.name)
     try:
         utils.validate_runtime_cr(test_case.config["runtime"])

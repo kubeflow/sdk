@@ -147,6 +147,15 @@ def validate_runtime_cr(
             f"image in a ReplicatedJob labeled {constants.TRAINJOB_ANCESTOR_LABEL})"
         )
 
+    resources = trainer_container.resources
+    try:
+        get_container_devices(resources)
+    except Exception as e:
+        limits = sorted(resources.limits or {}) if resources else []
+        raise ValueError(
+            f"{invalid}: can't get the device type from trainer container limits {limits}"
+        ) from e
+
 
 def get_runtime_trainer(
     framework: str,
