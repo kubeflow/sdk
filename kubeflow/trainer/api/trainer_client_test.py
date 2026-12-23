@@ -88,7 +88,7 @@ def test_backend_selection(test_case):
         ),
     ],
 )
-def test_suspend_and_resume_job(test_case):
+def test_suspend_and_resume_job(test_case: TestCase) -> None:
     """Test TrainerClient.suspend_job and resume_job call the matching backend method."""
     client = TrainerClient(backend_config=LocalProcessBackendConfig())
     client.backend = Mock()

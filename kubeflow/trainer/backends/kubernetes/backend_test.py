@@ -25,6 +25,7 @@ import logging
 import multiprocessing
 import random
 import string
+from typing import Any
 from unittest.mock import Mock, patch
 import uuid
 
@@ -32,6 +33,7 @@ from kubeflow_trainer_api import models
 from kubernetes import client
 import pytest
 
+import kubeflow.common.constants as common_constants
 from kubeflow.common.types import KubernetesBackendConfig
 from kubeflow.test.common import (
     DEFAULT_NAMESPACE,
@@ -101,7 +103,9 @@ def kubernetes_backend(request):
             "kubernetes.client.CustomObjectsApi",
             return_value=Mock(
                 create_namespaced_custom_object=Mock(side_effect=conditional_error_handler),
-                patch_namespaced_custom_object=Mock(side_effect=conditional_error_handler),
+                patch_namespaced_custom_object=Mock(
+                    side_effect=patch_namespaced_custom_object_response
+                ),
                 delete_namespaced_custom_object=Mock(side_effect=conditional_error_handler),
                 get_namespaced_custom_object=Mock(
                     side_effect=get_namespaced_custom_object_response
@@ -136,8 +140,17 @@ def conditional_error_handler(*args, **kwargs):
         raise multiprocessing.TimeoutError()
     elif args[2] == RUNTIME:
         raise RuntimeError()
-    elif len(args) > 4 and args[4] == NOT_FOUND:
-        raise client.ApiException(status=404)
+
+
+def patch_namespaced_custom_object_response(*args, **kwargs):
+    """Return a mock thread for a TrainJob patch that raises simulated errors on get()."""
+    if args[2] in (TIMEOUT, RUNTIME):
+        return make_error_thread(args[2])
+    if args[4] == NOT_FOUND:
+        return make_error_thread(client.ApiException(status=404))
+    mock_thread = Mock()
+    mock_thread.get.return_value = {}
+    return mock_thread
 
 
 def list_namespaced_pod_response(*args, **kwargs):
@@ -378,6 +391,7 @@ def get_train_job(
     runtime_patches: list[models.TrainerV1alpha1RuntimePatch] | None = None,
     runtime_kind: types.RuntimeKind = types.RuntimeKind.TRAINING_RUNTIME,
     active_deadline_seconds: int | None = None,
+    *,
     suspend: bool | None = None,
 ) -> models.TrainerV1alpha1TrainJob:
     """
@@ -1759,7 +1773,9 @@ def test_get_job(kubernetes_backend, test_case):
         ),
     ],
 )
-def test_get_job_status_from_conditions(kubernetes_backend, test_case):
+def test_get_job_status_from_conditions(
+    kubernetes_backend: KubernetesBackend, test_case: TestCase
+) -> None:
     """Test KubernetesBackend.get_job maps TrainJob conditions to the TrainJob status."""
     print("Executing test:", test_case.name)
     train_job = create_train_job(train_job_name=BASIC_TRAIN_JOB_NAME)
@@ -1767,7 +1783,7 @@ def test_get_job_status_from_conditions(kubernetes_backend, test_case):
         conditions=test_case.config["conditions"]
     )
 
-    def get_trainjob_response(*args, **kwargs):
+    def get_trainjob_response(*args: Any, **kwargs: Any) -> Mock:
         if args[3] != TRAIN_JOBS:
             return get_namespaced_custom_object_response(*args, **kwargs)
         mock_thread = Mock()
@@ -2064,9 +2080,17 @@ def test_delete_job(kubernetes_backend, test_case):
         ),
     ],
 )
-def test_suspend_and_resume_job(kubernetes_backend, test_case):
+def test_suspend_and_resume_job(kubernetes_backend: KubernetesBackend, test_case: TestCase) -> None:
     """Test KubernetesBackend.suspend_job and resume_job patch the TrainJob spec."""
     print("Executing test:", test_case.name)
+    patch_threads = []
+
+    def record_patch_thread(*args: Any, **kwargs: Any) -> Mock:
+        thread = patch_namespaced_custom_object_response(*args, **kwargs)
+        patch_threads.append(thread)
+        return thread
+
+    kubernetes_backend.custom_api.patch_namespaced_custom_object.side_effect = record_patch_thread
     try:
         namespace = test_case.config.get("namespace", DEFAULT_NAMESPACE)
         kubernetes_backend.namespace = namespace
@@ -2080,7 +2104,10 @@ def test_suspend_and_resume_job(kubernetes_backend, test_case):
             constants.TRAINJOB_PLURAL,
             test_case.config["name"],
             test_case.expected_output,
+            async_req=True,
         )
+        # The request must be bounded by a finite deadline, like get_job().
+        patch_threads[0].get.assert_called_once_with(common_constants.DEFAULT_TIMEOUT)
 
     except Exception as e:
         assert type(e) is test_case.expected_error

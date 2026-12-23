@@ -555,6 +555,7 @@ class KubernetesBackend(RuntimeBackend):
         """Set .spec.suspend with a merge patch, like `kubectl patch trainjob --type=merge`.
 
         The Trainer controller reacts to it by suspending or resuming the TrainJob's JobSet.
+        Like get_job(), the request is bounded by the default timeout.
         """
         action = "suspend" if suspend else "resume"
         try:
@@ -565,7 +566,8 @@ class KubernetesBackend(RuntimeBackend):
                 constants.TRAINJOB_PLURAL,
                 name,
                 {"spec": {"suspend": suspend}},
-            )
+                async_req=True,
+            ).get(common_constants.DEFAULT_TIMEOUT)
         except multiprocessing.TimeoutError as e:
             raise TimeoutError(
                 f"Timeout to {action} {constants.TRAINJOB_KIND}: {self.namespace}/{name}"
@@ -838,6 +840,7 @@ class KubernetesBackend(RuntimeBackend):
         trainer_overrides: dict[str, Any] | None = None,
         runtime_patches: list[dict[str, Any]] | None = None,
         active_deadline_seconds: int | None = None,
+        *,
         suspend: bool | None = None,
     ) -> models.TrainerV1alpha1TrainJobSpec:
         """Get TrainJob spec from the given parameters."""
