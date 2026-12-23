@@ -400,12 +400,18 @@ cross-machine content hash.
   directory inside the root is walked. A symlink that resolves *outside* the root raises
   `UnsafePathError` with the link's path, and so does a symlink cycle. Dangling links are skipped with a
   warning.
+- The selection rules apply to a link's resolved target as well as to the link's own path. A link such as
+  `config.txt -> .env` is therefore skipped like `.env` itself, unless the target is explicitly included.
+  Without this, a link would let excluded or secret bytes into the snapshot under an innocent name.
 - Any path that would contain `..` or be absolute after normalisation raises `UnsafePathError`.
 - Devices, FIFOs and sockets are skipped with a debug log.
 
 **Size.** The compressed size is checked against `max_size_bytes` (default: the store's limit) before any
 API call. `WorkspaceTooLargeError` reports the size, the limit, the five largest files, and the fixes: add
-them to `.kfignore` or `exclude`, or use a store without this limit.
+them to `.kfignore` or `exclude`, or use a store without this limit. `pack()` also enforces the limits that
+the restore applies (expanded size and member count, see [Security](#security-considerations)). A tiny
+archive of highly compressible files therefore fails at submission, not later in the pod: whatever packs
+also restores.
 
 `pack()` is public, so users can inspect a snapshot (`snapshot.files`, `snapshot.size_bytes`) before they
 submit anything.
@@ -502,17 +508,30 @@ binaryData:
 
 Each step has a defined failure behaviour:
 
-- If **TrainJob creation fails**, the backend calls `delete(ref)` (best effort) and re-raises the original
-  error.
+- **Cleanup only deletes what this call created.** If the ConfigMap was reused after a 409 (below), no
+  failure path in this call deletes it.
+- If **TrainJob creation fails definitively** (a 4xx such as 409, 422 or 403), the backend calls
+  `delete(ref)` (best effort) and re-raises the original error.
+- If **the outcome is ambiguous** (a timeout, a 5xx or a dropped connection), the request may still have
+  created the TrainJob. Before cleaning up, the backend reads the TrainJob by name. If it exists and its
+  `workspace-sha256` annotation matches, the job is treated as created: the ConfigMap is kept and adopted.
+  Otherwise the ConfigMap is deleted and the original error re-raised.
+- **Any other failure after `upload()` and before creation** (for example while building the spec) also
+  deletes the ConfigMap. The backend also does every check that can fail without the cluster (option
+  validation, reserved names, runtime type) *before* `upload()`, so these failures don't create anything.
 - If the **ownerReference patch fails**, the job is already running. `attach_owner()` therefore never
-  raises: it logs a warning with a `kubectl delete configmap` hint, and `train()` returns normally. `delete_job()` additionally deletes ConfigMaps matching
+  raises: it logs a warning with a `kubectl delete configmap` hint, and `train()` returns normally.
+  `delete_job()` additionally deletes ConfigMaps matching
   `trainer.kubeflow.org/trainjob-name=<name>,app.kubernetes.io/managed-by=kubeflow-sdk`, so the snapshot is
   still cleaned up.
 - If **the SDK process dies between steps 1 and 3**, the ConfigMap is orphaned but labelled. The docs give a
-  one-line sweep (`kubectl delete cm -l app.kubernetes.io/managed-by=kubeflow-sdk,trainer.kubeflow.org/trainjob-name`
-  filtered to names with no TrainJob).
-- **409 AlreadyExists** (a reused `Name`): if the existing ConfigMap has the same sha256 annotation and no
-  owner, it is reused. Otherwise `WorkspaceError` explains the name collision.
+  sweep. It lists ConfigMaps labelled `app.kubernetes.io/managed-by=kubeflow-sdk` that have no
+  ownerReference, whose TrainJob doesn't exist, and that are older than a grace period (10 minutes). The age
+  check keeps the sweep from deleting a snapshot whose submission is still in flight.
+- **409 AlreadyExists** (a reused `Name`, or a retry): if the existing ConfigMap has the same sha256
+  annotation and no owner, it is reused. Otherwise `WorkspaceError` explains the name collision. Two
+  concurrent submissions with the same name and content can then share one ConfigMap. Only one of them can
+  create the TrainJob, and the loser never deletes the ConfigMap, because it didn't create it.
 - **403 Forbidden**: `WorkspaceError` names the missing verb and resource, for example
   `cannot create configmaps in namespace "team-a"`, and suggests another store.
 
@@ -531,28 +550,40 @@ function code ([`utils.py:403-405`][sdk-format]), so it needs no brace escaping.
 ```bash
 export KUBEFLOW_WORKSPACE_DIR="${KUBEFLOW_WORKSPACE_DIR:-/workspace/code}"
 if command -v python3 >/dev/null 2>&1; then KF_PY=python3; else KF_PY=python; fi
-"$KF_PY" -I -c 'import hashlib, os, sys, tarfile, tempfile
-src, dst, want = sys.argv[1:4]
-# 1. idempotency: skip if dst/.kubeflow-workspace-sha256 == want
-# 2. verify sha256(src) == want, else exit 1 with expected/actual
-# 3. extract into tempfile.mkdtemp(dir=dirname(dst)), validating every member
-#    (regular files only, no absolute paths, no "..", stays under the temp root;
-#    uses filter="data" when the interpreter supports it)
-# 4. write the marker, os.rename(tmp, dst); if dst appeared concurrently,
-#    accept it only if its marker == want
-# 5. print "kubeflow-workspace: sha256=<sha256> files=42 -> <dst>"' \
+"$KF_PY" -I -c '<restore program>' \
   "/workspace/.snapshot/workspace.tar.gz" "$KUBEFLOW_WORKSPACE_DIR" "9f2c41…" || exit 1
 cd "$KUBEFLOW_WORKSPACE_DIR" || exit 1
 export PYTHONPATH="$KUBEFLOW_WORKSPACE_DIR${PYTHONPATH:+:$PYTHONPATH}"
 ```
 
+The restore program is a stdlib-only Python program that takes the archive path, the target directory
+`dst` and the expected sha256, and does the following:
+
+1. Verify that the archive's sha256 equals the expected one. Otherwise exit 1, printing the expected and
+   actual digests.
+2. Take an exclusive lock on `<dst>.kubeflow-lock`, so ranks in one pod restore one at a time. The marker
+   and the lock live *next to* `dst`, never inside it, so a project file can never collide with them.
+3. If the marker `<dst>.kubeflow-sha256` equals the expected sha256, this snapshot was already restored
+   there, by another rank or before a container restart. Re-establish integrity: compare each archived
+   file with the copy on disk and atomically replace (`os.replace`) any that differ. Files the job created
+   are left alone, so checkpoints written into the working directory survive a restart.
+4. Otherwise, if `dst` is missing or empty, extract into `tempfile.mkdtemp(dir=dirname(dst))`, validating
+   every member: regular files only, no absolute paths, no `..`, and everything stays under the temporary
+   root. Enforce the expansion and member-count caps, rename the result into place, then write the marker.
+5. Otherwise `dst` holds something else, for example another job's snapshot on a shared volume. Restore
+   into the digest-scoped sibling `<dst>-<sha12>` in the same way and leave `dst` untouched. The program
+   reports the directory it used, and the snippet exports it as `KUBEFLOW_WORKSPACE_DIR` before the `cd`.
+6. Print `kubeflow-workspace: sha256=<sha256> files=<n> -> <dir>`.
+
 Key properties:
 
-- **Self-contained.** The sha256, the source path and the default target are rendered in as literals. The
-  bootstrap doesn't depend on pod environment variables, which matters for MPI ([below](#mpi-runtimes)) and
-  because runtime patches cannot set env on the `node` container
-  ([`trainjob_types.go:531-534`][tr-containerpatch]). `KUBEFLOW_WORKSPACE_DIR` can still be overridden through
-  `CustomTrainer(env=...)` when an image's `/workspace` isn't writable.
+- **Self-contained.** The sha256, the source path and the target directory are rendered in as literals.
+  The bootstrap doesn't depend on pod environment variables, which matters for MPI ([below](#mpi-runtimes))
+  and because runtime patches cannot set env on the `node` container
+  ([`trainjob_types.go:531-534`][tr-containerpatch]). The target is resolved **at submission time**:
+  `KUBEFLOW_WORKSPACE_DIR` from `CustomTrainer(env=...)` if the user set it (for images whose `/workspace`
+  isn't writable), otherwise the runtime's default. That value is rendered as the literal, so the override
+  also reaches MPI ranks, which never see the container environment.
 - **Stdlib only.** It needs `bash` and a Python 3.8+ interpreter (`python3`, falling back to `python`),
   which every `CustomTrainer` runtime already requires ([`DEFAULT_COMMAND`][sdk-default-cmd]), and nothing
   else: no `pip`, `curl` or `tar` binaries. The interpreter runs in isolated mode (`-I`), so nothing in the
@@ -562,9 +593,12 @@ Key properties:
 - **Trust nothing.** The extractor re-validates every member even though the SDK built the archive. The
   ConfigMap could have been deleted and re-created by anyone with those permissions in the namespace, and
   verifying the sha256 first closes that gap as well.
-- **Atomic and idempotent.** Extraction goes to a temporary sibling directory, which is renamed into place,
-  with a marker file. That makes it safe when several processes in one pod race (MPI ranks), on container
-  restarts, and on shared RWX volumes mounted at `/workspace`.
+- **Atomic and idempotent.** A fresh restore goes to a temporary sibling directory that is renamed into
+  place. A repeated restore re-verifies archived files against the archive. Restores are serialized by a
+  lock, and a target that holds something else is never overwritten. That makes the restore safe when
+  several processes in one pod race (MPI ranks), on container restarts, and on shared RWX volumes mounted
+  at `/workspace`. The sha256 identifies the code a job *started* from. Files the job writes itself are its
+  own state, not part of the snapshot.
 - **Entry script outside the tree.** When a workspace is attached, the generated entry script (today
   `"{func_file}"` in the working directory) is written to a sibling path such as `/workspace/.entrypoint/`.
   That way it can never overwrite a user module of the same name, for example a function defined in
@@ -572,13 +606,17 @@ Key properties:
 
 ```mermaid
 flowchart TD
-    A[container starts: bash -c] --> B{marker == sha256?}
-    B -- yes --> F[cd + PYTHONPATH]
-    B -- no --> C{sha256 of archive == expected?}
+    A[container starts: bash -c] --> C{sha256 of archive == expected?}
     C -- no --> X[exit 1: snapshot corrupted or replaced]
-    C -- yes --> D[extract to temp dir, validate each member]
-    D --> E[write marker, rename into place]
-    E --> F
+    C -- yes --> L[lock target]
+    L --> B{marker next to target == sha256?}
+    B -- yes --> V[re-verify archived files, replace any that differ]
+    B -- no --> T{target missing or empty?}
+    T -- yes --> D[extract to temp dir, validate each member, rename into place, write marker]
+    T -- no --> S[use target-sha12 instead]
+    S --> D
+    V --> F[cd + PYTHONPATH]
+    D --> F
     F --> G[existing command: pip install, write entry script, python / torchrun]
 ```
 
@@ -587,7 +625,10 @@ flowchart TD
 In `KubernetesBackend.train()` ([`backend.py:295-377`][sdk-train]), once the options are applied and the name
 is chosen, and only if a `Workspace` option is present:
 
-1. `snapshot = pack(...)`, then `ref = store.upload(snapshot, job_name=..., namespace=...)`.
+1. Everything that can fail without the cluster is validated first: trainer and runtime type, reserved
+   volume name and mount path against a user `RuntimePatch`, and the resolved extraction directory. These
+   errors therefore never leave a ConfigMap behind. Then `snapshot = pack(...)` and
+   `ref = store.upload(snapshot, job_name=..., namespace=...)`.
 2. `volumes, mounts, env = store.pod_spec(ref)` is **merged into the SDK-managed runtime patch**. This is
    required: `spec.runtimePatches` is a list-map keyed by `manager` ([`trainjob_types.go:119-125`][tr-patches]),
    and the SDK's [`RuntimePatch`][sdk-runtimepatch] option always uses
@@ -650,8 +691,9 @@ rank, over SSH**. As a result:
 
 - The ConfigMap is mounted on both the `launcher` and `node` ReplicatedJobs. The launcher is a rank when
   `runLauncherAsNode: true`.
-- The bootstrap runs in every rank. Ranks on the same pod race, which the atomic rename handles. SSH
-  sessions don't inherit the container environment, which the rendered literals handle.
+- The bootstrap runs in every rank. Ranks on the same pod race, which the lock and the atomic rename handle.
+  SSH sessions don't inherit the container environment, which the rendered literals handle. This includes a
+  user override of `KUBEFLOW_WORKSPACE_DIR`, which the SDK reads from `CustomTrainer.env` at submission.
 - Training runs as uid 1000, so `/workspace` may not be writable. For MPI the default extraction directory is
   `$DEFAULT_MPI_USER_HOME/workspace` (`/home/mpiuser/workspace`). This follows the existing relocation of
   `func_file` for MPI ([`utils.py:382-388`][sdk-mpi-home]).
@@ -681,7 +723,12 @@ The local backends need no store: the archive is already on the same machine. Th
   becomes `/workspace/code` and `PYTHONPATH` includes it.
 - **LocalProcessBackend.** The archive is unpacked into `<job temp dir>/code`, created next to the job's
   [`mkdtemp`][sdk-local-tmp] directory. `LocalJob(execution_dir=...)` points there, and `PYTHONPATH` is set
-  for the subprocess.
+  for the subprocess. One prerequisite: today `LocalJob.run()` switches the *process-wide* working directory
+  with `os.chdir()` on a background thread and restores it only when the job ends
+  ([`job.py:70-130`][sdk-localjob]). While one job runs, `Workspace(path=".")` for the next submission would
+  then resolve against the first job's temporary directory. Phase 1 changes `LocalJob` to pass
+  `cwd=execution_dir` to `subprocess.Popen` instead, and `Workspace` resolves `path` to an absolute path
+  when the option is created.
 - `get_job_workspace()` returns the archive kept with the local job record.
 
 Running the snapshot rather than the live directory is deliberate, even locally. Ignore rules are exercised
@@ -742,14 +789,18 @@ Splitting one archive across several ConfigMaps was considered and rejected
 | `Workspace` with `BuiltinTrainer`, or with `CustomTrainerContainer` but no `TrainerCommand` | option | `ValueError` |
 | Volume name or mount path conflicts with a user `RuntimePatch` | `train()` | `ValueError` |
 | 403 creating the ConfigMap | `upload()` | `WorkspaceError` naming the verb, resource and namespace |
-| 409 ConfigMap already exists | `upload()` | Reuse if the sha matches and it has no owner, otherwise `WorkspaceError` |
-| TrainJob creation fails | `train()` | ConfigMap deleted (best effort), original error re-raised |
+| 409 ConfigMap already exists | `upload()` | Reuse if the sha matches and it has no owner (never deleted by this call), otherwise `WorkspaceError` |
+| TrainJob creation fails with a 4xx | `train()` | ConfigMap deleted if this call created it, original error re-raised |
+| TrainJob creation outcome ambiguous (timeout, 5xx) | `train()` | Read the TrainJob back; keep and adopt the ConfigMap if it exists with the same sha256, otherwise delete it |
 | ownerReference patch fails | `train()` | Warning; job proceeds; `delete_job()` cleans up by label |
-| SDK killed mid-submission | — | Orphan ConfigMap, labelled; documented sweep |
+| SDK killed mid-submission | — | Orphan ConfigMap, labelled; documented sweep with a grace period |
+| Symlink to an excluded or secret file | `pack()` | Skipped like its target |
+| Archive that would exceed the restore's expansion or member caps | `pack()` | `WorkspaceTooLargeError` before any API call |
 | ConfigMap deleted before pods start | kubelet | `FailedMount` events; visible through `get_job_events()` |
 | sha256 mismatch in the pod | bootstrap | Exit 1 with expected and actual digests; the runtime's failure policy applies |
 | Extraction directory not writable | bootstrap | Exit 1 naming the directory and `KUBEFLOW_WORKSPACE_DIR` |
-| Container restart, or several ranks per pod | bootstrap | Marker matches, extraction skipped |
+| Container restart, or several ranks per pod | bootstrap | Serialized by the lock; marker matches; archived files re-verified and repaired; job-created files kept |
+| Target holds a different snapshot (shared volume) | bootstrap | Restores into `<dir>-<sha12>`; the existing directory is untouched |
 
 ### Compatibility
 
@@ -798,18 +849,23 @@ Splitting one archive across several ConfigMaps was considered and rejected
 - *Packager.* The same tree gives the same sha256 across runs and across mtime, owner and permission changes.
   It also covers ignore-rule precedence (built-ins, `.gitignore`, `.kfignore`, `exclude`, `include`),
   secret-pattern excludes and the explicit-include warning, symlinks inside the root (dereferenced) and
-  outside (rejected), cycles, `..` paths, special files, and the size limit with its error message.
+  outside (rejected), links to excluded or secret targets (skipped), cycles, `..` paths, special files, the
+  size limit with its error message, and highly compressible inputs that exceed the restore caps.
 - *Unpack and bootstrap.* The rendered bootstrap is **executed** in a subprocess against temporary archives:
   the happy path, sha mismatch, a malicious archive (`../`, absolute path, symlink member, oversized), N
-  concurrent processes racing on the same target, re-run with a matching marker, and a non-writable target.
+  concurrent processes racing on the same target, re-run with a matching marker after an archived file was
+  modified (it is repaired, and job-created files are kept), a project file named like the marker, a target
+  that holds a different snapshot, and a non-writable target.
   Tests assert that the snippet contains no single quotes inside the program and no `$(`.
 - *ConfigMapStore* against a mocked `CoreV1Api`: the object body (immutable, labels, annotation,
   `binaryData`), the `pod_spec()` output, the ownerReference patch, and the mapping of 403, 409 and 422 to
   errors.
 - *Kubernetes backend.* The `train()` spec diff for PlainML, Torch and MPI runtimes: the command prefix,
-  the runtime patch, a merge with a user `RuntimePatch`, reserved-name conflicts, the annotations, cleanup
-  when TrainJob creation fails, a byte-identical spec without `Workspace`, `get_job().workspace` parsing,
-  and `delete_job()` label cleanup.
+  the runtime patch, a merge with a user `RuntimePatch`, reserved-name conflicts raised before any upload,
+  the annotations, cleanup when TrainJob creation fails (only for a ConfigMap this call created),
+  read-back on an ambiguous failure, a `KUBEFLOW_WORKSPACE_DIR` override rendered into the MPI bootstrap, a
+  byte-identical spec without `Workspace`, `get_job().workspace` parsing, and `delete_job()` label cleanup.
+- *LocalProcess.* Two overlapping jobs with `Workspace(path=".")` each snapshot the caller's directory.
 
 **E2E on kind**, alongside the existing `test/e2e` jobs:
 
@@ -985,6 +1041,7 @@ conflicts with reproducibility. rclone remains a candidate transport inside an o
 [sdk-runtimepatch]: https://github.com/kubeflow/sdk/blob/170a93601b376cf6ba9d56492e069673de45b4f1/kubeflow/trainer/options/kubernetes.py#L279-L326
 [sdk-container-heredoc]: https://github.com/kubeflow/sdk/blob/170a93601b376cf6ba9d56492e069673de45b4f1/kubeflow/trainer/backends/container/backend.py#L394-L400
 [sdk-container-mount]: https://github.com/kubeflow/sdk/blob/170a93601b376cf6ba9d56492e069673de45b4f1/kubeflow/trainer/backends/container/backend.py#L419-L436
+[sdk-localjob]: https://github.com/kubeflow/sdk/blob/170a93601b376cf6ba9d56492e069673de45b4f1/kubeflow/trainer/backends/localprocess/job.py#L70-L130
 [sdk-local-tmp]: https://github.com/kubeflow/sdk/blob/170a93601b376cf6ba9d56492e069673de45b4f1/kubeflow/trainer/backends/localprocess/backend.py#L106-L108
 [tr-patches]: https://github.com/kubeflow/trainer/blob/64f780eea3fea866effa4c1fecb3bf17e40a9008/pkg/apis/trainer/v1alpha1/trainjob_types.go#L119-L125
 [tr-containerpatch]: https://github.com/kubeflow/trainer/blob/64f780eea3fea866effa4c1fecb3bf17e40a9008/pkg/apis/trainer/v1alpha1/trainjob_types.go#L531-L546
