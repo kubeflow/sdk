@@ -17,7 +17,6 @@ import logging
 import random
 import string
 import tempfile
-import time
 import uuid
 
 from kubeflow.trainer.backends.base import RuntimeBackend
@@ -236,27 +235,16 @@ class LocalProcessBackend(RuntimeBackend):
         if _job is None:
             raise ValueError(f"No TrainJob with name {name}")
 
-        end = time.monotonic() + timeout
-        while True:
-            # Get current job status
-            trainjob = self.get_job(name)
+        from kubeflow.common.utils import poll_until_status
 
-            # Invoke callbacks if provided
-            if callbacks:
-                for callback in callbacks:
-                    callback(trainjob)
-
-            # Return if job has reached desired status
-            if trainjob.status in status:
-                return trainjob
-
-            remaining = end - time.monotonic()
-            if remaining <= 0:
-                break
-            time.sleep(min(polling_interval, remaining))
-
-        # Timeout reached
-        raise TimeoutError(f"Timeout waiting for TrainJob {name} to reach status: {status}")
+        return poll_until_status(
+            get_job=lambda: self.get_job(name),
+            status_matches=lambda trainjob: trainjob.status in status,
+            timeout=timeout,
+            polling_interval=polling_interval,
+            timeout_error=f"Timeout waiting for TrainJob {name} to reach status: {status}",
+            callbacks=callbacks,
+        )
 
     def delete_job(self, name: str):
         # find job first.
