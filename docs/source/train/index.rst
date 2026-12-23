@@ -103,6 +103,19 @@ Common Patterns
    for job in jobs:
        print(f"{job.name}: {job.status}")
 
+**Suspend and resume a job (Kubernetes backend):**
+
+.. code-block:: python
+
+   client.suspend_job(job_name)
+   client.wait_for_job_status(job_name, status={"Suspended"})
+
+   client.resume_job(job_name)
+
+Suspending a job stops its Pods but keeps the job, so training starts again from the
+beginning on resume unless your code loads a checkpoint. To submit a job that only starts
+when you resume it, pass ``options=[Suspend()]`` to ``client.train()``.
+
 **Delete a job:**
 
 .. code-block:: python

@@ -46,6 +46,10 @@ TRAINJOB_COMPLETE = "Complete"
 # The failed status of the TrainJob, defined when TrainJob CR has failed condition.
 TRAINJOB_FAILED = "Failed"
 
+# The suspended status of the TrainJob, defined when TrainJob CR has suspended condition.
+# Complete and Failed conditions take precedence over it.
+TRAINJOB_SUSPENDED = "Suspended"
+
 # The succeeded phase of the Pods.
 POD_SUCCEEDED = "Succeeded"
 

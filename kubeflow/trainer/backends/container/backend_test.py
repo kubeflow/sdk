@@ -1089,6 +1089,29 @@ def test_delete_job(container_backend, temp_workdir, test_case):
     "test_case",
     [
         TestCase(
+            name="suspend job is not supported",
+            expected_status=FAILED,
+            config={"method": "suspend_job"},
+            expected_error=NotImplementedError,
+        ),
+        TestCase(
+            name="resume job is not supported",
+            expected_status=FAILED,
+            config={"method": "resume_job"},
+            expected_error=NotImplementedError,
+        ),
+    ],
+)
+def test_suspend_and_resume_job_not_supported(container_backend, test_case):
+    """Test ContainerBackend rejects suspend_job and resume_job with a clear error."""
+    with pytest.raises(test_case.expected_error, match="ContainerBackend does not support"):
+        getattr(container_backend, test_case.config["method"])("test-job")
+
+
+@pytest.mark.parametrize(
+    "test_case",
+    [
+        TestCase(
             name="running container",
             expected_status=SUCCESS,
             config={
