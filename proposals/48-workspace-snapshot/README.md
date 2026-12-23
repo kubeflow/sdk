@@ -92,7 +92,7 @@ This works for a self-contained function and fails for almost every real project
 
 The same limit applies locally. The LocalProcess backend writes the function into a fresh
 [`tempfile.mkdtemp`][sdk-local-tmp] directory and runs it from there. The Container backend writes it to
-`/tmp/train.py` inside the container ([`container/backend.py:393-401`][sdk-container-heredoc]). Neither one sees
+`/tmp/train.py` inside the container ([`container/backend.py:394-400`][sdk-container-heredoc]). Neither one sees
 the user's sibling modules.
 
 The demand is long-standing:
@@ -128,12 +128,14 @@ my-project/
 ```python
 def train_fn():
     import torch
+
     # Copied from my_project/model.py, and kept in sync by hand.
-    class Net(torch.nn.Module):
-        ...
+    class Net(torch.nn.Module): ...
+
     # Copied from configs/base.yaml.
     cfg = {"lr": 3e-4, "batch_size": 64, "epochs": 10}
     ...
+
 
 client.train(trainer=CustomTrainer(func=train_fn, num_nodes=2))
 # If train_fn does `from my_project.model import Net` instead:
@@ -161,13 +163,13 @@ from train import train_fn
 client = TrainerClient()
 job = client.train(
     trainer=CustomTrainer(func=train_fn, num_nodes=2, packages_to_install=["pyyaml"]),
-    options=[Workspace(path=".")],          # .gitignore and .kfignore are honoured
+    options=[Workspace(path=".")],  # .gitignore and .kfignore are honoured
 )
 
 client.get_job(job).workspace
 # WorkspaceRef(store='configmap', sha256='9f2c41…', location='a1b2c3d4e5f-workspace', extra={})
 
-client.get_job_workspace(job, path="./restored")   # exactly the files that ran
+client.get_job_workspace(job, path="./restored")  # exactly the files that ran
 ```
 
 ### Goals
@@ -306,13 +308,13 @@ class Workspace:
     """
 
     path: str | os.PathLike = "."
-    include: list[str] | None = None    # glob patterns; default: everything not ignored
-    exclude: list[str] | None = None    # added to .gitignore + .kfignore rules
-    store: WorkspaceStore | None = None # default: ConfigMapStore() on Kubernetes; unused locally
-    max_size_bytes: int | None = None   # default: the store's limit
+    include: list[str] | None = None  # glob patterns; default: everything not ignored
+    exclude: list[str] | None = None  # added to .gitignore + .kfignore rules
+    store: WorkspaceStore | None = None  # default: ConfigMapStore() on Kubernetes; unused locally
+    max_size_bytes: int | None = None  # default: the store's limit
 ```
 
-Two client methods are added. Each backend implements them, and the client delegates to the backend in the
+One client method is added. Each backend implements it, and the client delegates to the backend in the
 usual way:
 
 ```python
@@ -347,16 +349,17 @@ kubeflow/trainer/workspace/
 ```python
 @dataclass
 class WorkspaceSnapshot:
-    sha256: str          # hex digest of `archive`
-    size_bytes: int      # len(archive)
-    files: list[str]     # sorted POSIX paths relative to the root
-    archive: bytes       # the tar.gz itself
+    sha256: str  # hex digest of `archive`
+    size_bytes: int  # len(archive)
+    files: list[str]  # sorted POSIX paths relative to the root
+    archive: bytes  # the tar.gz itself
+
 
 @dataclass
 class WorkspaceRef:
-    store: str           # "configmap", later "oci", "s3", ...
+    store: str  # "configmap", later "oci", "s3", ...
     sha256: str
-    location: str        # store-specific, e.g. the ConfigMap name or an OCI reference
+    location: str  # store-specific, e.g. the ConfigMap name or an OCI reference
     extra: dict[str, str] = field(default_factory=dict)
 ```
 
@@ -413,7 +416,7 @@ resolved path must stay under `dest`. It is used by the local backends and by `g
 
 ```python
 class WorkspaceStore(abc.ABC):
-    name: ClassVar[str]                      # recorded in the workspace-store annotation
+    name: ClassVar[str]  # recorded in the workspace-store annotation
 
     @abc.abstractmethod
     def upload(self, snapshot: WorkspaceSnapshot, *, job_name: str, namespace: str) -> WorkspaceRef:
@@ -424,7 +427,9 @@ class WorkspaceStore(abc.ABC):
         """(volumes, volume_mounts, env) a training pod needs to read the archive, as Kubernetes dicts."""
 
     @abc.abstractmethod
-    def attach_owner(self, ref: WorkspaceRef, *, owner_uid: str, owner_name: str, namespace: str) -> None:
+    def attach_owner(
+        self, ref: WorkspaceRef, *, owner_uid: str, owner_name: str, namespace: str
+    ) -> None:
         """Tie the stored object's lifetime to the TrainJob (no-op for stores without GC)."""
 
     @abc.abstractmethod
@@ -515,7 +520,7 @@ the Trainer controller nor the training pods need new permissions.
 
 `bootstrap.render(ref, mount_path, workdir)` returns a bash snippet that is **prepended** to the trainer
 command, in the same way as the `pip install` script. It is concatenated *after* `str.format` fills in the
-function code ([`utils.py:401-406`][sdk-prefix]), so it needs no brace escaping. Rendered, it looks like this
+function code ([`utils.py:403-405`][sdk-format]), so it needs no brace escaping. Rendered, it looks like this
 (abridged):
 
 ```bash
@@ -639,7 +644,7 @@ rank, over SSH**. As a result:
   sessions don't inherit the container environment, which the rendered literals handle.
 - Training runs as uid 1000, so `/workspace` may not be writable. For MPI the default extraction directory is
   `$DEFAULT_MPI_USER_HOME/workspace` (`/home/mpiuser/workspace`). This follows the existing relocation of
-  `func_file` for MPI ([`utils.py:382-389`][sdk-mpi-home]).
+  `func_file` for MPI ([`utils.py:382-388`][sdk-mpi-home]).
 
 ### `CustomTrainerContainer`
 
@@ -954,17 +959,18 @@ conflicts with reproducibility. rclone remains a candidate transport inside an o
 <!-- Code references are pinned to the commits this KEP was written against. -->
 [sdk-cmd]: https://github.com/kubeflow/sdk/blob/170a93601b376cf6ba9d56492e069673de45b4f1/kubeflow/trainer/backends/kubernetes/utils.py#L341-L410
 [sdk-todo]: https://github.com/kubeflow/sdk/blob/170a93601b376cf6ba9d56492e069673de45b4f1/kubeflow/trainer/backends/kubernetes/utils.py#L369
-[sdk-mpi-home]: https://github.com/kubeflow/sdk/blob/170a93601b376cf6ba9d56492e069673de45b4f1/kubeflow/trainer/backends/kubernetes/utils.py#L382-L389
+[sdk-mpi-home]: https://github.com/kubeflow/sdk/blob/170a93601b376cf6ba9d56492e069673de45b4f1/kubeflow/trainer/backends/kubernetes/utils.py#L382-L388
 [sdk-prefix]: https://github.com/kubeflow/sdk/blob/170a93601b376cf6ba9d56492e069673de45b4f1/kubeflow/trainer/backends/kubernetes/utils.py#L392-L406
+[sdk-format]: https://github.com/kubeflow/sdk/blob/170a93601b376cf6ba9d56492e069673de45b4f1/kubeflow/trainer/backends/kubernetes/utils.py#L403-L405
 [sdk-exec]: https://github.com/kubeflow/sdk/blob/170a93601b376cf6ba9d56492e069673de45b4f1/kubeflow/trainer/constants/constants.py#L133-L141
 [sdk-default-cmd]: https://github.com/kubeflow/sdk/blob/170a93601b376cf6ba9d56492e069673de45b4f1/kubeflow/trainer/constants/constants.py#L144-L148
 [sdk-mpi]: https://github.com/kubeflow/sdk/blob/170a93601b376cf6ba9d56492e069673de45b4f1/kubeflow/trainer/constants/constants.py#L154-L159
 [sdk-templates]: https://github.com/kubeflow/sdk/blob/170a93601b376cf6ba9d56492e069673de45b4f1/kubeflow/trainer/constants/constants.py#L144-L169
 [sdk-train]: https://github.com/kubeflow/sdk/blob/170a93601b376cf6ba9d56492e069673de45b4f1/kubeflow/trainer/backends/kubernetes/backend.py#L295-L377
 [sdk-name]: https://github.com/kubeflow/sdk/blob/170a93601b376cf6ba9d56492e069673de45b4f1/kubeflow/trainer/backends/kubernetes/backend.py#L330-L333
-[sdk-name-opt]: https://github.com/kubeflow/sdk/blob/170a93601b376cf6ba9d56492e069673de45b4f1/kubeflow/trainer/options/common.py#L24-L50
+[sdk-name-opt]: https://github.com/kubeflow/sdk/blob/170a93601b376cf6ba9d56492e069673de45b4f1/kubeflow/trainer/options/common.py#L24-L51
 [sdk-runtimepatch]: https://github.com/kubeflow/sdk/blob/170a93601b376cf6ba9d56492e069673de45b4f1/kubeflow/trainer/options/kubernetes.py#L279-L326
-[sdk-container-heredoc]: https://github.com/kubeflow/sdk/blob/170a93601b376cf6ba9d56492e069673de45b4f1/kubeflow/trainer/backends/container/backend.py#L393-L401
+[sdk-container-heredoc]: https://github.com/kubeflow/sdk/blob/170a93601b376cf6ba9d56492e069673de45b4f1/kubeflow/trainer/backends/container/backend.py#L394-L400
 [sdk-container-mount]: https://github.com/kubeflow/sdk/blob/170a93601b376cf6ba9d56492e069673de45b4f1/kubeflow/trainer/backends/container/backend.py#L419-L436
 [sdk-local-tmp]: https://github.com/kubeflow/sdk/blob/170a93601b376cf6ba9d56492e069673de45b4f1/kubeflow/trainer/backends/localprocess/backend.py#L106-L108
 [tr-patches]: https://github.com/kubeflow/trainer/blob/64f780eea3fea866effa4c1fecb3bf17e40a9008/pkg/apis/trainer/v1alpha1/trainjob_types.go#L119-L125
