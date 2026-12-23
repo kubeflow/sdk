@@ -380,6 +380,20 @@ def test_memory_kubernetes_to_spark(test_case: TestCase) -> None:
             expected_output="Memory must be greater than zero",
             expected_error=ValueError,
         ),
+        TestCase(
+            name="A suffixed signalling NaN is rejected, not raised from the parser",
+            expected_status=FAILED,
+            config={"k8s_memory": "sNaNKi"},
+            expected_output="Expected a Kubernetes quantity",
+            expected_error=ValueError,
+        ),
+        TestCase(
+            name="A signed suffixed signalling NaN is rejected too",
+            expected_status=FAILED,
+            config={"k8s_memory": "-sNaNGi"},
+            expected_output="Expected a Kubernetes quantity",
+            expected_error=ValueError,
+        ),
     ],
 )
 def test_memory_kubernetes_to_spark_invalid(test_case: TestCase) -> None:

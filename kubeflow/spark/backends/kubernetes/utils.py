@@ -15,6 +15,7 @@
 """Utility functions for Kubernetes Spark backend."""
 
 from collections.abc import Callable, Iterator
+import decimal
 import inspect
 import logging
 import math
@@ -321,6 +322,14 @@ def _memory_quantity_to_spark_mebibytes(memory: str) -> str:
     try:
         quantity_bytes = parse_quantity(memory)
     except ValueError as error:
+        raise ValueError(
+            f"Invalid memory value '{memory}'. Expected a Kubernetes quantity, "
+            f"for example '512Mi', '1.5Gi', '1e9', or a plain number of bytes."
+        ) from error
+    except decimal.DecimalException as error:
+        # A signalling NaN raises on the first arithmetic rather than returning,
+        # and parse_quantity scales by the suffix before it returns, so "sNaNKi"
+        # leaves the parser as InvalidOperation while a bare "sNaN" does not.
         raise ValueError(
             f"Invalid memory value '{memory}'. Expected a Kubernetes quantity, "
             f"for example '512Mi', '1.5Gi', '1e9', or a plain number of bytes."
