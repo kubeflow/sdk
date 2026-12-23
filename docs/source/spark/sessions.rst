@@ -77,7 +77,13 @@ The Unified ``connect()`` API
    )
 
    # Connect to an existing server
-   spark = client.connect(base_url="sc://server:15002", token="team-token")
+   spark = client.connect(base_url="sc://spark-connect.example.com:15002")
+
+   # Connect to a server that requires a token
+   spark = client.connect(
+       base_url="sc://spark-connect.example.com:443",
+       token="team-token",
+   )
 
    # Minimal usage - default configuration
    spark = client.connect()
