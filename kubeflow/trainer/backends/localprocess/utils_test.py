@@ -71,7 +71,7 @@ def train_with_no_args() -> None:
 def test_get_command_using_train_func(test_case: TestCase, tmp_path: Path) -> None:
     runtime = _build_runtime()
 
-    utils.get_command_using_train_func(
+    entrypoint = utils.get_command_using_train_func(
         runtime=runtime,
         train_func=test_case.config["train_func"],
         train_func_parameters=test_case.config["train_func_parameters"],
@@ -80,6 +80,9 @@ def test_get_command_using_train_func(test_case: TestCase, tmp_path: Path) -> No
     )
 
     func_file = tmp_path / "train_test-job.py"
+    assert '""' not in entrypoint
+    assert "$PARAMETERS" not in entrypoint
+    assert entrypoint.strip() == f'python "{func_file}"'
     generated_code = func_file.read_text()
 
     assert test_case.expected_output in generated_code

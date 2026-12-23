@@ -56,7 +56,7 @@ DEPENDENCIES_SCRIPT = textwrap.dedent(
 # activate virtualenv, then run the entrypoint from the virtualenv bin
 LOCAL_EXEC_ENTRYPOINT = textwrap.dedent(
     """
-    $ENTRYPOINT "$FUNC_FILE" "$PARAMETERS"
+    $ENTRYPOINT "$FUNC_FILE"
     """
 )
 
