@@ -1714,7 +1714,7 @@ def test_train(kubernetes_backend, test_case):
         ),
     ],
 )
-def test_resolve_options(kubernetes_backend, test_case):
+def test_resolve_options(kubernetes_backend: KubernetesBackend, test_case: TestCase) -> None:
     """Test KubernetesBackend._resolve_options, shared by TrainJobs and Trial TrainJobs."""
     print("Executing test:", test_case.name)
     try:
@@ -1730,7 +1730,7 @@ def test_resolve_options(kubernetes_backend, test_case):
     print("test execution complete")
 
 
-def test_train_with_name_option(kubernetes_backend):
+def test_train_with_name_option(kubernetes_backend: KubernetesBackend) -> None:
     """Test that the Name option sets the TrainJob name in train()."""
     train_job_name = kubernetes_backend.train(
         runtime=kubernetes_backend.get_runtime(TORCH_RUNTIME),

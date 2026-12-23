@@ -496,12 +496,14 @@ class TrainJobTemplate:
             with the same rules as `TrainerClient.train(options=...)`. When the template is
             used by `OptimizerClient.optimize()`, they apply to every Trial TrainJob. The `Name`
             option is not allowed there, because each Trial is named by the OptimizationJob.
+            `TrainerCommand` and `TrainerArgs` are not supported either, because they require a
+            CustomTrainerContainer and Trials run a CustomTrainer.
     """
 
     trainer: CustomTrainer
     runtime: str | Runtime | None = None
     initializer: Initializer | None = None
-    options: list | None = None
+    options: list | None = field(default=None, kw_only=True)
 
     def keys(self):
         return ["trainer", "runtime", "initializer", "options"]

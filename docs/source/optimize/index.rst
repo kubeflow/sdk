@@ -104,7 +104,8 @@ Common Patterns
 ``TrainJobTemplate`` takes the same ``options`` as ``TrainerClient.train()``. They are applied
 to each Trial TrainJob, for example to schedule trials on tainted GPU nodes, add queue labels,
 or stop runaway trials. ``Name`` is not allowed, because each Trial is named by the
-OptimizationJob.
+OptimizationJob. ``TrainerCommand`` and ``TrainerArgs`` are not supported either, because they
+require a ``CustomTrainerContainer`` and Trials run a ``CustomTrainer``.
 
 .. code-block:: python
 

@@ -667,7 +667,9 @@ def create_trial_runtime() -> Runtime:
         ),
     ],
 )
-def test_optimize_with_trial_options(optimizer_backend, test_case):
+def test_optimize_with_trial_options(
+    optimizer_backend: KubernetesBackend, test_case: TestCase
+) -> None:
     """Test that TrainJobTemplate options are applied to every Trial TrainJob."""
     print("Executing test:", test_case.name)
 

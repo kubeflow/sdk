@@ -181,7 +181,7 @@ def test_hugging_face_dataset_initializer(test_case: TestCase):
     print("test execution complete")
 
 
-def test_train_job_template_unpacks_options():
+def test_train_job_template_unpacks_options() -> None:
     """Test that **TrainJobTemplate carries options, so train(**template) applies them."""
     trainer = types.CustomTrainer(func=lambda: None)
     options = [object()]
@@ -193,3 +193,9 @@ def test_train_job_template_unpacks_options():
         "initializer": None,
         "options": options,
     }
+
+
+def test_train_job_template_options_is_keyword_only() -> None:
+    """Test that options can't be passed positionally, so the positional API is unchanged."""
+    with pytest.raises(TypeError):
+        types.TrainJobTemplate(types.CustomTrainer(func=lambda: None), "torch", None, [])
