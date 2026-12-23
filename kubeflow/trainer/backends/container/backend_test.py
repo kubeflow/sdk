@@ -393,7 +393,10 @@ def test_get_runtime_packages(container_backend):
         container_backend._adapter.images_pulled
     ) > 0 or container_backend._adapter.image_exists(runtime.trainer.image)
     # A login shell would reset the PATH that the image sets.
-    assert container_backend._adapter.oneoff_commands[0][:2] == ["bash", "-c"]
+    command = container_backend._adapter.oneoff_commands[0]
+    assert command[:2] == ["bash", "-c"]
+    # A bare "pip" can belong to another Python than the one that is reported.
+    assert "python -m pip list" in command[2]
     print("test execution complete")
 
 

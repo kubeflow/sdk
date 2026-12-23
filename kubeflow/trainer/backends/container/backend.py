@@ -247,7 +247,7 @@ class ContainerBackend(RuntimeBackend):
             "bash",
             "-c",
             "python -c \"import sys; print(f'Python: {sys.version}')\" && "
-            "(pip list || echo 'pip not found') && "
+            "(python -m pip list || echo 'pip not found') && "
             "(nvidia-smi || echo 'nvidia-smi not found')",
         ]
 
