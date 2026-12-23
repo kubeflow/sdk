@@ -533,9 +533,9 @@ Each step has a defined failure behaviour:
   sweep can rely on that.
 - If the **ownerReference patch fails**, the job is already running. `attach_owner()` therefore never
   raises: it logs a warning with a `kubectl delete configmap` hint, and `train()` returns normally.
-  `delete_job()` additionally deletes ConfigMaps matching
-  `trainer.kubeflow.org/trainjob-name=<name>,app.kubernetes.io/managed-by=kubeflow-sdk`, so the snapshot is
-  still cleaned up.
+  `delete_job()` reads the TrainJob first and deletes the ConfigMap named in its `workspace-ref`
+  annotation, so the snapshot is still cleaned up. It never deletes by job-name label. A newer submission
+  that reuses the name has its own ConfigMap, and that one must survive.
 - If **the SDK process dies between steps 1 and 3**, or the outcome stayed unknown, the ConfigMap is
   orphaned but labelled. A sweep, documented and provided as an SDK helper, deletes a ConfigMap only when
   all of these hold:
@@ -566,8 +566,8 @@ function code ([`utils.py:403-405`][sdk-format]), so it needs no brace escaping.
 ```bash
 export KUBEFLOW_WORKSPACE_DIR="${KUBEFLOW_WORKSPACE_DIR:-/workspace/code}"
 if command -v python3 >/dev/null 2>&1; then KF_PY=python3; else KF_PY=python; fi
-read -r KUBEFLOW_WORKSPACE_DIR < <("$KF_PY" -I -c '<restore program>' \
-  "/workspace/.snapshot/workspace.tar.gz" "$KUBEFLOW_WORKSPACE_DIR" "9f2c41…")
+IFS= read -r KUBEFLOW_WORKSPACE_DIR < <("$KF_PY" -I -c '<restore program>' \
+  "/workspace/.snapshot/workspace.tar.gz" "$KUBEFLOW_WORKSPACE_DIR" "9f2c41…" "x7k2q")
 [ -n "$KUBEFLOW_WORKSPACE_DIR" ] || exit 1
 export KUBEFLOW_WORKSPACE_DIR
 cd "$KUBEFLOW_WORKSPACE_DIR" || exit 1
@@ -575,24 +575,29 @@ export PYTHONPATH="$KUBEFLOW_WORKSPACE_DIR${PYTHONPATH:+:$PYTHONPATH}"
 ```
 
 The restore program is a stdlib-only Python program. It takes the archive path, the requested directory
-`dst` and the expected sha256. It prints exactly one line on stdout, the directory it used, and only on
-success. All diagnostics go to stderr. It does the following:
+`dst`, the expected sha256 and the submission id. The submission id is the per-submission suffix,
+`WorkspaceRef.extra["submission"]`. The program prints exactly one line on stdout, the directory it used,
+and only on success. All diagnostics go to stderr. `render()` accepts only paths matching
+`^/[A-Za-z0-9._/-]*$` and submission ids matching `[a-z0-9]{1,16}`, so the returned line can't contain
+whitespace or a newline. The snippet still reads it with `IFS= read -r`. It does the following:
 
 1. Verify that the archive's sha256 equals the expected one. Otherwise exit 1, printing the expected and
    actual digests to stderr.
 2. Hold an exclusive lock on `<dst>.kubeflow-lock`, so ranks in one pod pick and prepare the directory one at
    a time. The lock and the marker `<dst>.kubeflow-sha256` live *next to* the directory, never inside it, so
-   a project file can never collide with them.
-3. Pick the directory, applying the same rules to the digest-scoped fallback `<dst>-<sha12>` under its own
-   lock:
-   - **The marker equals the expected sha256:** the snapshot is already there (another rank got there first,
-     or the container restarted). Use it as-is.
+   a project file can never collide with them. The marker records `<sha256> <submission>`.
+3. Pick the directory, applying the same rules to the submission-scoped fallback `<dst>-<submission>`
+   under its own lock:
+   - **The marker equals the expected sha256 and submission:** this submission already restored it
+     (another rank got there first, or the container restarted). Use it as-is. A *different* submission
+     never reuses the tree, even with the same digest, so jobs sharing a volume can't inherit each other's
+     changes.
    - **The directory is missing or empty:** extract into `tempfile.mkdtemp(dir=dirname(dst))`, validating
      every member: regular files only, no absolute paths, no `..`, everything under the temporary root, and
      the expansion and member-count caps. Rename the result into place, then write the marker.
-   - **`dst` holds something else**, for example another job's snapshot on a shared volume: leave it
-     untouched and use `<dst>-<sha12>`. If that digest-scoped directory exists without a marker, it is an
-     interrupted restore: move it aside, restore it again, and remove the old copy.
+   - **`dst` holds something else**, for example another submission's tree on a shared volume: leave it
+     untouched and use `<dst>-<submission>`. If that directory exists without a matching marker, it is an
+     interrupted restore of this submission: move it aside, restore it again, and remove the old copy.
    - The program never renames onto a non-empty directory.
 4. Print `kubeflow-workspace: sha256=<sha256> files=<n> -> <dir>` to stderr, and the directory to stdout.
 
@@ -635,14 +640,14 @@ flowchart TD
     A[container starts: bash -c] --> C{sha256 of archive == expected?}
     C -- no --> X[exit 1: snapshot corrupted or replaced]
     C -- yes --> L[lock dst]
-    L --> B{marker next to dst == sha256?}
+    L --> B{marker next to dst == sha256 + submission?}
     B -- yes --> F[use dst as-is]
     B -- no --> T{dst missing or empty?}
     T -- yes --> D[extract to temp dir, validate, rename into place, write marker]
     D --> F
-    T -- no --> L2[lock dst-sha12]
-    L2 --> B2{marker next to dst-sha12 == sha256?}
-    B2 -- yes --> F2[use dst-sha12 as-is]
+    T -- no --> L2[lock dst-submission]
+    L2 --> B2{marker next to dst-submission == sha256 + submission?}
+    B2 -- yes --> F2[use dst-submission as-is]
     B2 -- no --> D2[move any interrupted copy aside, extract, rename, write marker]
     D2 --> F2
     F --> G[cd + PYTHONPATH, then the existing command]
@@ -822,15 +827,15 @@ Splitting one archive across several ConfigMaps was considered and rejected
 | TrainJob creation rejected (4xx) | `train()` | This submission's ConfigMap deleted, original error re-raised |
 | TrainJob creation outcome unknown (timeout, 5xx) | `train()` | Read back. Ours (matching `workspace-ref`): adopt and return. Another submission's: delete ours and raise. Not found or unreadable: keep it for the sweep and raise |
 | More than 5 minutes between upload and create | `train()` | Create not sent; ConfigMap deleted; error raised |
-| ownerReference patch fails | `train()` | Warning; job proceeds; `delete_job()` cleans up by label |
+| ownerReference patch fails | `train()` | Warning; job proceeds; `delete_job()` deletes the ConfigMap named in the job's `workspace-ref` |
 | SDK killed mid-submission | — | Orphan ConfigMap, labelled; swept after 15 minutes if no TrainJob names it |
 | Symlink to an excluded or secret file | `pack()` | Skipped like its target |
 | Archive that would exceed the restore's expansion or member caps | `pack()` | `WorkspaceTooLargeError` before any API call |
 | ConfigMap deleted before pods start | kubelet | `FailedMount` events; visible through `get_job_events()` |
 | sha256 mismatch in the pod | bootstrap | Exit 1 with expected and actual digests; the runtime's failure policy applies |
 | Extraction directory not writable | bootstrap | Exit 1 naming the directory and `KUBEFLOW_WORKSPACE_DIR` |
-| Container restart, or several ranks per pod | bootstrap | Serialized by the lock; the marker matches; the tree is used as-is, never modified |
-| Target holds a different snapshot (shared volume) | bootstrap | Uses `<dir>-<sha12>` under its own lock and marker; the existing directory is untouched |
+| Container restart, or several ranks per pod | bootstrap | Serialized by the lock; the marker matches (same sha256 and submission); the tree is used as-is, never modified |
+| Target holds another submission's tree (shared volume), even with the same digest | bootstrap | Uses `<dir>-<submission>` under its own lock and marker; the existing directory is untouched |
 
 ### Compatibility
 
@@ -885,8 +890,10 @@ Splitting one archive across several ConfigMaps was considered and rejected
   the happy path, sha mismatch, a malicious archive (`../`, absolute path, symlink member, oversized), N
   concurrent processes racing on the same target, re-run with a matching marker (the tree is untouched,
   including files the job changed), a project file named like the marker, a target that holds a different
-  snapshot, several processes racing on the digest-scoped fallback, an interrupted fallback restore, and a
-  non-writable target. Tests also check that stdout carries only the chosen directory.
+  snapshot, a target that holds another submission's tree with the *same* digest, several processes racing
+  on the fallback, an interrupted fallback restore, and a non-writable target. Tests also check that stdout
+  carries only the chosen directory, and that `render()` rejects paths or submission ids outside the
+  allowed characters.
   Tests assert that the snippet contains no single quotes inside the program and no `$(`.
 - *ConfigMapStore* against a mocked `CoreV1Api`: the object body (immutable, labels, annotation,
   `binaryData`), the `pod_spec()` output, the ownerReference patch, and the mapping of 403, 409 and 422 to
@@ -897,7 +904,9 @@ Splitting one archive across several ConfigMaps was considered and rejected
   unknown outcome (ours, another submission's, not found), the submission time bound, two concurrent
   submissions with the same name in both orders (each keeps or removes only its own ConfigMap), the sweep's
   selection rules, a `KUBEFLOW_WORKSPACE_DIR` override rendered into the MPI bootstrap, a
-  byte-identical spec without `Workspace`, `get_job().workspace` parsing, and `delete_job()` label cleanup.
+  byte-identical spec without `Workspace`, `get_job().workspace` parsing, and a `delete_job()` that
+  removes only the ConfigMap named in the job's `workspace-ref`, not a newer submission's ConfigMap with
+  the same job name.
 - *LocalProcess.* Two overlapping jobs with `Workspace(path=".")` each snapshot the caller's directory.
 
 **E2E on kind**, alongside the existing `test/e2e` jobs:
