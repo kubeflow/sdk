@@ -50,6 +50,7 @@ class MockContainerAdapter(BaseContainerClientAdapter):
         self.containers_removed = []
         self.networks_deleted = []
         self.images_pulled = []
+        self.oneoff_commands: list[list[str]] = []
         self.ping_called = False
 
     def ping(self):
@@ -122,6 +123,7 @@ class MockContainerAdapter(BaseContainerClientAdapter):
         return "local" in image or image in self.images_pulled
 
     def run_oneoff_container(self, image: str, command: list[str]) -> str:
+        self.oneoff_commands.append(command)
         return "Python 3.10.0\npip 21.0.1\nnvidia-smi not found\n"
 
     def container_status(self, container_id: str) -> tuple[str, int | None]:
@@ -390,6 +392,8 @@ def test_get_runtime_packages(container_backend):
     assert len(
         container_backend._adapter.images_pulled
     ) > 0 or container_backend._adapter.image_exists(runtime.trainer.image)
+    # A login shell would reset the PATH that the image sets.
+    assert container_backend._adapter.oneoff_commands[0][:2] == ["bash", "-c"]
     print("test execution complete")
 
 
@@ -686,6 +690,11 @@ def test_train(container_backend, monkeypatch, tmp_path, test_case):
             == test_case.config["expected_containers"]
         )
         assert len(container_backend._adapter.networks_created) == 1
+
+        # Training nodes must not use a login shell, which would reset the PATH that the image sets.
+        for container in container_backend._adapter.containers_created:
+            if container["labels"][f"{container_backend.label_prefix}/step"].startswith("node-"):
+                assert container["command"][:2] == ["bash", "-c"]
 
         # Check environment if specified
         if "env" in test_case.config:

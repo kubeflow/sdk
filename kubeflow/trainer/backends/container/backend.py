@@ -242,9 +242,10 @@ class ContainerBackend(RuntimeBackend):
         """
         container_utils.maybe_pull_image(self._adapter, runtime.trainer.image, self.cfg.pull_policy)
 
+        # Not a login shell, so that the PATH set by the image is kept (see train()).
         command = [
             "bash",
-            "-lc",
+            "-c",
             "python -c \"import sys; print(f'Python: {sys.version}')\" && "
             "(pip list || echo 'pip not found') && "
             "(nvidia-smi || echo 'nvidia-smi not found')",
@@ -408,7 +409,9 @@ class ContainerBackend(RuntimeBackend):
                     "fi"
                 )
 
-                full_cmd = ["bash", "-lc", entry_cmd]
+                # Not a login shell: /etc/profile resets PATH in Debian images, which hides
+                # a Python environment that the image adds with ENV PATH.
+                full_cmd = ["bash", "-c", entry_cmd]
 
                 labels = {
                     f"{self.label_prefix}/trainjob-name": trainjob_name,
