@@ -371,18 +371,19 @@ class WorkspaceRef:
 
 1. Built-in excludes: `.git/`, `__pycache__/`, `*.pyc`, `.ipynb_checkpoints/`, plus well-known secret files:
    `.env`, `.env.*`, `*.pem`, `*.key`, `id_rsa*`, `.netrc`, `.aws/`, `.ssh/`, `.kube/`. A secret-pattern
-   file is included only if the user names it explicitly in `include`, and then a warning is logged.
-2. The root `.gitignore`, then `.kfignore` (same syntax, for things that are tracked in Git but shouldn't be
-   shipped, like `notebooks/` or `assets/`), then `exclude`.
-3. If `include` is set, only files that match it are kept.
+   file is included only if the user names it explicitly in `include` (its exact relative path or file
+   name; wildcards don't count), and then a warning is logged.
+2. `.gitignore` files (a deeper file wins over a shallower one), then `.kfignore` (same syntax, for things
+   that are tracked in Git but shouldn't be shipped, like `notebooks/` or `assets/`), then `exclude`.
+3. If `include` is set, only files that match it are kept. `include` never overrides the rules in step 2.
 
-Phase 1 supports the commonly used subset of gitignore syntax (`*`, `?`, `**`, a trailing `/` for
-directories, a leading `/` for anchoring) for the root-level files. Nested `.gitignore` files and `!`
-negation are a beta criterion.
+The rules use gitignore syntax, including nested `.gitignore` files and `!` negation. As in Git, a file
+inside an excluded directory can't be re-included.
 
 **Determinism.** The same tree must give the same bytes, so the same sha256:
 
-- Entries are sorted by POSIX relative path. Directories are emitted before their contents.
+- Entries are sorted by POSIX relative path. Only regular files are stored. There are no directory
+  entries, and extraction creates parent directories.
 - `mtime=0`, `uid=gid=0`, `uname=gname=""`, and the mode is normalised to `0o755` if any execute bit is set,
   otherwise `0o644`.
 - PAX tar format, UTF-8 names. The gzip header has `mtime=0` and no file name, at a fixed compression level.
@@ -393,11 +394,12 @@ output is guaranteed for the same tree with the same Python/zlib. We do not prom
 zlib implementations, and the KEP doesn't need that property: the sha identifies an artifact, it is not a
 cross-machine content hash.
 
-**Path safety.** The archive contains only regular files and directories:
+**Path safety.** The archive contains only regular files:
 
-- A symlink whose target resolves *inside* the root is stored as the regular file it points to. A symlink
-  that resolves *outside* the root raises `UnsafePathError` with the link's path. Symlink cycles are
-  detected and rejected.
+- A symlink to a file *inside* the root is stored as the regular file it points to, and a symlink to a
+  directory inside the root is walked. A symlink that resolves *outside* the root raises
+  `UnsafePathError` with the link's path, and so does a symlink cycle. Dangling links are skipped with a
+  warning.
 - Any path that would contain `..` or be absolute after normalisation raises `UnsafePathError`.
 - Devices, FIFOs and sockets are skipped with a debug log.
 
@@ -409,7 +411,7 @@ them to `.kfignore` or `exclude`, or use a store without this limit.
 submit anything.
 
 `unpack(archive, dest, expected_sha256)` verifies the digest first. It then extracts with the same member
-checks as the in-pod bootstrap: regular files and directories only, no absolute paths, no `..`, and every
+checks as the in-pod bootstrap (the two share one implementation): regular files only, no absolute paths, no `..`, and every
 resolved path must stay under `dest`. It is used by the local backends and by `get_job_workspace()`.
 
 ### The `WorkspaceStore` interface
@@ -417,20 +419,23 @@ resolved path must stay under `dest`. It is used by the local backends and by `g
 ```python
 class WorkspaceStore(abc.ABC):
     name: ClassVar[str]  # recorded in the workspace-store annotation
+    max_size_bytes: ClassVar[int | None]  # default Workspace.max_size_bytes; None = unbounded
 
     @abc.abstractmethod
     def upload(self, snapshot: WorkspaceSnapshot, *, job_name: str, namespace: str) -> WorkspaceRef:
         """Persist the archive. Called before the TrainJob is created."""
 
     @abc.abstractmethod
-    def pod_spec(self, ref: WorkspaceRef) -> tuple[list[dict], list[dict], list[dict]]:
+    def pod_spec(
+        self, ref: WorkspaceRef, *, mount_path: str = "/workspace/.snapshot"
+    ) -> tuple[list[dict], list[dict], list[dict]]:
         """(volumes, volume_mounts, env) a training pod needs to read the archive, as Kubernetes dicts."""
 
     @abc.abstractmethod
     def attach_owner(
         self, ref: WorkspaceRef, *, owner_uid: str, owner_name: str, namespace: str
     ) -> None:
-        """Tie the stored object's lifetime to the TrainJob (no-op for stores without GC)."""
+        """Tie the stored object's lifetime to the TrainJob. Never raises: failures are logged."""
 
     @abc.abstractmethod
     def download(self, ref: WorkspaceRef, *, namespace: str) -> bytes: ...
@@ -499,8 +504,8 @@ Each step has a defined failure behaviour:
 
 - If **TrainJob creation fails**, the backend calls `delete(ref)` (best effort) and re-raises the original
   error.
-- If the **ownerReference patch fails**, the job is already running, so the backend logs a warning and
-  returns normally. `delete_job()` additionally deletes ConfigMaps matching
+- If the **ownerReference patch fails**, the job is already running. `attach_owner()` therefore never
+  raises: it logs a warning with a `kubectl delete configmap` hint, and `train()` returns normally. `delete_job()` additionally deletes ConfigMaps matching
   `trainer.kubeflow.org/trainjob-name=<name>,app.kubernetes.io/managed-by=kubeflow-sdk`, so the snapshot is
   still cleaned up.
 - If **the SDK process dies between steps 1 and 3**, the ConfigMap is orphaned but labelled. The docs give a
@@ -524,19 +529,21 @@ function code ([`utils.py:403-405`][sdk-format]), so it needs no brace escaping.
 (abridged):
 
 ```bash
-KUBEFLOW_WORKSPACE_DIR="${KUBEFLOW_WORKSPACE_DIR:-/workspace/code}"
-python -c 'import hashlib, os, sys, tarfile, tempfile
+export KUBEFLOW_WORKSPACE_DIR="${KUBEFLOW_WORKSPACE_DIR:-/workspace/code}"
+if command -v python3 >/dev/null 2>&1; then KF_PY=python3; else KF_PY=python; fi
+"$KF_PY" -I -c 'import hashlib, os, sys, tarfile, tempfile
 src, dst, want = sys.argv[1:4]
 # 1. idempotency: skip if dst/.kubeflow-workspace-sha256 == want
 # 2. verify sha256(src) == want, else exit 1 with expected/actual
 # 3. extract into tempfile.mkdtemp(dir=dirname(dst)), validating every member
-#    (regular files/dirs only, no absolute paths, no "..", stays under the temp root;
+#    (regular files only, no absolute paths, no "..", stays under the temp root;
 #    uses filter="data" when the interpreter supports it)
 # 4. write the marker, os.rename(tmp, dst); if dst appeared concurrently,
 #    accept it only if its marker == want
-# 5. print "kubeflow-workspace: sha256=9f2c41… files=42 -> <dst>"' \
+# 5. print "kubeflow-workspace: sha256=<sha256> files=42 -> <dst>"' \
   "/workspace/.snapshot/workspace.tar.gz" "$KUBEFLOW_WORKSPACE_DIR" "9f2c41…" || exit 1
-cd "$KUBEFLOW_WORKSPACE_DIR" && export PYTHONPATH="$KUBEFLOW_WORKSPACE_DIR:${PYTHONPATH:-}"
+cd "$KUBEFLOW_WORKSPACE_DIR" || exit 1
+export PYTHONPATH="$KUBEFLOW_WORKSPACE_DIR${PYTHONPATH:+:$PYTHONPATH}"
 ```
 
 Key properties:
@@ -546,9 +553,12 @@ Key properties:
   because runtime patches cannot set env on the `node` container
   ([`trainjob_types.go:531-534`][tr-containerpatch]). `KUBEFLOW_WORKSPACE_DIR` can still be overridden through
   `CustomTrainer(env=...)` when an image's `/workspace` isn't writable.
-- **Stdlib only.** It needs `python`, which every `CustomTrainer` runtime already requires
-  ([`DEFAULT_COMMAND`][sdk-default-cmd]), and nothing else: no `pip`, `curl` or `tar` binaries. The program
-  contains no single quotes, so it embeds safely in `python -c '…'`. A unit test enforces this.
+- **Stdlib only.** It needs `bash` and a Python 3.8+ interpreter (`python3`, falling back to `python`),
+  which every `CustomTrainer` runtime already requires ([`DEFAULT_COMMAND`][sdk-default-cmd]), and nothing
+  else: no `pip`, `curl` or `tar` binaries. The interpreter runs in isolated mode (`-I`), so nothing in the
+  working directory or on `PYTHONPATH` can shadow the modules it uses. The program contains no single
+  quotes, so it embeds safely in `-c '…'`. It contains no `$(` either, which Kubernetes would try to
+  expand in a container command. Unit tests enforce both.
 - **Trust nothing.** The extractor re-validates every member even though the SDK built the archive. The
   ConfigMap could have been deleted and re-created by anyone with those permissions in the namespace, and
   verifying the sha256 first closes that gap as well.
@@ -585,8 +595,8 @@ is chosen, and only if a `Workspace` option is present:
    and mounts are added to *that* entry. A second entry with the same key would be rejected. The volume name
    `kubeflow-workspace` and the mount path are reserved, and a conflict raises `ValueError`. The patch
    targets the `node` ReplicatedJob, plus `launcher` for MPI runtimes.
-3. `env` (empty for ConfigMaps) is appended to `spec.trainer.env`, the only supported way to set env on the
-   `node` container.
+3. `env` is appended to `spec.trainer.env`, the only supported way to set env on the `node` container. For
+   ConfigMaps it holds only an informational `KUBEFLOW_WORKSPACE_SHA256`; the bootstrap doesn't read it.
 4. The rendered bootstrap is prepended to the generated command for `CustomTrainer`. This covers the
    PlainML, Torch and MPI command templates ([`constants.py:144-169`][sdk-templates]).
 5. Annotations are added to the TrainJob:
@@ -708,7 +718,7 @@ Splitting one archive across several ConfigMaps was considered and rejected
 - **Pod Security Standards.** The mount is read-only, and the bootstrap runs as the container's own user with
   no privilege escalation, so it works under the `restricted` profile.
 - **Resource use.** Archives are bounded by `max_size_bytes`. The extractor also caps the total
-  uncompressed size and the member count (defaults: 64× the archive size and 100 000 members), to protect
+  uncompressed size and the member count (defaults: the larger of 64× the archive size and 1 MiB, and 100 000 members), to protect
   against decompression bombs from a tampered object.
 
 ### Observability
@@ -717,7 +727,7 @@ Splitting one archive across several ConfigMaps was considered and rejected
   TrainJob annotations.
 - `kubectl get trainjob <name> -o jsonpath='{.metadata.annotations.trainer\.kubeflow\.org/workspace-sha256}'`
   gives the same information without the SDK.
-- Every node logs one line, `kubeflow-workspace: sha256=<sha12> files=<n> -> <dir>`, which
+- Every node logs one line, `kubeflow-workspace: sha256=<sha256> files=<n> -> <dir>`, which
   `get_job_logs()` shows.
 - SDK debug logs record the file count, compressed size, sha256, store and location at submission.
 - `client.get_job_workspace(name, path)` restores the snapshot and verifies its sha256.
@@ -792,7 +802,7 @@ Splitting one archive across several ConfigMaps was considered and rejected
 - *Unpack and bootstrap.* The rendered bootstrap is **executed** in a subprocess against temporary archives:
   the happy path, sha mismatch, a malicious archive (`../`, absolute path, symlink member, oversized), N
   concurrent processes racing on the same target, re-run with a matching marker, and a non-writable target.
-  A test asserts that the embedded program contains no single quotes.
+  Tests assert that the snippet contains no single quotes inside the program and no `$(`.
 - *ConfigMapStore* against a mocked `CoreV1Api`: the object body (immutable, labels, annotation,
   `binaryData`), the `pod_spec()` output, the ownerReference patch, and the mapping of 403, 409 and 422 to
   errors.
@@ -835,7 +845,7 @@ from at least two users or adopters; no open path-safety issues; the OCI store d
   [`utils.py:369`][sdk-todo].
 - **Script entrypoints from the workspace** (the use case of #47 / #49), for example running
   `python train.py --epochs 3` from the snapshot.
-- Nested `.gitignore` files and `!` negation. Optional per-content ConfigMaps (Open Question 5).
+- Optional per-content ConfigMaps (Open Question 5).
 
 *Beta → stable:* two releases without breaking changes to the option, the annotations or the store interface,
 and at least one non-ConfigMap store in use.
@@ -955,6 +965,9 @@ conflicts with reproducibility. rclone remains a candidate transport inside an o
 - 2025-11-10: Issue frozen (`/lifecycle frozen`, kramaranya); 2025-11-19: `/help`.
 - 2026-02-11: oras-py suggested; [oras-py#228][oras-228] merged the same day.
 - 2026-12-23: First draft of this KEP.
+- 2026-12-23: Core library (packager, bootstrap, `ConfigMapStore`, with unit tests) implemented on
+  [MJdevs2710/sdk@feat/workspace-core](https://github.com/MJdevs2710/sdk/tree/feat/workspace-core). It is
+  not yet wired into `train()` or any backend.
 
 <!-- Code references are pinned to the commits this KEP was written against. -->
 [sdk-cmd]: https://github.com/kubeflow/sdk/blob/170a93601b376cf6ba9d56492e069673de45b4f1/kubeflow/trainer/backends/kubernetes/utils.py#L341-L410
