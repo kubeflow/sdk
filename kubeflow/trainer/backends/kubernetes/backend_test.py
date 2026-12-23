@@ -973,10 +973,12 @@ def test_verify_backend(test_case):
             ),
         ),
         TestCase(
-            name="403 error (forbidden) when getting namespaced runtime -> raise RuntimeError",
-            expected_status=FAILED,
+            name="403 error (forbidden) when getting namespaced runtime -> fallback to cluster",
+            expected_status=SUCCESS,
             config={"name": FORBIDDEN},
-            expected_error=RuntimeError,
+            expected_output=create_runtime_type(
+                name=FORBIDDEN,
+            ),
         ),
     ],
 )
@@ -991,8 +993,77 @@ def test_get_runtime(kubernetes_backend, test_case):
         assert asdict(runtime) == asdict(test_case.expected_output)
 
     except Exception as e:
+        assert test_case.expected_status == FAILED
         assert type(e) is test_case.expected_error
     print("test execution complete")
+
+
+@pytest.mark.parametrize(
+    "test_case",
+    [
+        TestCase(
+            name="async 403 on namespaced runtime falls back to cluster runtime",
+            expected_status=SUCCESS,
+            config={
+                "name": "torch-distributed",
+                "ns_error": client.ApiException(status=403),
+                "cluster_error": None,
+                "expect_cluster_call": True,
+            },
+            expected_output=create_runtime_type(
+                name="torch-distributed",
+                kind=types.RuntimeKind.CLUSTER_TRAINING_RUNTIME,
+            ),
+        ),
+        TestCase(
+            name="403 on both namespaced and cluster runtime raises RuntimeError",
+            expected_status=FAILED,
+            config={
+                "name": "torch-distributed",
+                "ns_error": client.ApiException(status=403),
+                "cluster_error": client.ApiException(status=403),
+                "expect_cluster_call": True,
+            },
+            expected_error=RuntimeError,
+        ),
+        TestCase(
+            name="500 on namespaced runtime raises RuntimeError without cluster fallback",
+            expected_status=FAILED,
+            config={
+                "name": "torch-distributed",
+                "ns_error": client.ApiException(status=500),
+                "cluster_error": None,
+                "expect_cluster_call": False,
+            },
+            expected_error=RuntimeError,
+        ),
+    ],
+)
+def test_get_runtime_api_error_fallback(kubernetes_backend, test_case):
+    """Test get_runtime async_req ApiException fallback and error handling."""
+    name = test_case.config["name"]
+    ns_error = test_case.config["ns_error"]
+    cluster_error = test_case.config["cluster_error"]
+
+    kubernetes_backend.custom_api.get_namespaced_custom_object = Mock(
+        return_value=make_error_thread(ns_error)
+    )
+    if cluster_error is not None:
+        kubernetes_backend.custom_api.get_cluster_custom_object = Mock(
+            return_value=make_error_thread(cluster_error)
+        )
+
+    if test_case.expected_status == SUCCESS:
+        runtime = kubernetes_backend.get_runtime(name)
+        assert asdict(runtime) == asdict(test_case.expected_output)
+    else:
+        with pytest.raises(test_case.expected_error):
+            kubernetes_backend.get_runtime(name)
+
+    if test_case.config["expect_cluster_call"]:
+        kubernetes_backend.custom_api.get_cluster_custom_object.assert_called_once()
+    else:
+        kubernetes_backend.custom_api.get_cluster_custom_object.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -1024,6 +1095,23 @@ def test_get_runtime(kubernetes_backend, test_case):
             expected_status=SUCCESS,
             config={
                 "namespace_error": client.ApiException(status=404),
+                "name": LIST_RUNTIMES,
+            },
+            expected_output=[
+                types.Runtime(
+                    name="runtime-1",
+                    trainer=create_runtime_type(name="runtime-1").trainer,
+                    kind=types.RuntimeKind.CLUSTER_TRAINING_RUNTIME,
+                ),
+                create_runtime_type(name="runtime-2"),
+                create_runtime_type(name="runtime-3"),
+            ],
+        ),
+        TestCase(
+            name="namespace 403 but cluster succeeds",
+            expected_status=SUCCESS,
+            config={
+                "namespace_error": client.ApiException(status=403),
                 "name": LIST_RUNTIMES,
             },
             expected_output=[
