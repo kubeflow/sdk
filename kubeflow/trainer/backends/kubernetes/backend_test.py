@@ -67,6 +67,14 @@ FORBIDDEN = "forbidden"
 # In all tests runtime name is equal to the framework name.
 TORCH_RUNTIME = "torch"
 TORCH_TUNE_RUNTIME = "torchtune"
+# Runtime without mlPolicy, which the Trainer controller runs with the PlainML plugin.
+PLAINML_RUNTIME = "plainml"
+# Runtime without a trainer container, which the SDK can't parse.
+INVALID_RUNTIME = "no-trainer-container"
+INVALID_RUNTIME_ERROR = (
+    "is invalid: missing trainer container (a 'node' container with an image in a "
+    "ReplicatedJob labeled trainer.kubeflow.org/trainjob-ancestor-step)"
+)
 
 # Device count = GPU resources per node (1) × num_nodes (2) = 2
 RUNTIME_DEVICES = "2"
@@ -668,16 +676,13 @@ def create_cluster_training_runtime(
             labels={constants.RUNTIME_FRAMEWORK_LABEL: name},
         ),
         spec=models.TrainerV1alpha1TrainingRuntimeSpec(
-            mlPolicy=models.TrainerV1alpha1MLPolicy(
-                torch={},
-                numNodes=2,
-            ),
+            mlPolicy=get_ml_policy(name),
             template=models.TrainerV1alpha1JobSetTemplateSpec(
                 metadata=models.IoK8sApimachineryPkgApisMetaV1ObjectMeta(
                     name=name,
                     namespace=namespace,
                 ),
-                spec=models.JobsetV1alpha2JobSetSpec(replicatedJobs=[get_replicated_job()]),
+                spec=models.JobsetV1alpha2JobSetSpec(replicatedJobs=[get_replicated_job(name)]),
             ),
         ),
     )
@@ -697,28 +702,39 @@ def create_training_runtime(
             labels={constants.RUNTIME_FRAMEWORK_LABEL: name},
         ),
         spec=models.TrainerV1alpha1TrainingRuntimeSpec(
-            mlPolicy=models.TrainerV1alpha1MLPolicy(
-                torch={},
-                numNodes=2,
-            ),
+            mlPolicy=get_ml_policy(name),
             template=models.TrainerV1alpha1JobSetTemplateSpec(
                 metadata=models.IoK8sApimachineryPkgApisMetaV1ObjectMeta(
                     name=name,
                     namespace=namespace,
                 ),
-                spec=models.JobsetV1alpha2JobSetSpec(replicatedJobs=[get_replicated_job()]),
+                spec=models.JobsetV1alpha2JobSetSpec(replicatedJobs=[get_replicated_job(name)]),
             ),
         ),
     )
 
 
-def get_replicated_job() -> models.JobsetV1alpha2ReplicatedJob:
+def get_ml_policy(runtime_name: str) -> models.TrainerV1alpha1MLPolicy | None:
+    if runtime_name == PLAINML_RUNTIME:
+        return None
+    return models.TrainerV1alpha1MLPolicy(
+        torch={},
+        numNodes=2,
+    )
+
+
+def get_replicated_job(runtime_name: str = "") -> models.JobsetV1alpha2ReplicatedJob:
     return models.JobsetV1alpha2ReplicatedJob(
         name="node",
         replicas=1,
         template=models.IoK8sApiBatchV1JobTemplateSpec(
             metadata=models.IoK8sApimachineryPkgApisMetaV1ObjectMeta(
-                labels={"trainer.kubeflow.org/trainjob-ancestor-step": "trainer"}
+                # Without the ancestor label the runtime has no trainer container.
+                labels=(
+                    None
+                    if runtime_name == INVALID_RUNTIME
+                    else {"trainer.kubeflow.org/trainjob-ancestor-step": "trainer"}
+                )
             ),
             spec=models.IoK8sApiBatchV1JobSpec(
                 template=models.IoK8sApiCoreV1PodTemplateSpec(
@@ -765,6 +781,20 @@ def create_runtime_type(
         trainer=trainer,
         kind=kind,
     )
+
+
+def create_plainml_runtime_type(kind: types.RuntimeKind) -> types.Runtime:
+    """Create the Runtime expected for a runtime without mlPolicy (PlainML)."""
+    trainer = types.RuntimeTrainer(
+        trainer_type=types.TrainerType.CUSTOM_TRAINER,
+        framework=PLAINML_RUNTIME,
+        device="gpu",
+        device_count="1",
+        image="example.com/test-runtime",
+    )
+    trainer.set_command(constants.DEFAULT_COMMAND)
+
+    return types.Runtime(name=PLAINML_RUNTIME, trainer=trainer, kind=kind)
 
 
 def get_train_job_data_type(
@@ -978,6 +1008,19 @@ def test_verify_backend(test_case):
             config={"name": FORBIDDEN},
             expected_error=RuntimeError,
         ),
+        TestCase(
+            name="runtime without mlPolicy is returned as PlainML runtime",
+            expected_status=SUCCESS,
+            config={"name": PLAINML_RUNTIME},
+            expected_output=create_plainml_runtime_type(types.RuntimeKind.TRAINING_RUNTIME),
+        ),
+        TestCase(
+            name="invalid runtime raises ValueError that names the runtime and missing field",
+            expected_status=FAILED,
+            config={"name": INVALID_RUNTIME},
+            expected_output=f"TrainingRuntime {INVALID_RUNTIME} {INVALID_RUNTIME_ERROR}",
+            expected_error=ValueError,
+        ),
     ],
 )
 def test_get_runtime(kubernetes_backend, test_case):
@@ -992,6 +1035,8 @@ def test_get_runtime(kubernetes_backend, test_case):
 
     except Exception as e:
         assert type(e) is test_case.expected_error
+        if test_case.expected_output:
+            assert str(e) == test_case.expected_output
     print("test execution complete")
 
 
@@ -1061,9 +1106,59 @@ def test_get_runtime(kubernetes_backend, test_case):
             config={"namespace_error": RUNTIME, "name": LIST_RUNTIMES, "cluster_error": RUNTIME},
             expected_error=RuntimeError,
         ),
+        TestCase(
+            name="runtime without mlPolicy is returned as PlainML runtime",
+            expected_status=SUCCESS,
+            config={
+                "name": LIST_RUNTIMES,
+                "cluster_runtimes": normalize_model(
+                    models.TrainerV1alpha1ClusterTrainingRuntimeList(
+                        items=[
+                            create_cluster_training_runtime(name="runtime-2"),
+                            create_cluster_training_runtime(name=PLAINML_RUNTIME),
+                        ]
+                    ),
+                    models.TrainerV1alpha1ClusterTrainingRuntimeList,
+                ),
+                "expected_warnings": [],
+            },
+            expected_output=[
+                create_runtime_type(name="runtime-1"),
+                create_runtime_type(name="ns-runtime-2"),
+                create_runtime_type(name="runtime-2"),
+                create_plainml_runtime_type(types.RuntimeKind.CLUSTER_TRAINING_RUNTIME),
+            ],
+        ),
+        TestCase(
+            name="invalid runtime is skipped with a warning and other runtimes are returned",
+            expected_status=SUCCESS,
+            config={
+                "name": LIST_RUNTIMES,
+                "cluster_runtimes": normalize_model(
+                    models.TrainerV1alpha1ClusterTrainingRuntimeList(
+                        items=[
+                            create_cluster_training_runtime(name="runtime-2"),
+                            create_cluster_training_runtime(name=INVALID_RUNTIME),
+                            create_cluster_training_runtime(name="runtime-3"),
+                        ]
+                    ),
+                    models.TrainerV1alpha1ClusterTrainingRuntimeList,
+                ),
+                "expected_warnings": [
+                    f"Skipping runtime: ClusterTrainingRuntime {INVALID_RUNTIME} "
+                    f"{INVALID_RUNTIME_ERROR}"
+                ],
+            },
+            expected_output=[
+                create_runtime_type(name="runtime-1"),
+                create_runtime_type(name="ns-runtime-2"),
+                create_runtime_type(name="runtime-2"),
+                create_runtime_type(name="runtime-3"),
+            ],
+        ),
     ],
 )
-def test_list_runtimes(kubernetes_backend, test_case):
+def test_list_runtimes(kubernetes_backend, test_case, caplog):
     """Test KubernetesBackend.list_runtimes with both success and error scenarios."""
     print("Executing test:", test_case.name)
 
@@ -1106,6 +1201,9 @@ def test_list_runtimes(kubernetes_backend, test_case):
         assert all(isinstance(r, types.Runtime) for r in runtimes)
         # Compare as dicts for stable ordering and equality semantics
         assert [asdict(r) for r in runtimes] == [asdict(r) for r in test_case.expected_output]
+        if "expected_warnings" in test_case.config:
+            warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+            assert warnings == test_case.config["expected_warnings"]
     else:
         with pytest.raises(test_case.expected_error):
             kubernetes_backend.list_runtimes()

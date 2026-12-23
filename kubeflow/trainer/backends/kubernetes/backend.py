@@ -157,27 +157,24 @@ class KubernetesBackend(RuntimeBackend):
                         runtime,
                     )
 
-        try:
-            for runtime in runtimes_by_name.values():
-                if not (
-                    runtime.metadata
-                    and runtime.metadata.labels
-                    and constants.RUNTIME_FRAMEWORK_LABEL in runtime.metadata.labels
-                ):
-                    logger.warning(
-                        "Runtime %s missing %s label",
-                        runtime.metadata.name if runtime.metadata else "<unknown>",
-                        constants.RUNTIME_FRAMEWORK_LABEL,
-                    )
-                    continue
+        for runtime in runtimes_by_name.values():
+            if not (
+                runtime.metadata
+                and runtime.metadata.labels
+                and constants.RUNTIME_FRAMEWORK_LABEL in runtime.metadata.labels
+            ):
+                logger.warning(
+                    "Runtime %s missing %s label",
+                    runtime.metadata.name if runtime.metadata else "<unknown>",
+                    constants.RUNTIME_FRAMEWORK_LABEL,
+                )
+                continue
 
+            # One runtime the SDK can't parse must not hide the other runtimes.
+            try:
                 result.append(self.__get_runtime_from_cr(runtime))
-        except Exception:
-            logger.exception(
-                "Failed to parse runtime %s",
-                runtime.metadata.name if runtime.metadata else "<unknown>",
-            )
-            raise
+            except Exception as e:
+                logger.warning("Skipping runtime: %s", e)
         return result
 
     def get_runtime(self, name: str) -> types.Runtime:
@@ -194,8 +191,6 @@ class KubernetesBackend(RuntimeBackend):
             runtime = models.TrainerV1alpha1TrainingRuntime.from_dict(
                 ns_thread.get(common_constants.DEFAULT_TIMEOUT)
             )
-            return self.__get_runtime_from_cr(runtime)
-
         except multiprocessing.TimeoutError as e:
             raise TimeoutError(
                 f"Timeout to get {types.RuntimeKind.TRAINING_RUNTIME}: {self.namespace}/{name}"
@@ -209,6 +204,9 @@ class KubernetesBackend(RuntimeBackend):
             raise RuntimeError(
                 f"Failed to get {types.RuntimeKind.TRAINING_RUNTIME}: {self.namespace}/{name}"
             ) from e
+        else:
+            # Parse outside the try: an invalid runtime raises its own ValueError.
+            return self.__get_runtime_from_cr(runtime)
 
         try:
             cluster_thread = self.custom_api.get_cluster_custom_object(
@@ -221,7 +219,6 @@ class KubernetesBackend(RuntimeBackend):
             runtime = models.TrainerV1alpha1ClusterTrainingRuntime.from_dict(
                 cluster_thread.get(common_constants.DEFAULT_TIMEOUT)
             )
-            return self.__get_runtime_from_cr(runtime)
         except multiprocessing.TimeoutError as e:
             raise TimeoutError(
                 f"Timeout to get {types.RuntimeKind.CLUSTER_TRAINING_RUNTIME}: {name}"
@@ -230,6 +227,8 @@ class KubernetesBackend(RuntimeBackend):
             raise RuntimeError(
                 f"Failed to get Runtime: {name} (checked both namespaced and cluster scope)"
             ) from e
+        else:
+            return self.__get_runtime_from_cr(runtime)
 
     def get_runtime_packages(self, runtime: types.Runtime):
         if runtime.trainer.trainer_type == types.TrainerType.BUILTIN_TRAINER:
@@ -594,24 +593,23 @@ class KubernetesBackend(RuntimeBackend):
         runtime_cr: models.TrainerV1alpha1ClusterTrainingRuntime
         | models.TrainerV1alpha1TrainingRuntime,
     ) -> types.Runtime:
+        utils.validate_runtime_cr(runtime_cr)
+        # validate_runtime_cr() already raised for these; the check narrows the Optional types.
         if not (
             runtime_cr.metadata
             and runtime_cr.metadata.name
             and runtime_cr.spec
-            and runtime_cr.spec.ml_policy
+            and runtime_cr.spec.template
             and runtime_cr.spec.template.spec
             and runtime_cr.spec.template.spec.replicated_jobs
         ):
-            raise Exception(
-                f"{runtime_cr} is invalid — missing one or more required fields: "
-                f"metadata.name, spec.ml_policy, spec.template.spec.replicated_jobs."
-            )
+            raise ValueError(f"{runtime_cr.kind} is invalid")
 
         if not (
             runtime_cr.metadata.labels
             and constants.RUNTIME_FRAMEWORK_LABEL in runtime_cr.metadata.labels
         ):
-            raise Exception(
+            raise ValueError(
                 f"Runtime {runtime_cr.metadata.name} must have "
                 f"{constants.RUNTIME_FRAMEWORK_LABEL} label"
             )
