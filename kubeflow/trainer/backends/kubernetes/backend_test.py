@@ -1967,3 +1967,99 @@ def test_get_job_events(kubernetes_backend, test_case):
     except Exception as e:
         assert type(e) is test_case.expected_error
     print("test execution complete")
+
+
+TRAINER_STATUS_UPDATED_TIME = datetime.datetime(2026, 6, 12, 3, 0, 0, tzinfo=datetime.timezone.utc)
+
+
+def get_train_job_response(trainer_status: dict | None, with_status: bool = True) -> dict:
+    """Return a raw TrainJob, as the Kubernetes API returns it, with an optional trainerStatus."""
+    train_job = create_train_job(train_job_name=BASIC_TRAIN_JOB_NAME)
+    if with_status:
+        train_job = add_status(train_job)
+    response = train_job.to_dict()
+    if trainer_status is not None:
+        response["status"]["trainerStatus"] = trainer_status
+    return response
+
+
+@pytest.mark.parametrize(
+    "test_case",
+    [
+        TestCase(
+            name="trainerStatus with progress, ETA and metrics",
+            config={
+                "trainer_status": {
+                    "progressPercentage": 45,
+                    "estimatedRemainingSeconds": 3600,
+                    "metrics": [
+                        {"name": "loss", "value": "0.2347"},
+                        {"name": "accuracy", "value": "0.9876"},
+                    ],
+                    "lastUpdatedTime": "2026-06-12T03:00:00Z",
+                },
+            },
+            expected_output=types.TrainerStatus(
+                progress_percentage=45,
+                estimated_remaining_seconds=3600,
+                metrics=[
+                    types.TrainerMetric(name="loss", value="0.2347"),
+                    types.TrainerMetric(name="accuracy", value="0.9876"),
+                ],
+                last_updated_time=TRAINER_STATUS_UPDATED_TIME,
+            ),
+        ),
+        TestCase(
+            name="trainerStatus with only lastUpdatedTime",
+            config={"trainer_status": {"lastUpdatedTime": "2026-06-12T03:00:00Z"}},
+            expected_output=types.TrainerStatus(last_updated_time=TRAINER_STATUS_UPDATED_TIME),
+        ),
+        TestCase(
+            name="no trainerStatus reported",
+            config={"trainer_status": None},
+            expected_output=None,
+        ),
+        TestCase(
+            name="no TrainJob status",
+            config={"trainer_status": None, "with_status": False},
+            expected_output=None,
+        ),
+    ],
+)
+def test_get_job_trainer_status(kubernetes_backend, test_case):
+    """Test KubernetesBackend.get_job returns the progress and metrics from status.trainerStatus."""
+    print("Executing test:", test_case.name)
+    response = get_train_job_response(**test_case.config)
+
+    def get_response(*args, **kwargs):
+        if args[3] != TRAIN_JOBS:
+            return get_namespaced_custom_object_response(*args, **kwargs)
+        mock_thread = Mock()
+        mock_thread.get.return_value = response
+        return mock_thread
+
+    kubernetes_backend.custom_api.get_namespaced_custom_object = Mock(side_effect=get_response)
+
+    job = kubernetes_backend.get_job(BASIC_TRAIN_JOB_NAME)
+
+    assert job.trainer_status == test_case.expected_output
+    print("test execution complete")
+
+
+def test_list_jobs_trainer_status(kubernetes_backend):
+    """Test KubernetesBackend.list_jobs returns status.trainerStatus for each TrainJob."""
+    reported = get_train_job_response(
+        {"progressPercentage": 100, "lastUpdatedTime": "2026-06-12T03:00:00Z"}
+    )
+    not_reported = get_train_job_response(None)
+
+    mock_thread = Mock()
+    mock_thread.get.return_value = {"items": [reported, not_reported]}
+    kubernetes_backend.custom_api.list_namespaced_custom_object = Mock(return_value=mock_thread)
+
+    jobs = kubernetes_backend.list_jobs()
+
+    assert [job.trainer_status for job in jobs] == [
+        types.TrainerStatus(progress_percentage=100, last_updated_time=TRAINER_STATUS_UPDATED_TIME),
+        None,
+    ]

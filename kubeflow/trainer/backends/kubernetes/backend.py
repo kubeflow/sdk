@@ -685,6 +685,7 @@ class KubernetesBackend(RuntimeBackend):
                 else runtime.trainer.num_nodes
             ),
             status=constants.TRAINJOB_CREATED,  # The default TrainJob status.
+            trainer_status=utils.get_trainer_status(trainjob_cr.status),
         )
 
         # Add the TrainJob components, e.g. trainer nodes and initializer.
