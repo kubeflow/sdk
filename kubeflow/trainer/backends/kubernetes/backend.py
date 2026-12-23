@@ -14,6 +14,7 @@
 
 from collections.abc import Callable, Iterator
 import copy
+from dataclasses import dataclass, field
 import logging
 import multiprocessing
 import os
@@ -36,6 +37,18 @@ from kubeflow.trainer.constants import constants
 from kubeflow.trainer.types import types
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass
+class ResolvedOptions:
+    """TrainJob fields set by the options passed to train() or to a TrainJobTemplate."""
+
+    name: str | None = None
+    labels: dict[str, str] | None = None
+    annotations: dict[str, str] | None = None
+    trainer_overrides: dict[str, Any] = field(default_factory=dict)
+    runtime_patches: list[dict[str, Any]] | None = None
+    active_deadline_seconds: int | None = None
 
 
 class KubernetesBackend(RuntimeBackend):
@@ -302,32 +315,10 @@ class KubernetesBackend(RuntimeBackend):
         | None = None,
         options: list | None = None,
     ) -> str:
-        # Process options to extract configuration
-        job_spec = {}
-        labels = None
-        annotations = None
-        name = None
-        trainer_overrides = {}
-        runtime_patches = None
-        active_deadline_seconds = None
-
-        if options:
-            for option in options:
-                option(job_spec, trainer, self)
-
-            metadata_section = job_spec.get("metadata", {})
-            labels = metadata_section.get("labels")
-            annotations = metadata_section.get("annotations")
-            name = metadata_section.get("name")
-
-            # Extract spec-level configurations
-            spec_section = job_spec.get("spec", {})
-            trainer_overrides = spec_section.get("trainer", {})
-            runtime_patches = spec_section.get("runtimePatches")
-            active_deadline_seconds = spec_section.get("activeDeadlineSeconds")
+        resolved_options = self._resolve_options(options, trainer)
 
         # Generate unique name for the TrainJob if not provided
-        train_job_name = name or (
+        train_job_name = resolved_options.name or (
             random.choice(string.ascii_lowercase)
             + uuid.uuid4().hex[: constants.JOB_NAME_UUID_LENGTH]
         )
@@ -337,9 +328,9 @@ class KubernetesBackend(RuntimeBackend):
             runtime=runtime,
             initializer=initializer,
             trainer=trainer,
-            trainer_overrides=trainer_overrides,
-            runtime_patches=runtime_patches,
-            active_deadline_seconds=active_deadline_seconds,
+            trainer_overrides=resolved_options.trainer_overrides,
+            runtime_patches=resolved_options.runtime_patches,
+            active_deadline_seconds=resolved_options.active_deadline_seconds,
         )
 
         # Build the TrainJob.
@@ -347,7 +338,9 @@ class KubernetesBackend(RuntimeBackend):
             apiVersion=constants.API_VERSION,
             kind=constants.TRAINJOB_KIND,
             metadata=models.IoK8sApimachineryPkgApisMetaV1ObjectMeta(
-                name=train_job_name, labels=labels, annotations=annotations
+                name=train_job_name,
+                labels=resolved_options.labels,
+                annotations=resolved_options.annotations,
             ),
             spec=trainjob_spec,
         )
@@ -788,6 +781,45 @@ class KubernetesBackend(RuntimeBackend):
                 trainjob.status = constants.TRAINJOB_RUNNING
 
         return trainjob
+
+    def _resolve_options(
+        self,
+        options: list | None,
+        trainer: types.CustomTrainer
+        | types.CustomTrainerContainer
+        | types.BuiltinTrainer
+        | None = None,
+    ) -> ResolvedOptions:
+        """Apply the options and return the TrainJob fields they set.
+
+        TrainerClient.train() and OptimizerClient.optimize() both call this method, so options
+        follow the same rules for a TrainJob and for every Trial TrainJob.
+
+        Args:
+            options: Options from kubeflow.trainer.options. Each option validates itself
+                against this backend and the trainer.
+            trainer: Trainer the options are applied to.
+
+        Returns:
+            The name, metadata, and spec fields set by the options.
+
+        Raises:
+            ValueError: If an option does not support this backend or the trainer.
+        """
+        job_spec: dict[str, Any] = {}
+        for option in options or []:
+            option(job_spec, trainer, self)
+
+        metadata = job_spec.get("metadata", {})
+        spec = job_spec.get("spec", {})
+        return ResolvedOptions(
+            name=metadata.get("name"),
+            labels=metadata.get("labels"),
+            annotations=metadata.get("annotations"),
+            trainer_overrides=spec.get("trainer", {}),
+            runtime_patches=spec.get("runtimePatches"),
+            active_deadline_seconds=spec.get("activeDeadlineSeconds"),
+        )
 
     def _get_trainjob_spec(
         self,
