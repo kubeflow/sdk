@@ -69,8 +69,16 @@ class Workspace:
     Files ignored by ``.gitignore`` and ``.kfignore`` are not shipped, nor are ``.git/``,
     ``__pycache__/`` and well-known secret files such as ``.env`` or ``*.pem``.
 
+    The local backends restore the same snapshot (same sha256) at the same place: the
+    Container backend extracts it into the job's working directory, mounted at
+    ``/workspace/code``, and the LocalProcess backend into the job's temporary directory.
+    They need no store, so ``store`` is ignored there and ``max_size_bytes`` only applies
+    when set.
+
     Supported backends:
         - Kubernetes
+        - Container
+        - LocalProcess
 
     Supported trainers:
         - CustomTrainer
@@ -152,16 +160,7 @@ class Workspace:
         Raises:
             ValueError: The trainer is not a custom trainer, or several Workspace options
                 are given.
-            NotImplementedError: The backend does not support workspaces yet.
         """
-        from kubeflow.trainer.backends.kubernetes.backend import KubernetesBackend
-
-        if not isinstance(backend, KubernetesBackend):
-            raise NotImplementedError(
-                f"Workspace option is not supported by {type(backend).__name__} yet. "
-                "Supported backends: KubernetesBackend"
-            )
-
         if not isinstance(trainer, (CustomTrainer, CustomTrainerContainer)):
             raise ValueError(
                 "Workspace option can only be used with CustomTrainer or "

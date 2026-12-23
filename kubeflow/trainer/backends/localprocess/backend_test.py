@@ -16,11 +16,16 @@
 Unit tests for the LocalProcessBackend class in the Kubeflow Trainer SDK.
 """
 
+from pathlib import Path
+import shutil
+import tempfile
 from unittest.mock import Mock, patch
 
 import pytest
 
 from kubeflow.test.common import FAILED, SUCCESS, TestCase
+from kubeflow.trainer.backends import local_workspace
+from kubeflow.trainer.backends.localprocess import utils as local_utils
 from kubeflow.trainer.backends.localprocess.backend import LocalProcessBackend
 from kubeflow.trainer.backends.localprocess.constants import LOCAL_RUNTIME_IMAGE
 from kubeflow.trainer.backends.localprocess.types import (
@@ -33,8 +38,15 @@ from kubeflow.trainer.options import (
     Labels,
     Name,
     RuntimePatch,
+    Workspace,
 )
 from kubeflow.trainer.types import types
+from kubeflow.trainer.workspace import packager
+from kubeflow.trainer.workspace.types import (
+    WorkspaceError,
+    WorkspaceRef,
+    WorkspaceTooLargeError,
+)
 
 # Test constants
 TORCH_RUNTIME = constants.DEFAULT_TRAINING_RUNTIME
@@ -580,3 +592,220 @@ def test_get_job_status(local_backend, test_case):
 
     status = local_backend._LocalProcessBackend__get_job_status(job)
     assert status == test_case.expected_output
+
+
+REAL_MKDTEMP = tempfile.mkdtemp
+
+WORKSPACE_PROJECT = {
+    "helpers.py": "VALUE = 42\n",
+    "configs/train.yaml": "lr: 0.1\n",
+}
+
+
+@pytest.fixture
+def workspace_project(tmp_path):
+    """A small project directory to ship with Workspace."""
+    project = tmp_path / "project"
+    for rel_path, content in WORKSPACE_PROJECT.items():
+        (project / rel_path).parent.mkdir(parents=True, exist_ok=True)
+        (project / rel_path).write_text(content)
+    return project
+
+
+@pytest.fixture
+def job_dir(mock_train_environment, tmp_path):
+    """Make the mocked job temp dir a real directory."""
+    path = tmp_path / "job"
+    path.mkdir()
+
+    # The fixture patches tempfile.mkdtemp everywhere; keep the real one for the staging
+    # directory of the workspace restore.
+    def mkdtemp(*args, **kwargs):
+        return REAL_MKDTEMP(*args, **kwargs) if kwargs.get("dir") else str(path)
+
+    mock_train_environment["mkdtemp"].side_effect = mkdtemp
+    return path
+
+
+def read_tree(root):
+    return {
+        p.relative_to(root).as_posix(): p.read_text()
+        for p in sorted(root.rglob("*"))
+        if p.is_file() and not p.name.startswith(".kubeflow")
+    }
+
+
+def torch_runtime() -> types.Runtime:
+    return types.Runtime(
+        name=TORCH_RUNTIME,
+        trainer=types.RuntimeTrainer(
+            trainer_type=types.TrainerType.CUSTOM_TRAINER,
+            framework="torch",
+            num_nodes=1,
+            image=LOCAL_RUNTIME_IMAGE,
+        ),
+        kind=types.RuntimeKind.TRAINING_RUNTIME,
+    )
+
+
+def test_train_with_workspace(local_backend, mock_train_environment, job_dir, workspace_project):
+    """The snapshot is extracted under the job temp dir and the script enters it."""
+    job_name = local_backend.train(
+        runtime=torch_runtime(),
+        trainer=types.CustomTrainer(func=dummy_training_function),
+        options=[Workspace(path=workspace_project)],
+    )
+
+    sha256 = packager.pack(workspace_project).sha256
+    assert read_tree(job_dir / "code") == WORKSPACE_PROJECT
+    script = mock_train_environment["get_script"].call_args.kwargs["workspace_script"]
+    assert script == local_workspace.activate_script(str(job_dir / "code"), sha256)
+
+    expected_ref = WorkspaceRef(store="local", sha256=sha256, location=str(job_dir / "code"))
+    assert local_backend.get_job(job_name).workspace == expected_ref
+    assert [job.workspace for job in local_backend.list_jobs()] == [expected_ref]
+
+    # The archive stays with the job record, so it outlives the cleaned-up temp dir.
+    shutil.rmtree(job_dir)
+    dest = job_dir.parent / "restored"
+    snapshot = local_backend.get_job_workspace(job_name, dest)
+    assert snapshot == packager.pack(workspace_project)
+    assert read_tree(dest) == WORKSPACE_PROJECT
+
+
+def test_train_without_workspace_is_unchanged(local_backend, mock_train_environment, job_dir):
+    local_backend.train(
+        runtime=torch_runtime(), trainer=types.CustomTrainer(func=dummy_training_function)
+    )
+
+    assert mock_train_environment["get_script"].call_args.kwargs["workspace_script"] == ""
+    assert list(job_dir.iterdir()) == []
+    assert local_backend.list_jobs()[0].workspace is None
+
+
+@pytest.mark.parametrize(
+    "test_case",
+    [
+        TestCase(
+            name="workspace path is not a directory",
+            expected_status=FAILED,
+            config={"path": "missing"},
+            expected_error=WorkspaceError,
+        ),
+        TestCase(
+            name="snapshot larger than max_size_bytes",
+            expected_status=FAILED,
+            config={"max_size_bytes": 10},
+            expected_error=WorkspaceTooLargeError,
+        ),
+        TestCase(
+            name="extraction fails after the temp dir is created",
+            expected_status=FAILED,
+            config={"install_error": True},
+            expected_error=WorkspaceError,
+        ),
+    ],
+)
+def test_train_with_workspace_failures(
+    local_backend, mock_train_environment, job_dir, workspace_project, test_case
+):
+    """Workspace errors surface from train(), register no job and leave no temp dir."""
+    print("Executing test:", test_case.name)
+    workspace = Workspace(
+        path=workspace_project / test_case.config.get("path", ""),
+        max_size_bytes=test_case.config.get("max_size_bytes"),
+    )
+    with (
+        patch.object(
+            local_workspace,
+            "install",
+            side_effect=WorkspaceError("disk full")
+            if test_case.config.get("install_error")
+            else None,
+            wraps=None if test_case.config.get("install_error") else local_workspace.install,
+        ),
+        pytest.raises(test_case.expected_error),
+    ):
+        local_backend.train(
+            runtime=torch_runtime(),
+            trainer=types.CustomTrainer(func=dummy_training_function),
+            options=[workspace],
+        )
+
+    assert local_backend.list_jobs() == []
+    mock_train_environment["start"].assert_not_called()
+    if test_case.config.get("install_error"):
+        assert not job_dir.exists()
+    else:
+        mock_train_environment["mkdtemp"].assert_not_called()
+    print("test execution complete")
+
+
+@pytest.mark.parametrize(
+    "test_case",
+    [
+        TestCase(
+            name="unknown job",
+            expected_status=FAILED,
+            config={"job_name": "missing"},
+            expected_error=ValueError,
+        ),
+        TestCase(
+            name="job without workspace",
+            expected_status=FAILED,
+            config={"no_workspace": True},
+            expected_error=ValueError,
+        ),
+        TestCase(
+            name="destination is not empty",
+            expected_status=FAILED,
+            config={"dest_not_empty": True},
+            expected_error=ValueError,
+        ),
+    ],
+)
+def test_get_job_workspace_errors(
+    local_backend, mock_train_environment, job_dir, workspace_project, tmp_path, test_case
+):
+    print("Executing test:", test_case.name)
+    options = [] if test_case.config.get("no_workspace") else [Workspace(path=workspace_project)]
+    job_name = local_backend.train(
+        runtime=torch_runtime(),
+        trainer=types.CustomTrainer(func=dummy_training_function),
+        options=options,
+    )
+    dest = tmp_path / "restored"
+    dest.mkdir()
+    if test_case.config.get("dest_not_empty"):
+        (dest / "notes.txt").write_text("")
+
+    with pytest.raises(test_case.expected_error):
+        local_backend.get_job_workspace(test_case.config.get("job_name", job_name), dest)
+    print("test execution complete")
+
+
+@pytest.mark.skipif(shutil.which("bash") is None, reason="bash is required")
+def test_train_job_script_enters_workspace_after_dependencies(tmp_path, workspace_project):
+    """The rendered job script installs packages, then enters the workspace, then trains."""
+    venv_dir = tmp_path / "job"
+    venv_dir.mkdir()
+    snapshot = packager.pack(workspace_project)
+    code_dir = local_workspace.install(snapshot, venv_dir)
+    runtime = torch_runtime()
+    runtime.trainer = local_utils.get_local_runtime_trainer(
+        runtime_name=TORCH_RUNTIME, venv_dir=str(venv_dir), framework="torch"
+    )
+
+    _, _, script = local_utils.get_local_train_job_script(
+        train_job_name="job",
+        venv_dir=str(venv_dir),
+        trainer=types.CustomTrainer(func=dummy_training_function, packages_to_install=["numpy"]),
+        runtime=runtime,
+        workspace_script=local_workspace.activate_script(code_dir, snapshot.sha256),
+    )
+
+    enter = script.index('cd "$KUBEFLOW_WORKSPACE_DIR"')
+    assert script.index("pip install") < enter < script.index("train_job.py")
+    # The entry file is written next to the venv, outside of the user's tree.
+    assert (venv_dir / "train_job.py").exists()
+    assert not (Path(code_dir) / "train_job.py").exists()

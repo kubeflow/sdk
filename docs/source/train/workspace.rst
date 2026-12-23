@@ -10,7 +10,7 @@ files on every node, without building an image.
 
    ``Workspace`` is an alpha feature, designed in
    `KEP-48 <https://github.com/kubeflow/sdk/tree/main/proposals/48-workspace-snapshot>`_.
-   This release supports the Kubernetes backend.
+   It is supported by the Kubernetes, Container and LocalProcess backends.
 
 Quick Start
 -----------
@@ -136,6 +136,51 @@ and the log line names the directory used.
 
 The generated training script is written next to the restored directory, not into it, so
 it never overwrites one of your modules.
+
+Local Backends
+--------------
+
+The same call works on the :doc:`local backends <../getting-started/local-development>`,
+so you can debug locally and then move to a cluster without changing anything but the
+client:
+
+.. code-block:: python
+
+   from kubeflow.trainer import ContainerBackendConfig, LocalProcessBackendConfig
+
+   client = TrainerClient(backend_config=LocalProcessBackendConfig())  # or ContainerBackendConfig()
+   job = client.train(
+       runtime="torch-distributed",
+       trainer=CustomTrainer(func=train_fn, packages_to_install=["torch"]),
+       options=[Workspace()],
+   )
+
+The snapshot is the same, with the same sha256 and the same selection rules. It is only
+restored differently, because no store is needed on the machine that runs the job:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 25 45 30
+
+   * - Backend
+     - Restored to
+     - Archive kept at
+   * - Container
+     - ``/workspace/code`` in every container, from the job's working directory
+       ``~/.kubeflow/trainer/containers/<job>/code`` mounted at ``/workspace``
+     - ``/workspace/.snapshot/workspace.tar.gz``
+   * - LocalProcess
+     - ``code/`` in the job's temporary directory
+     - In memory, with the job
+
+The training function runs from that directory, with it first on ``PYTHONPATH`` and
+``KUBEFLOW_WORKSPACE_DIR`` and ``KUBEFLOW_WORKSPACE_SHA256`` set, as on Kubernetes. The
+directory is entered after ``packages_to_install`` are installed, so your modules cannot
+shadow ``pip``. ``store`` is ignored, and ``max_size_bytes`` only applies when you set it.
+The SDK warns when a snapshot would not fit the default ConfigMap store.
+
+``client.get_job(job).workspace`` reports the snapshot with ``store="local"``, and
+``client.get_job_workspace()`` restores it as on Kubernetes.
 
 Custom Containers
 -----------------

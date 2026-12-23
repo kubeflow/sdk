@@ -21,6 +21,7 @@ from unittest.mock import MagicMock, Mock
 import pytest
 
 from kubeflow.test.common import FAILED, SUCCESS, TestCase
+from kubeflow.trainer.backends.container.backend import ContainerBackend
 from kubeflow.trainer.backends.kubernetes.backend import KubernetesBackend
 from kubeflow.trainer.backends.localprocess.backend import LocalProcessBackend
 from kubeflow.trainer.options import Workspace
@@ -46,13 +47,6 @@ CUSTOM_TRAINER_CONTAINER = CustomTrainerContainer(image="example.com/trainer:lat
 def kubernetes_backend():
     backend = Mock(spec=KubernetesBackend)
     backend.__class__ = KubernetesBackend
-    return backend
-
-
-@pytest.fixture
-def localprocess_backend():
-    backend = MagicMock(spec=LocalProcessBackend)
-    type(backend).__name__ = "LocalProcessBackend"
     return backend
 
 
@@ -213,6 +207,21 @@ def test_workspace_application(test_case, kubernetes_backend):
     print("test execution complete")
 
 
-def test_workspace_rejects_unsupported_backend(localprocess_backend):
-    with pytest.raises(NotImplementedError, match="LocalProcessBackend"):
-        Workspace()({}, CUSTOM_TRAINER, localprocess_backend)
+def test_workspace_resolves_path_when_created(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    workspace = Workspace(path="project")
+
+    monkeypatch.chdir("/")
+
+    assert workspace.path == str(tmp_path / "project")
+    assert Workspace().path == "/"
+
+
+@pytest.mark.parametrize("backend_class", [ContainerBackend, LocalProcessBackend])
+def test_workspace_is_accepted_by_local_backends(backend_class):
+    workspace = Workspace(path="project")
+    job_spec = {}
+
+    workspace(job_spec, CUSTOM_TRAINER, MagicMock(spec=backend_class))
+
+    assert job_spec == {WORKSPACE_KEY: workspace}
