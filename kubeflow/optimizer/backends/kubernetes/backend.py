@@ -294,7 +294,8 @@ class KubernetesBackend(RuntimeBackend):
                 f"Received polling_interval={polling_interval}, timeout={timeout}"
             )
 
-        for _ in range(round(timeout / polling_interval)):
+        end_time = time.monotonic() + timeout
+        while True:
             optimization_job = self.get_job(name)
             logger.debug(
                 f"{constants.OPTIMIZATION_JOB_KIND} {name}, status {optimization_job.status}"
@@ -314,7 +315,10 @@ class KubernetesBackend(RuntimeBackend):
             if optimization_job.status in status:
                 return optimization_job
 
-            time.sleep(polling_interval)
+            remaining = end_time - time.monotonic()
+            if remaining <= 0:
+                break
+            time.sleep(min(polling_interval, remaining))
 
         raise TimeoutError(
             f"Timeout waiting for {constants.OPTIMIZATION_JOB_KIND} {name} to reach status: "
