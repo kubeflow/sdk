@@ -11,6 +11,9 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
+import sys
+from types import ModuleType
+
 import pytest
 
 from kubeflow.common import utils
@@ -148,3 +151,103 @@ def test_validate_python_function(test_case):
             utils.validate_python_function(func)
     else:
         utils.validate_python_function(func)
+
+
+def _set_fake_trace_context_propagator(monkeypatch, propagator_class):
+    opentelemetry = ModuleType("opentelemetry")
+    trace = ModuleType("opentelemetry.trace")
+    propagation = ModuleType("opentelemetry.trace.propagation")
+    tracecontext = ModuleType("opentelemetry.trace.propagation.tracecontext")
+
+    tracecontext.TraceContextTextMapPropagator = propagator_class
+    propagation.tracecontext = tracecontext
+    trace.propagation = propagation
+    opentelemetry.trace = trace
+
+    monkeypatch.setitem(sys.modules, "opentelemetry", opentelemetry)
+    monkeypatch.setitem(sys.modules, "opentelemetry.trace", trace)
+    monkeypatch.setitem(sys.modules, "opentelemetry.trace.propagation", propagation)
+    monkeypatch.setitem(sys.modules, "opentelemetry.trace.propagation.tracecontext", tracecontext)
+
+
+def test_merge_trace_context_env_without_opentelemetry(monkeypatch):
+    """Test env is unchanged when OpenTelemetry is unavailable."""
+    monkeypatch.setitem(sys.modules, "opentelemetry", None)
+
+    assert utils.merge_trace_context_env({"TEST_ENV": "value"}) == {"TEST_ENV": "value"}
+    assert utils.merge_trace_context_env(None) == {}
+
+
+def test_merge_trace_context_env_with_opentelemetry(monkeypatch):
+    """Test only the W3C trace context pair is added to the env."""
+
+    class TraceContextTextMapPropagator:
+        def inject(self, carrier):
+            carrier.update(
+                {
+                    "traceparent": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
+                    "tracestate": "vendor=value",
+                    "baggage": "user=alice",
+                }
+            )
+
+    _set_fake_trace_context_propagator(monkeypatch, TraceContextTextMapPropagator)
+    env = {"TEST_ENV": "value"}
+
+    assert utils.merge_trace_context_env(env) == {
+        "TEST_ENV": "value",
+        "TRACEPARENT": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
+        "TRACESTATE": "vendor=value",
+    }
+    # The caller's env dict must not be mutated.
+    assert env == {"TEST_ENV": "value"}
+
+
+def test_merge_trace_context_env_handles_propagator_failure(monkeypatch):
+    """Test propagator setup failures do not block job creation."""
+
+    class TraceContextTextMapPropagator:
+        def __init__(self):
+            raise ValueError("invalid propagator")
+
+    _set_fake_trace_context_propagator(monkeypatch, TraceContextTextMapPropagator)
+
+    assert utils.merge_trace_context_env({"TEST_ENV": "value"}) == {"TEST_ENV": "value"}
+
+
+def test_merge_trace_context_env_user_traceparent_wins(monkeypatch):
+    """Test an explicitly configured TRACEPARENT is never overwritten."""
+
+    class TraceContextTextMapPropagator:
+        def inject(self, carrier):
+            carrier.update(
+                {
+                    "traceparent": "00-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-bbbbbbbbbbbbbbbb-01",
+                    "tracestate": "vendor=new",
+                }
+            )
+
+    _set_fake_trace_context_propagator(monkeypatch, TraceContextTextMapPropagator)
+    env = {
+        "TRACEPARENT": "00-cccccccccccccccccccccccccccccccc-dddddddddddddddd-01",
+        "TRACESTATE": "vendor=old",
+    }
+
+    assert utils.merge_trace_context_env(env) == env
+
+
+def test_merge_trace_context_env_replaces_trace_context_pair(monkeypatch):
+    """Test a new traceparent removes stale tracestate from the env."""
+
+    class TraceContextTextMapPropagator:
+        def inject(self, carrier):
+            carrier.update(
+                {"traceparent": "00-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-bbbbbbbbbbbbbbbb-01"}
+            )
+
+    _set_fake_trace_context_propagator(monkeypatch, TraceContextTextMapPropagator)
+
+    assert utils.merge_trace_context_env({"TEST_ENV": "value", "TRACESTATE": "vendor=old"}) == {
+        "TEST_ENV": "value",
+        "TRACEPARENT": "00-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-bbbbbbbbbbbbbbbb-01",
+    }

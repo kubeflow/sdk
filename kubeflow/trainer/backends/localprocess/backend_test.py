@@ -494,6 +494,38 @@ def test_delete_job(local_backend, test_case):
             local_backend.delete_job(job_name)
 
 
+def test_train_injects_trace_context_env(local_backend, mock_train_environment):
+    """Test train merges active trace context into the local job env."""
+    trainer_env = {
+        "TEST_ENV": "test_value",
+        "TRACEPARENT": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
+        "TRACESTATE": "vendor=value",
+    }
+    runtime = types.Runtime(
+        name=TORCH_RUNTIME,
+        trainer=types.RuntimeTrainer(
+            trainer_type=types.TrainerType.CUSTOM_TRAINER,
+            framework="torch",
+            image=LOCAL_RUNTIME_IMAGE,
+        ),
+        kind=types.RuntimeKind.TRAINING_RUNTIME,
+    )
+    trainer = types.CustomTrainer(
+        func=dummy_training_function,
+        env={"TEST_ENV": "test_value"},
+    )
+
+    with patch(
+        "kubeflow.trainer.backends.localprocess.backend.merge_trace_context_env",
+        return_value=trainer_env,
+    ) as mock_merge:
+        local_backend.train(runtime=runtime, trainer=trainer)
+
+    mock_merge.assert_called_once_with({"TEST_ENV": "test_value"})
+    registered_jobs = local_backend._LocalProcessBackend__local_jobs
+    assert registered_jobs[0].steps[0].job.env == trainer_env
+
+
 def test_name_option_sets_job_name(local_backend, mock_train_environment):
     """Test that Name option sets the custom job name."""
     custom_name = "my-custom-job-name"

@@ -30,7 +30,7 @@ from urllib.parse import urlparse
 from kubeflow_trainer_api import models
 import requests
 
-from kubeflow.common.utils import validate_python_function
+from kubeflow.common.utils import merge_trace_context_env, validate_python_function
 from kubeflow.trainer.constants import constants
 from kubeflow.trainer.types import types
 
@@ -445,10 +445,12 @@ def get_trainer_cr_from_custom_trainer(
     if trainer.image:
         trainer_cr.image = trainer.image
 
-    # Add environment variables to the Trainer.
-    if trainer.env:
+    # Add environment variables to the Trainer, including the active W3C
+    # trace context as TRACEPARENT/TRACESTATE for the training pods.
+    trainer_env = merge_trace_context_env(trainer.env)
+    if trainer_env:
         trainer_cr.env = [
-            models.IoK8sApiCoreV1EnvVar(name=key, value=value) for key, value in trainer.env.items()
+            models.IoK8sApiCoreV1EnvVar(name=key, value=value) for key, value in trainer_env.items()
         ]
 
     return trainer_cr

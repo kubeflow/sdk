@@ -67,6 +67,47 @@ def validate_wait_for_job_status(polling_interval: int, timeout: int) -> None:
         )
 
 
+def merge_trace_context_env(env: dict[str, str] | None) -> dict[str, str]:
+    """Merge the active W3C trace context into trainer environment variables.
+
+    This follows the OpenTelemetry KEP propagation path: the current
+    ``traceparent``/``tracestate`` pair is exposed to training processes as
+    ``TRACEPARENT``/``TRACESTATE`` environment variables. OpenTelemetry is
+    optional for the SDK, so when it is not installed, or when there is no
+    active span context to propagate, the environment is returned unchanged.
+    An explicitly configured ``TRACEPARENT`` always wins over the active
+    span context.
+
+    Args:
+        env: User-provided environment variables, if any.
+
+    Returns:
+        A copy of ``env`` with trace context variables added when available.
+    """
+    merged_env = dict(env or {})
+    if "TRACEPARENT" in merged_env:
+        return merged_env
+
+    carrier: dict[str, str] = {}
+    try:
+        from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
+
+        TraceContextTextMapPropagator().inject(carrier)
+    except (ImportError, ValueError):
+        return merged_env
+
+    if not carrier.get("traceparent"):
+        return merged_env
+
+    # Replace the pair together so a stale tracestate never survives a
+    # traceparent it does not belong to.
+    merged_env.pop("TRACESTATE", None)
+    merged_env["TRACEPARENT"] = carrier["traceparent"]
+    if carrier.get("tracestate"):
+        merged_env["TRACESTATE"] = carrier["tracestate"]
+    return merged_env
+
+
 def validate_python_function(func: Callable) -> None:
     """Validate a Python function.
 
