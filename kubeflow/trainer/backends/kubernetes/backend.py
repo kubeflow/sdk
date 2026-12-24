@@ -121,8 +121,15 @@ class KubernetesBackend(RuntimeBackend):
         except multiprocessing.TimeoutError as e:
             raise TimeoutError(f"Timeout to list {types.RuntimeKind.TRAINING_RUNTIME}s") from e
         except client.ApiException as e:
-            if e.status != 404:
+            if e.status not in (403, 404):
                 raise RuntimeError(f"Failed to list {types.RuntimeKind.TRAINING_RUNTIME}s") from e
+            if e.status == 403:
+                logger.warning(
+                    "Permission denied (403) listing %ss in namespace %s; falling back to %ss.",
+                    types.RuntimeKind.TRAINING_RUNTIME.value,
+                    self.namespace,
+                    types.RuntimeKind.CLUSTER_TRAINING_RUNTIME.value,
+                )
         except Exception as e:
             raise RuntimeError(f"Failed to list {types.RuntimeKind.TRAINING_RUNTIME}s") from e
 
@@ -183,7 +190,7 @@ class KubernetesBackend(RuntimeBackend):
         return result
 
     def get_runtime(self, name: str) -> types.Runtime:
-        """Prefer namespaced runtime, fall back to cluster-scoped only if it does not exist"""
+        """Prefer namespaced runtime, fall back to cluster-scoped if not found or forbidden."""
         try:
             ns_thread = self.custom_api.get_namespaced_custom_object(
                 constants.GROUP,
@@ -203,10 +210,18 @@ class KubernetesBackend(RuntimeBackend):
                 f"Timeout to get {types.RuntimeKind.TRAINING_RUNTIME}: {self.namespace}/{name}"
             ) from e
         except client.ApiException as e:
-            if e.status != 404:
+            if e.status not in (403, 404):
                 raise RuntimeError(
                     f"Failed to get {types.RuntimeKind.TRAINING_RUNTIME}: {self.namespace}/{name}"
                 ) from e
+            if e.status == 403:
+                logger.warning(
+                    "Permission denied (403) accessing %s %s/%s; falling back to %s.",
+                    types.RuntimeKind.TRAINING_RUNTIME.value,
+                    self.namespace,
+                    name,
+                    types.RuntimeKind.CLUSTER_TRAINING_RUNTIME.value,
+                )
         except Exception as e:
             raise RuntimeError(
                 f"Failed to get {types.RuntimeKind.TRAINING_RUNTIME}: {self.namespace}/{name}"
