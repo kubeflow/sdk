@@ -25,6 +25,7 @@ import logging
 import multiprocessing
 import random
 import string
+from typing import Any
 from unittest.mock import Mock, patch
 import uuid
 
@@ -58,6 +59,7 @@ from kubeflow.trainer.options import (
     PodTemplatePatch,
     ReplicatedJobPatch,
     RuntimePatch,
+    Suspend,
     TrainingRuntimeSpecPatch,
 )
 from kubeflow.trainer.types import types
@@ -79,6 +81,7 @@ JOB_WITH_POD_RESTARTS = "job-with-pod-restarts"
 TRAIN_JOBS = "trainjobs"
 TRAIN_JOB_WITH_BUILT_IN_TRAINER = "train-job-with-built-in-trainer"
 TRAIN_JOB_WITH_CUSTOM_TRAINER = "train-job-with-custom-trainer"
+SUSPENDED_TRAIN_JOB_NAME = "suspended-job"
 
 
 # --------------------------
@@ -100,7 +103,9 @@ def kubernetes_backend(request):
             "kubernetes.client.CustomObjectsApi",
             return_value=Mock(
                 create_namespaced_custom_object=Mock(side_effect=conditional_error_handler),
-                patch_namespaced_custom_object=Mock(side_effect=conditional_error_handler),
+                patch_namespaced_custom_object=Mock(
+                    side_effect=patch_namespaced_custom_object_response
+                ),
                 delete_namespaced_custom_object=Mock(side_effect=conditional_error_handler),
                 get_namespaced_custom_object=Mock(
                     side_effect=get_namespaced_custom_object_response
@@ -135,6 +140,17 @@ def conditional_error_handler(*args, **kwargs):
         raise multiprocessing.TimeoutError()
     elif args[2] == RUNTIME:
         raise RuntimeError()
+
+
+def patch_namespaced_custom_object_response(*args, **kwargs):
+    """Return a mock thread for a TrainJob patch that raises simulated errors on get()."""
+    if args[2] in (TIMEOUT, RUNTIME):
+        return make_error_thread(args[2])
+    if args[4] == NOT_FOUND:
+        return make_error_thread(client.ApiException(status=404))
+    mock_thread = Mock()
+    mock_thread.get.return_value = {}
+    return mock_thread
 
 
 def list_namespaced_pod_response(*args, **kwargs):
@@ -375,6 +391,8 @@ def get_train_job(
     runtime_patches: list[models.TrainerV1alpha1RuntimePatch] | None = None,
     runtime_kind: types.RuntimeKind = types.RuntimeKind.TRAINING_RUNTIME,
     active_deadline_seconds: int | None = None,
+    *,
+    suspend: bool | None = None,
 ) -> models.TrainerV1alpha1TrainJob:
     """
     Create a mock TrainJob object with optional trainer configurations.
@@ -395,6 +413,7 @@ def get_train_job(
             trainer=train_job_trainer,
             runtimePatches=runtime_patches,
             activeDeadlineSeconds=active_deadline_seconds,
+            suspend=suspend,
         ),
     )
 
@@ -460,6 +479,20 @@ def add_status(
     )
     train_job.status = status
     return train_job
+
+
+def create_condition(
+    condition_type: str,
+    status: str = "True",
+) -> models.IoK8sApimachineryPkgApisMetaV1Condition:
+    """Create a TrainJob condition as set by the TrainJob controller."""
+    return models.IoK8sApimachineryPkgApisMetaV1Condition(
+        type=condition_type,
+        status=status,
+        lastTransitionTime=datetime.datetime(2025, 6, 1, 10, 31, 0),
+        reason=condition_type,
+        message=f"TrainJob condition {condition_type} is {status}",
+    )
 
 
 def list_namespaced_custom_object_response(*args, **kwargs):
@@ -1581,6 +1614,16 @@ def test_get_runtime_packages(kubernetes_backend, test_case):
             ),
         ),
         TestCase(
+            name="train with suspend",
+            expected_status=SUCCESS,
+            config={"options": [Suspend()]},
+            expected_output=get_train_job(
+                runtime_name=TORCH_RUNTIME,
+                train_job_name=BASIC_TRAIN_JOB_NAME,
+                suspend=True,
+            ),
+        ),
+        TestCase(
             name="train with metadata labels and runtime patches",
             expected_status=SUCCESS,
             config={
@@ -1711,6 +1754,77 @@ def test_get_job(kubernetes_backend, test_case):
     "test_case",
     [
         TestCase(
+            name="suspended condition reports Suspended",
+            expected_status=SUCCESS,
+            config={"conditions": [create_condition(constants.TRAINJOB_SUSPENDED)]},
+            expected_output=constants.TRAINJOB_SUSPENDED,
+        ),
+        TestCase(
+            name="complete condition takes precedence over suspended",
+            expected_status=SUCCESS,
+            config={
+                "conditions": [
+                    create_condition(constants.TRAINJOB_SUSPENDED),
+                    create_condition(constants.TRAINJOB_COMPLETE),
+                ]
+            },
+            expected_output=constants.TRAINJOB_COMPLETE,
+        ),
+        TestCase(
+            name="failed condition takes precedence over suspended",
+            expected_status=SUCCESS,
+            config={
+                "conditions": [
+                    create_condition(constants.TRAINJOB_FAILED),
+                    create_condition(constants.TRAINJOB_SUSPENDED),
+                ]
+            },
+            expected_output=constants.TRAINJOB_FAILED,
+        ),
+        TestCase(
+            name="false suspended condition is ignored",
+            expected_status=SUCCESS,
+            config={
+                "conditions": [
+                    create_condition(constants.TRAINJOB_SUSPENDED, status="False"),
+                    create_condition(constants.TRAINJOB_COMPLETE),
+                ]
+            },
+            expected_output=constants.TRAINJOB_COMPLETE,
+        ),
+    ],
+)
+def test_get_job_status_from_conditions(
+    kubernetes_backend: KubernetesBackend, test_case: TestCase
+) -> None:
+    """Test KubernetesBackend.get_job maps TrainJob conditions to the TrainJob status."""
+    print("Executing test:", test_case.name)
+    train_job = create_train_job(train_job_name=BASIC_TRAIN_JOB_NAME)
+    train_job.status = models.TrainerV1alpha1TrainJobStatus(
+        conditions=test_case.config["conditions"]
+    )
+
+    def get_trainjob_response(*args: Any, **kwargs: Any) -> Mock:
+        if args[3] != TRAIN_JOBS:
+            return get_namespaced_custom_object_response(*args, **kwargs)
+        mock_thread = Mock()
+        mock_thread.get.return_value = train_job
+        return mock_thread
+
+    kubernetes_backend.custom_api.get_namespaced_custom_object = Mock(
+        side_effect=get_trainjob_response
+    )
+
+    job = kubernetes_backend.get_job(BASIC_TRAIN_JOB_NAME)
+
+    assert job.status == test_case.expected_output
+    print("test execution complete")
+
+
+@pytest.mark.parametrize(
+    "test_case",
+    [
+        TestCase(
             name="valid flow with all defaults",
             expected_status=SUCCESS,
             config={},
@@ -1832,6 +1946,14 @@ def test_get_job_logs(kubernetes_backend, test_case):
             expected_error=ValueError,
         ),
         TestCase(
+            name="wait for suspended status",
+            expected_status=SUCCESS,
+            config={
+                "name": SUSPENDED_TRAIN_JOB_NAME,
+                "status": {constants.TRAINJOB_SUSPENDED},
+            },
+        ),
+        TestCase(
             name="job failed when not expected",
             expected_status=FAILED,
             config={
@@ -1882,6 +2004,8 @@ def test_wait_for_job_status(kubernetes_backend, test_case):
         job = original_get_job(name)
         if test_case.config.get("name") == "failed-job":
             job.status = constants.TRAINJOB_FAILED
+        elif test_case.config.get("name") == SUSPENDED_TRAIN_JOB_NAME:
+            job.status = constants.TRAINJOB_SUSPENDED
         return job
 
     kubernetes_backend.get_job = mock_get_job
@@ -1930,6 +2054,81 @@ def test_delete_job(kubernetes_backend, test_case):
         kubernetes_backend.namespace = test_case.config.get("namespace", DEFAULT_NAMESPACE)
         kubernetes_backend.delete_job(test_case.config.get("name"))
         assert test_case.expected_status == SUCCESS
+
+    except Exception as e:
+        assert type(e) is test_case.expected_error
+    print("test execution complete")
+
+
+@pytest.mark.parametrize(
+    "test_case",
+    [
+        TestCase(
+            name="suspend job patches spec.suspend to true",
+            expected_status=SUCCESS,
+            config={"method": "suspend_job", "name": BASIC_TRAIN_JOB_NAME},
+            expected_output={"spec": {"suspend": True}},
+        ),
+        TestCase(
+            name="resume job patches spec.suspend to false",
+            expected_status=SUCCESS,
+            config={"method": "resume_job", "name": BASIC_TRAIN_JOB_NAME},
+            expected_output={"spec": {"suspend": False}},
+        ),
+        TestCase(
+            name="timeout error when suspending job",
+            expected_status=FAILED,
+            config={"method": "suspend_job", "name": BASIC_TRAIN_JOB_NAME, "namespace": TIMEOUT},
+            expected_error=TimeoutError,
+        ),
+        TestCase(
+            name="runtime error when resuming job",
+            expected_status=FAILED,
+            config={"method": "resume_job", "name": BASIC_TRAIN_JOB_NAME, "namespace": RUNTIME},
+            expected_error=RuntimeError,
+        ),
+        TestCase(
+            name="suspending a missing job raises runtime error",
+            expected_status=FAILED,
+            config={"method": "suspend_job", "name": NOT_FOUND},
+            expected_error=RuntimeError,
+        ),
+        TestCase(
+            name="resuming a missing job raises runtime error",
+            expected_status=FAILED,
+            config={"method": "resume_job", "name": NOT_FOUND},
+            expected_error=RuntimeError,
+        ),
+    ],
+)
+def test_suspend_and_resume_job(kubernetes_backend: KubernetesBackend, test_case: TestCase) -> None:
+    """Test KubernetesBackend.suspend_job and resume_job patch the TrainJob spec."""
+    print("Executing test:", test_case.name)
+    patch_threads = []
+
+    def record_patch_thread(*args: Any, **kwargs: Any) -> Mock:
+        thread = patch_namespaced_custom_object_response(*args, **kwargs)
+        patch_threads.append(thread)
+        return thread
+
+    kubernetes_backend.custom_api.patch_namespaced_custom_object.side_effect = record_patch_thread
+    try:
+        namespace = test_case.config.get("namespace", DEFAULT_NAMESPACE)
+        kubernetes_backend.namespace = namespace
+        getattr(kubernetes_backend, test_case.config["method"])(test_case.config["name"])
+
+        assert test_case.expected_status == SUCCESS
+        kubernetes_backend.custom_api.patch_namespaced_custom_object.assert_called_once_with(
+            constants.GROUP,
+            constants.VERSION,
+            namespace,
+            constants.TRAINJOB_PLURAL,
+            test_case.config["name"],
+            test_case.expected_output,
+            async_req=True,
+        )
+        # The request must be bounded by a finite deadline, like get_job().
+        patch_threads[0].get.assert_called_once_with(common_constants.DEFAULT_TIMEOUT)
 
     except Exception as e:
         assert type(e) is test_case.expected_error

@@ -491,6 +491,31 @@ def test_delete_job(local_backend, test_case):
             local_backend.delete_job(job_name)
 
 
+@pytest.mark.parametrize(
+    "test_case",
+    [
+        TestCase(
+            name="suspend job is not supported",
+            expected_status=FAILED,
+            config={"method": "suspend_job"},
+            expected_error=NotImplementedError,
+        ),
+        TestCase(
+            name="resume job is not supported",
+            expected_status=FAILED,
+            config={"method": "resume_job"},
+            expected_error=NotImplementedError,
+        ),
+    ],
+)
+def test_suspend_and_resume_job_not_supported(
+    local_backend: LocalProcessBackend, test_case: TestCase
+) -> None:
+    """Test LocalProcessBackend rejects suspend_job and resume_job with a clear error."""
+    with pytest.raises(test_case.expected_error, match="LocalProcessBackend does not support"):
+        getattr(local_backend, test_case.config["method"])(BASIC_TRAIN_JOB_NAME)
+
+
 def test_name_option_sets_job_name(local_backend, mock_train_environment):
     """Test that Name option sets the custom job name."""
     custom_name = "my-custom-job-name"

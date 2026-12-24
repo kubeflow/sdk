@@ -312,6 +312,7 @@ class KubernetesBackend(RuntimeBackend):
         trainer_overrides = {}
         runtime_patches = None
         active_deadline_seconds = None
+        suspend = None
 
         if options:
             for option in options:
@@ -327,6 +328,7 @@ class KubernetesBackend(RuntimeBackend):
             trainer_overrides = spec_section.get("trainer", {})
             runtime_patches = spec_section.get("runtimePatches")
             active_deadline_seconds = spec_section.get("activeDeadlineSeconds")
+            suspend = spec_section.get("suspend")
 
         # Generate unique name for the TrainJob if not provided
         train_job_name = name or (
@@ -342,6 +344,7 @@ class KubernetesBackend(RuntimeBackend):
             trainer_overrides=trainer_overrides,
             runtime_patches=runtime_patches,
             active_deadline_seconds=active_deadline_seconds,
+            suspend=suspend,
         )
 
         # Build the TrainJob.
@@ -480,6 +483,7 @@ class KubernetesBackend(RuntimeBackend):
         job_statuses = {
             constants.TRAINJOB_CREATED,
             constants.TRAINJOB_RUNNING,
+            constants.TRAINJOB_SUSPENDED,
             constants.TRAINJOB_COMPLETE,
             constants.TRAINJOB_FAILED,
         }
@@ -540,6 +544,40 @@ class KubernetesBackend(RuntimeBackend):
             ) from e
 
         logger.debug(f"{constants.TRAINJOB_KIND} {self.namespace}/{name} has been deleted")
+
+    def suspend_job(self, name: str) -> None:
+        self._patch_trainjob_suspend(name, suspend=True)
+        logger.debug(f"{constants.TRAINJOB_KIND} {self.namespace}/{name} has been suspended")
+
+    def resume_job(self, name: str) -> None:
+        self._patch_trainjob_suspend(name, suspend=False)
+        logger.debug(f"{constants.TRAINJOB_KIND} {self.namespace}/{name} has been resumed")
+
+    def _patch_trainjob_suspend(self, name: str, suspend: bool) -> None:
+        """Set .spec.suspend with a merge patch, like `kubectl patch trainjob --type=merge`.
+
+        The Trainer controller reacts to it by suspending or resuming the TrainJob's JobSet.
+        Like get_job(), the request is bounded by the default timeout.
+        """
+        action = "suspend" if suspend else "resume"
+        try:
+            self.custom_api.patch_namespaced_custom_object(
+                constants.GROUP,
+                constants.VERSION,
+                self.namespace,
+                constants.TRAINJOB_PLURAL,
+                name,
+                {"spec": {"suspend": suspend}},
+                async_req=True,
+            ).get(common_constants.DEFAULT_TIMEOUT)
+        except multiprocessing.TimeoutError as e:
+            raise TimeoutError(
+                f"Timeout to {action} {constants.TRAINJOB_KIND}: {self.namespace}/{name}"
+            ) from e
+        except Exception as e:
+            raise RuntimeError(
+                f"Failed to {action} {constants.TRAINJOB_KIND}: {self.namespace}/{name}"
+            ) from e
 
     def get_job_events(self, name: str) -> list[types.Event]:
         # Get all pod names related to this TrainJob
@@ -764,13 +802,15 @@ class KubernetesBackend(RuntimeBackend):
             ) from e
 
         # Update the TrainJob status from its conditions.
+        # Complete and Failed take precedence over Suspended in any condition order.
         if trainjob_cr.status and trainjob_cr.status.conditions:
             for c in trainjob_cr.status.conditions:
-                if (
-                    c.type == constants.TRAINJOB_COMPLETE
-                    and c.status == "True"
-                    or c.type == constants.TRAINJOB_FAILED
-                    and c.status == "True"
+                if c.status == "True" and (
+                    c.type in {constants.TRAINJOB_COMPLETE, constants.TRAINJOB_FAILED}
+                    or (
+                        c.type == constants.TRAINJOB_SUSPENDED
+                        and trainjob.status == constants.TRAINJOB_CREATED
+                    )
                 ):
                     trainjob.status = c.type
         else:
@@ -802,6 +842,8 @@ class KubernetesBackend(RuntimeBackend):
         trainer_overrides: dict[str, Any] | None = None,
         runtime_patches: list[dict[str, Any]] | None = None,
         active_deadline_seconds: int | None = None,
+        *,
+        suspend: bool | None = None,
     ) -> models.TrainerV1alpha1TrainJobSpec:
         """Get TrainJob spec from the given parameters."""
 
@@ -853,6 +895,7 @@ class KubernetesBackend(RuntimeBackend):
             trainer=trainer_cr if trainer_cr != models.TrainerV1alpha1Trainer() else None,
             runtimePatches=runtime_patch_models,
             activeDeadlineSeconds=active_deadline_seconds,
+            suspend=suspend,
         )
 
         # Add initializer if users define it.

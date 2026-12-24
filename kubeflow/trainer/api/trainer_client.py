@@ -300,8 +300,8 @@ class TrainerClient:
 
         Args:
             name: Name of the TrainJob.
-            status: Expected statuses. Must be a subset of Created, Running, Complete, and
-                Failed statuses. Defaults to Complete.
+            status: Expected statuses. Must be a subset of Created, Running, Suspended,
+                Complete, and Failed statuses. Defaults to Complete.
             timeout: Maximum number of seconds to wait for the TrainJob to reach one of the
                 expected statuses. Defaults to 600.
             polling_interval: The polling interval in seconds to check TrainJob status.
@@ -349,3 +349,48 @@ class TrainerClient:
             >>> client.delete_job("s8d44aa4fb6d")
         """
         return self.backend.delete_job(name=name)
+
+    def suspend_job(self, name: str) -> None:
+        """Suspend the TrainJob.
+
+        The Trainer controller stops the TrainJob's training nodes and sets its status to
+        Suspended. The TrainJob is kept, so it can be resumed later with ``resume_job()``.
+        Training restarts from the beginning on resume, unless the training code loads its
+        own checkpoint.
+
+        Args:
+            name: Name of the TrainJob.
+
+        Raises:
+            NotImplementedError: The backend does not support suspending TrainJobs.
+            TimeoutError: Timeout occurred while suspending the TrainJob.
+            RuntimeError: Failed to suspend the TrainJob.
+
+        Examples:
+            >>> from kubeflow.trainer import TrainerClient
+            >>> client = TrainerClient()
+            >>> client.suspend_job("s8d44aa4fb6d")
+            >>> client.wait_for_job_status("s8d44aa4fb6d", status={"Suspended"})
+        """
+        self.backend.suspend_job(name=name)
+
+    def resume_job(self, name: str) -> None:
+        """Resume a suspended TrainJob.
+
+        The Trainer controller recreates the TrainJob's training nodes. This also starts a
+        TrainJob that was created with the ``Suspend()`` option.
+
+        Args:
+            name: Name of the TrainJob.
+
+        Raises:
+            NotImplementedError: The backend does not support resuming TrainJobs.
+            TimeoutError: Timeout occurred while resuming the TrainJob.
+            RuntimeError: Failed to resume the TrainJob.
+
+        Examples:
+            >>> from kubeflow.trainer import TrainerClient
+            >>> client = TrainerClient()
+            >>> client.resume_job("s8d44aa4fb6d")
+        """
+        self.backend.resume_job(name=name)

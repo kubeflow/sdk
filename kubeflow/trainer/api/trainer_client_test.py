@@ -21,6 +21,7 @@ from unittest.mock import Mock, patch
 import pytest
 
 from kubeflow.common.types import KubernetesBackendConfig
+from kubeflow.test.common import SUCCESS, TestCase
 from kubeflow.trainer.api.trainer_client import TrainerClient
 from kubeflow.trainer.backends.localprocess.types import LocalProcessBackendConfig
 
@@ -70,3 +71,30 @@ def test_backend_selection(test_case):
         client = TrainerClient(backend_config=test_case["backend_config"])
         backend_name = client.backend.__class__.__name__
         assert backend_name == test_case["expected_backend"]
+
+
+@pytest.mark.parametrize(
+    "test_case",
+    [
+        TestCase(
+            name="suspend job delegates to the backend",
+            expected_status=SUCCESS,
+            config={"method": "suspend_job", "name": "test-job"},
+        ),
+        TestCase(
+            name="resume job delegates to the backend",
+            expected_status=SUCCESS,
+            config={"method": "resume_job", "name": "test-job"},
+        ),
+    ],
+)
+def test_suspend_and_resume_job(test_case: TestCase) -> None:
+    """Test TrainerClient.suspend_job and resume_job call the matching backend method."""
+    client = TrainerClient(backend_config=LocalProcessBackendConfig())
+    client.backend = Mock()
+
+    getattr(client, test_case.config["method"])(test_case.config["name"])
+
+    getattr(client.backend, test_case.config["method"]).assert_called_once_with(
+        name=test_case.config["name"]
+    )
