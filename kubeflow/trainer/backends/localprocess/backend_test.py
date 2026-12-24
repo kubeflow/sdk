@@ -21,8 +21,12 @@ from unittest.mock import Mock, patch
 import pytest
 
 from kubeflow.test.common import FAILED, SUCCESS, TestCase
+from kubeflow.trainer.backends.localprocess import utils as local_utils
 from kubeflow.trainer.backends.localprocess.backend import LocalProcessBackend
-from kubeflow.trainer.backends.localprocess.constants import LOCAL_RUNTIME_IMAGE
+from kubeflow.trainer.backends.localprocess.constants import (
+    LOCAL_EXEC_FILENAME,
+    LOCAL_RUNTIME_IMAGE,
+)
 from kubeflow.trainer.backends.localprocess.types import (
     LocalProcessBackendConfig,
     LocalRuntimeTrainer,
@@ -580,3 +584,34 @@ def test_get_job_status(local_backend, test_case):
 
     status = local_backend._LocalProcessBackend__get_job_status(job)
     assert status == test_case.expected_output
+
+
+def test_get_command_using_train_func_nested_function(tmp_path):
+    """Test that multi-line strings of a nested function are unchanged in the script."""
+
+    def nested_train_func() -> None:
+        print("""Question:
+        Answer:""")
+
+    trainer = LocalRuntimeTrainer(
+        trainer_type=types.TrainerType.CUSTOM_TRAINER,
+        framework="torch",
+        image=LOCAL_RUNTIME_IMAGE,
+    )
+    trainer.set_command(("python",))
+    runtime = types.Runtime(
+        name=TORCH_RUNTIME, trainer=trainer, kind=types.RuntimeKind.TRAINING_RUNTIME
+    )
+
+    local_utils.get_command_using_train_func(
+        runtime, nested_train_func, None, str(tmp_path), BASIC_TRAIN_JOB_NAME
+    )
+
+    script = tmp_path / LOCAL_EXEC_FILENAME.format(BASIC_TRAIN_JOB_NAME)
+    assert script.read_text() == (
+        "if True:\n"
+        "    def nested_train_func() -> None:\n"
+        '        print("""Question:\n'
+        '        Answer:""")\n\n'
+        "nested_train_func()\n"
+    )

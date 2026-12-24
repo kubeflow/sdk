@@ -30,7 +30,7 @@ from urllib.parse import urlparse
 from kubeflow_trainer_api import models
 import requests
 
-from kubeflow.common.utils import validate_python_function
+from kubeflow.common.utils import get_function_source, validate_python_function
 from kubeflow.trainer.constants import constants
 from kubeflow.trainer.types import types
 
@@ -356,14 +356,10 @@ def get_command_using_train_func(
     validate_python_function(train_func)
 
     # Extract the function implementation.
-    func_code = inspect.getsource(train_func)
+    func_code = get_function_source(train_func)
 
     # Extract the file name where the function is defined.
     func_file = os.path.basename(inspect.getfile(train_func))
-
-    # Function might be defined in some indented scope (e.g. in another function).
-    # We need to dedent the function code.
-    func_code = textwrap.dedent(func_code)
 
     # Wrap function code to execute it from the file. For example:
     # TODO (andreyvelich): Find a better way to run users' scripts.
