@@ -56,9 +56,196 @@ def sample_train_func_kwargs(a: int, b: str, c: float) -> str:
     return "ok"
 
 
+def _build_replicated_job(
+    trainer: bool = True,
+    pod_template: bool = True,
+    limits: dict[str, str] | None = None,
+) -> models.JobsetV1alpha2ReplicatedJob:
+    """Build a ReplicatedJob with one GPU per node and, optionally, the trainer container."""
+    limits = limits or {constants.GPU_LABEL: "1"}
+    return models.JobsetV1alpha2ReplicatedJob(
+        name=constants.NODE,
+        template=models.IoK8sApiBatchV1JobTemplateSpec(
+            metadata=models.IoK8sApimachineryPkgApisMetaV1ObjectMeta(
+                labels={constants.TRAINJOB_ANCESTOR_LABEL: "trainer"} if trainer else None
+            ),
+            spec=(
+                models.IoK8sApiBatchV1JobSpec(
+                    template=models.IoK8sApiCoreV1PodTemplateSpec(
+                        spec=models.IoK8sApiCoreV1PodSpec(
+                            containers=[
+                                models.IoK8sApiCoreV1Container(
+                                    name=constants.NODE,
+                                    image="example.com/image",
+                                    resources=models.IoK8sApiCoreV1ResourceRequirements(
+                                        limits={
+                                            name: models.IoK8sApimachineryPkgApiResourceQuantity(
+                                                value
+                                            )
+                                            for name, value in limits.items()
+                                        }
+                                    ),
+                                )
+                            ]
+                        )
+                    )
+                )
+                if pod_template
+                else None
+            ),
+        ),
+    )
+
+
+def _build_training_runtime(
+    name: str | None = "test-runtime",
+    ml_policy: models.TrainerV1alpha1MLPolicy | None = None,
+    replicated_jobs: list[models.JobsetV1alpha2ReplicatedJob] | None = None,
+) -> models.TrainerV1alpha1TrainingRuntime:
+    return models.TrainerV1alpha1TrainingRuntime(
+        kind=types.RuntimeKind.TRAINING_RUNTIME.value,
+        metadata=models.IoK8sApimachineryPkgApisMetaV1ObjectMeta(
+            name=name,
+            labels={constants.RUNTIME_FRAMEWORK_LABEL: "torch"},
+        ),
+        spec=models.TrainerV1alpha1TrainingRuntimeSpec(
+            mlPolicy=ml_policy,
+            template=models.TrainerV1alpha1JobSetTemplateSpec(
+                spec=models.JobsetV1alpha2JobSetSpec(replicatedJobs=replicated_jobs),
+            ),
+        ),
+    )
+
+
 # --------------------------
 # Tests
 # --------------------------
+
+
+@pytest.mark.parametrize(
+    "test_case",
+    [
+        TestCase(
+            name="torch runtime uses torchrun and multiplies devices by the number of nodes",
+            config={"ml_policy": models.TrainerV1alpha1MLPolicy(torch={}, numNodes=2)},
+            expected_output=(2, "2", constants.TORCH_COMMAND),
+        ),
+        TestCase(
+            name="mpi runtime uses mpirun and numProcPerNode as devices per node",
+            config={
+                "ml_policy": models.TrainerV1alpha1MLPolicy(
+                    mpi=models.TrainerV1alpha1MPIMLPolicySource(numProcPerNode=4),
+                    numNodes=2,
+                )
+            },
+            expected_output=(2, "8", constants.MPI_COMMAND),
+        ),
+        TestCase(
+            name="runtime without mlPolicy is a single-node PlainML runtime",
+            config={"ml_policy": None},
+            expected_output=(1, "1", constants.DEFAULT_COMMAND),
+        ),
+        TestCase(
+            name="mlPolicy with only numNodes is a multi-node PlainML runtime",
+            config={"ml_policy": models.TrainerV1alpha1MLPolicy(numNodes=3)},
+            expected_output=(3, "3", constants.DEFAULT_COMMAND),
+        ),
+    ],
+)
+def test_get_runtime_trainer(test_case: TestCase) -> None:
+    print("Executing test:", test_case.name)
+    trainer = utils.get_runtime_trainer(
+        framework="torch",
+        replicated_jobs=[_build_replicated_job()],
+        ml_policy=test_case.config["ml_policy"],
+    )
+
+    assert trainer.trainer_type == types.TrainerType.CUSTOM_TRAINER
+    assert trainer.image == "example.com/image"
+    assert trainer.device == "gpu"
+    assert (trainer.num_nodes, trainer.device_count, trainer.command) == test_case.expected_output
+    print("test execution complete")
+
+
+@pytest.mark.parametrize(
+    "test_case",
+    [
+        TestCase(
+            name="runtime without mlPolicy is valid",
+            expected_status=SUCCESS,
+            config={"runtime": _build_training_runtime(replicated_jobs=[_build_replicated_job()])},
+        ),
+        TestCase(
+            name="runtime without name is invalid",
+            expected_status=FAILED,
+            config={
+                "runtime": _build_training_runtime(
+                    name=None, replicated_jobs=[_build_replicated_job()]
+                )
+            },
+            expected_output="TrainingRuntime is invalid: missing metadata.name",
+        ),
+        TestCase(
+            name="runtime without replicatedJobs is invalid",
+            expected_status=FAILED,
+            config={"runtime": _build_training_runtime(replicated_jobs=None)},
+            expected_output=(
+                "TrainingRuntime test-runtime is invalid: missing spec.template.spec.replicatedJobs"
+            ),
+        ),
+        TestCase(
+            name="runtime with a ReplicatedJob without pod template is invalid",
+            expected_status=FAILED,
+            config={
+                "runtime": _build_training_runtime(
+                    replicated_jobs=[_build_replicated_job(pod_template=False)]
+                )
+            },
+            expected_output=(
+                "TrainingRuntime test-runtime is invalid: "
+                "ReplicatedJob node is missing template.spec.template.spec"
+            ),
+        ),
+        TestCase(
+            name="runtime without trainer container is invalid",
+            expected_status=FAILED,
+            config={
+                "runtime": _build_training_runtime(
+                    replicated_jobs=[_build_replicated_job(trainer=False)]
+                )
+            },
+            expected_output=(
+                "TrainingRuntime test-runtime is invalid: missing trainer container "
+                "(a 'node' container with an image in a ReplicatedJob labeled "
+                "trainer.kubeflow.org/trainjob-ancestor-step)"
+            ),
+        ),
+        TestCase(
+            name="runtime with unsupported trainer resource limits is invalid",
+            expected_status=FAILED,
+            config={
+                "runtime": _build_training_runtime(
+                    replicated_jobs=[_build_replicated_job(limits={"memory": "1Gi"})]
+                )
+            },
+            expected_output=(
+                "TrainingRuntime test-runtime is invalid: "
+                "can't get the device type from trainer container limits ['memory']"
+            ),
+        ),
+    ],
+)
+def test_validate_runtime_cr(test_case: TestCase) -> None:
+    print("Executing test:", test_case.name)
+    try:
+        utils.validate_runtime_cr(test_case.config["runtime"])
+
+        assert test_case.expected_status == SUCCESS
+
+    except ValueError as e:
+        assert test_case.expected_status == FAILED
+        assert str(e) == test_case.expected_output
+    print("test execution complete")
 
 
 @pytest.mark.parametrize(
