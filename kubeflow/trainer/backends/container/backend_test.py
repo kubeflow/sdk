@@ -80,6 +80,9 @@ class MockContainerAdapter(BaseContainerClientAdapter):
         labels: dict[str, str],
         volumes: dict[str, dict[str, str]],
         working_dir: str,
+        *,
+        cpus: float | None = None,
+        mem_limit: int | None = None,
     ) -> str:
         container_id = f"container-{len(self.containers_created)}"
         self.containers_created.append(
@@ -93,6 +96,8 @@ class MockContainerAdapter(BaseContainerClientAdapter):
                 "labels": labels,
                 "volumes": volumes,
                 "working_dir": working_dir,
+                "cpus": cpus,
+                "mem_limit": mem_limit,
                 "status": "running",
                 "exit_code": None,
             }
@@ -469,6 +474,41 @@ def test_get_runtime_packages(container_backend):
                 "resources_per_node": {"cpu": "16"},
                 "expected_containers": 1,
                 "expected_nproc_per_node": 1,
+                "expected_cpus": 16.0,
+            },
+        ),
+        TestCase(
+            name="train with CPU and memory limits",
+            expected_status=SUCCESS,
+            config={
+                "num_nodes": 1,
+                "resources_per_node": {"cpu": 2, "memory": "2Gi"},
+                "expected_containers": 1,
+                "expected_cpus": 2.0,
+                "expected_mem_limit": 2 * 1024**3,
+            },
+        ),
+        TestCase(
+            name="train with millicore CPU and a byte-size memory limit",
+            expected_status=SUCCESS,
+            config={
+                "num_nodes": 1,
+                "resources_per_node": {"cpu": "500m", "memory": "10G"},
+                "expected_containers": 1,
+                "expected_cpus": 0.5,
+                "expected_mem_limit": 10**10,
+            },
+        ),
+        TestCase(
+            name="train with GPUs leaves the CPU and memory limits unset",
+            expected_status=SUCCESS,
+            config={
+                "num_nodes": 1,
+                "resources_per_node": {"gpu": "2"},
+                "expected_containers": 1,
+                "expected_nproc_per_node": 2,
+                "expected_cpus": None,
+                "expected_mem_limit": None,
             },
         ),
         TestCase(
@@ -707,6 +747,19 @@ def test_train(container_backend, monkeypatch, tmp_path, test_case):
             assert "pip install" in command_str
             for package in test_case.config["packages"]:
                 assert package in command_str
+
+        # Check the container resource limits if specified
+        if "expected_cpus" in test_case.config:
+            container = container_backend._adapter.containers_created[0]
+            assert container["cpus"] == test_case.config["expected_cpus"], (
+                f"Expected cpus={test_case.config['expected_cpus']}, got: {container['cpus']}"
+            )
+        if "expected_mem_limit" in test_case.config:
+            container = container_backend._adapter.containers_created[0]
+            assert container["mem_limit"] == test_case.config["expected_mem_limit"], (
+                f"Expected mem_limit={test_case.config['expected_mem_limit']}, "
+                f"got: {container['mem_limit']}"
+            )
 
         # Check nproc_per_node if specified
         if "expected_nproc_per_node" in test_case.config:

@@ -12,6 +12,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import decimal
+
 import pytest
 
 from kubeflow.common.constants import UNKNOWN
@@ -206,3 +208,103 @@ def test_get_training_script_code(test_case: TestCase):
             match=test_case.expected_output,
         ):
             container_utils.get_training_script_code(trainer)
+
+
+@pytest.mark.parametrize(
+    "resources_per_node,expected",
+    [
+        (None, (None, None)),
+        ({}, (None, None)),
+        ({"gpu": 1}, (None, None)),
+        ({"cpu": 5}, (5.0, None)),
+        ({"cpu": "5"}, (5.0, None)),
+        ({"cpu": 2.5}, (2.5, None)),
+        ({"cpu": "500m"}, (0.5, None)),
+        ({"memory": "10G"}, (None, 10 * 10**9)),
+        ({"memory": "2Gi"}, (None, 2 * 1024**3)),
+        ({"memory": "512Mi"}, (None, 512 * 1024**2)),
+        ({"memory": "1.5Gi"}, (None, 3 * 1024**3 // 2)),
+        ({"memory": 1024}, (None, 1024)),
+        ({"cpu": 2, "memory": "2Gi"}, (2.0, 2 * 1024**3)),
+        ({"gpu": 4, "cpu": 8, "memory": "32G"}, (8.0, 32 * 10**9)),
+    ],
+)
+def test_container_resource_limits(
+    resources_per_node: dict | None, expected: tuple[float | None, int | None]
+):
+    assert container_utils.container_resource_limits(resources_per_node) == expected
+
+
+@pytest.mark.parametrize(
+    "resources_per_node",
+    [
+        {"cpu": "two"},
+        {"cpu": "5x"},
+        {"cpu": 0},
+        {"cpu": -1},
+        {"cpu": True},
+        {"memory": "10 gigabytes"},
+        {"memory": "2g"},
+        {"memory": "2GB"},
+        {"memory": "Gi"},
+        {"memory": 0},
+        {"memory": True},
+    ],
+)
+def test_container_resource_limits_rejects_unparseable_values(resources_per_node: dict):
+    # A value the runtime cannot apply must not be dropped silently: that is the
+    # bug this translation exists to fix.
+    with pytest.raises(ValueError):
+        container_utils.container_resource_limits(resources_per_node)
+
+
+@pytest.mark.parametrize(
+    "cpu",
+    [float("inf"), float("-inf"), float("nan"), "inf", "nan", "Infinity", 10**400],
+)
+def test_container_resource_limits_rejects_non_finite_cpu(cpu: object) -> None:
+    # A non-finite value would reach the adapter and raise OverflowError when it
+    # converts to nano_cpus or a quota, so it is rejected here with the same
+    # error as any other unreadable value.
+    with pytest.raises(ValueError, match="not a finite number of CPUs"):
+        container_utils.container_resource_limits({"cpu": cpu})
+
+
+@pytest.mark.parametrize(
+    "memory,expected_bytes",
+    [
+        ("1.001G", 1_001_000_000),
+        ("2.5G", 2_500_000_000),
+        ("0.1k", 100),
+        ("1.5Gi", 1_610_612_736),
+    ],
+)
+def test_container_resource_limits_converts_fractional_memory_exactly(
+    memory: str, expected_bytes: int
+) -> None:
+    # float arithmetic turns 1.001G into 1000999999, a byte count nobody asked
+    # for; the conversion has to be exact.
+    assert container_utils.container_resource_limits({"memory": memory}) == (None, expected_bytes)
+
+
+def test_container_resource_limits_ignores_decimal_context() -> None:
+    # The conversion must not depend on the caller's Decimal context: at a
+    # precision of 3 the product would round to 1000000000 bytes.
+    with decimal.localcontext() as context:
+        context.prec = 3
+        assert container_utils.container_resource_limits({"memory": "1.001G"}) == (
+            None,
+            1_001_000_000,
+        )
+        # Thirty-one significant digits would round up to the next byte under
+        # the default precision.
+        assert container_utils.container_resource_limits(
+            {"memory": "0.99999999999999999999999999999G"}
+        ) == (None, 999_999_999)
+
+
+def test_container_resource_limits_accepts_padded_memory_quantity() -> None:
+    # A long run of zeros carries no value, but it would still count towards the
+    # interpreter's integer-conversion digit limit if it reached int().
+    padded = "1." + "0" * 5000 + "G"
+    assert container_utils.container_resource_limits({"memory": padded}) == (None, 10**9)

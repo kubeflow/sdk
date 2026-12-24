@@ -18,8 +18,10 @@ Utility functions for the Container backend.
 
 from dataclasses import dataclass
 import logging
+import math
 import os
 from pathlib import Path
+import re
 import shlex
 
 from kubeflow.common.constants import UNKNOWN
@@ -336,3 +338,139 @@ def get_model_initializer(model: types.BaseInitializer, config) -> ContainerInit
         command=["bash", "-c", "python -m pkg.initializers.model"],
         env=env,
     )
+
+
+# Memory quantities use the same suffixes as resources_per_node on the Kubernetes
+# backend: Ki/Mi/Gi/Ti/Pi/Ei are powers of 1024 and k/M/G/T/P/E are powers of 1000.
+# A plain number is a byte count. The container runtime itself only takes bytes,
+# and it does not understand the Kubernetes spellings, so they are converted here.
+_MEMORY_UNITS = {
+    "": 1,
+    "k": 10**3,
+    "M": 10**6,
+    "G": 10**9,
+    "T": 10**12,
+    "P": 10**15,
+    "E": 10**18,
+    "Ki": 2**10,
+    "Mi": 2**20,
+    "Gi": 2**30,
+    "Ti": 2**40,
+    "Pi": 2**50,
+    "Ei": 2**60,
+}
+_MEMORY_QUANTITY_PATTERN = re.compile(r"^(\d+(?:\.\d+)?)(Ki|Mi|Gi|Ti|Pi|Ei|k|M|G|T|P|E)?$")
+
+
+def container_resource_limits(
+    resources_per_node: dict | None,
+) -> tuple[float | None, int | None]:
+    """Translate ``resources_per_node`` into container runtime limits.
+
+    The container backend runs training in a local container, so the ``cpu`` and
+    ``memory`` entries of ``resources_per_node`` become that container's own
+    limits rather than being dropped. ``cpu`` becomes a fractional CPU count and
+    ``memory`` a byte count.
+
+    Args:
+        resources_per_node: The trainer's ``resources_per_node`` mapping, or None.
+
+    Returns:
+        A ``(cpus, mem_limit)`` tuple, where ``cpus`` is a fractional CPU count and
+        ``mem_limit`` a byte count. An entry is None when that resource was not
+        requested, so the caller can leave the runtime default in place.
+
+    Raises:
+        ValueError: If ``cpu`` or ``memory`` is present but cannot be interpreted.
+    """
+    if not resources_per_node:
+        return None, None
+
+    return (
+        _parse_cpu_limit(resources_per_node.get("cpu")),
+        _parse_memory_limit(resources_per_node.get("memory")),
+    )
+
+
+def _parse_cpu_limit(cpu: object) -> float | None:
+    """Parse a cpu entry into a fractional CPU count."""
+    if cpu is None:
+        return None
+
+    if isinstance(cpu, bool):
+        raise ValueError(f"Invalid cpu resource: {cpu!r} is not a number of CPUs")
+
+    if isinstance(cpu, int | float):
+        try:
+            cpus = float(cpu)
+        except OverflowError as e:
+            # An integer too large for a float is as unusable as inf, so it gets
+            # the same error as the other non-finite values.
+            raise ValueError(f"Invalid cpu resource: {cpu!r} is not a finite number of CPUs") from e
+    elif isinstance(cpu, str):
+        raw = cpu.strip()
+        try:
+            # Kubernetes-style millicores, for example "500m", are a thousandth
+            # of a CPU.
+            cpus = float(raw[:-1]) / 1000 if raw.endswith("m") else float(raw)
+        except (ValueError, OverflowError) as e:
+            raise ValueError(f"Invalid cpu resource: {cpu!r} is not a number of CPUs") from e
+    else:
+        raise ValueError(f"Invalid cpu resource: {cpu!r} is not a number of CPUs")
+
+    if not math.isfinite(cpus):
+        # inf and nan would reach the adapter and raise OverflowError when it
+        # converts to nano_cpus or a quota, so they are rejected here with the
+        # same error as any other unreadable value.
+        raise ValueError(f"Invalid cpu resource: {cpu!r} is not a finite number of CPUs")
+
+    if cpus <= 0:
+        raise ValueError(f"Invalid cpu resource: {cpu!r} must be greater than zero")
+    return cpus
+
+
+def _quantity_to_bytes(quantity: str, multiplier: int) -> int:
+    """Scale a decimal quantity string to bytes with integer arithmetic.
+
+    Multiplying Decimals would round the product to the caller's context
+    precision, so ``1.001G`` could come back as 1000000000 bytes when a caller
+    had lowered that precision. The digits are scaled by their own decimal
+    places instead, which gives the same answer whatever the context is.
+    """
+    whole, _, fraction = quantity.partition(".")
+    # Redundant zeros carry no value but do count towards the interpreter's
+    # integer-conversion digit limit, so they are dropped before converting.
+    fraction = fraction.rstrip("0")
+    digits = (whole + fraction).lstrip("0") or "0"
+    return (int(digits) * multiplier) // 10 ** len(fraction)
+
+
+def _parse_memory_limit(memory: object) -> int | None:
+    """Parse a memory entry into a byte count.
+
+    Fractional quantities are converted with integer arithmetic rather than
+    float or Decimal, so ``1.001G`` is exactly 1001000000 bytes whatever the
+    caller's Decimal context is.
+    """
+    if memory is None:
+        return None
+
+    if isinstance(memory, bool):
+        raise ValueError(f"Invalid memory resource: {memory!r} is not a byte size")
+
+    if isinstance(memory, int):
+        limit = memory
+    elif isinstance(memory, str):
+        match = _MEMORY_QUANTITY_PATTERN.match(memory.strip())
+        if match is None:
+            raise ValueError(
+                f"Invalid memory resource: {memory!r} is not a byte size such as "
+                "'2Gi', '10G' or '1024'"
+            )
+        limit = _quantity_to_bytes(match.group(1), _MEMORY_UNITS[match.group(2) or ""])
+    else:
+        raise ValueError(f"Invalid memory resource: {memory!r} is not a byte size")
+
+    if limit <= 0:
+        raise ValueError(f"Invalid memory resource: {memory!r} must be greater than zero")
+    return limit
