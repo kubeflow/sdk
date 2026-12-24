@@ -146,6 +146,20 @@ variables into your training pods and you can report real-time progress:
 This is safe to call in any environment — it returns ``False`` silently if not running
 inside a Kubeflow TrainJob with the feature gate enabled.
 
+Read the reported progress back with ``get_job()``. ``trainer_status`` is ``None`` until
+the training script reports for the first time:
+
+.. code-block:: python
+
+   job = client.get_job(job_name)
+   if job.trainer_status:
+       if job.trainer_status.progress_percentage is not None:
+           print(f"Progress: {job.trainer_status.progress_percentage}%")
+       if job.trainer_status.estimated_remaining_seconds is not None:
+           print(f"ETA:      {job.trainer_status.estimated_remaining_seconds}s")
+       for metric in job.trainer_status.metrics:
+           print(f"{metric.name}: {metric.value}")
+
 .. note::
 
    For HuggingFace Transformers, use ``KubeflowCallback`` which reports progress

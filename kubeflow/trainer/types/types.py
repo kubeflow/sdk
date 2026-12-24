@@ -288,6 +288,43 @@ class Step:
     device_count: str = common_constants.UNKNOWN
 
 
+# Representation for a metric reported by the TrainJob's training script.
+@dataclass
+class TrainerMetric:
+    """A metric reported by the training script, e.g. loss or accuracy.
+
+    Args:
+        name (`str`): The metric name, e.g. "loss" or "eval_accuracy".
+        value (`str`): The latest metric value, kept as the string stored in the TrainJob.
+    """
+
+    name: str
+    value: str
+
+
+# Representation for the TrainJob progress and metrics reported by the training script.
+@dataclass
+class TrainerStatus:
+    """The latest progress and metrics reported by the TrainJob's training script.
+
+    The training script reports them with `update_trainjob_status()` or the HuggingFace
+    Transformers callback when the Trainer `TrainJobStatus` feature gate is enabled.
+
+    Args:
+        progress_percentage (`Optional[int]`): How complete the TrainJob is, from 0 to 100.
+            None if unknown.
+        estimated_remaining_seconds (`Optional[int]`): Estimated time until the TrainJob
+            completes. None if unknown.
+        metrics (`list[TrainerMetric]`): The latest metrics, in the order they were reported.
+        last_updated_time (`Optional[datetime]`): When the training script last reported.
+    """
+
+    progress_percentage: int | None = None
+    estimated_remaining_seconds: int | None = None
+    metrics: list[TrainerMetric] = field(default_factory=list)
+    last_updated_time: datetime | None = None
+
+
 # Representation for the TrainJob.
 @dataclass
 class TrainJob:
@@ -297,6 +334,8 @@ class TrainJob:
     num_nodes: int
     creation_timestamp: datetime
     status: str = common_constants.UNKNOWN
+    # None until the training script reports progress (only on the Kubernetes backend).
+    trainer_status: TrainerStatus | None = None
 
 
 # Representation for TrainJob events.

@@ -234,6 +234,28 @@ def get_trainjob_node_step(
     return step
 
 
+def get_trainer_status(
+    trainjob_status: models.TrainerV1alpha1TrainJobStatus | None,
+) -> types.TrainerStatus | None:
+    """
+    Get the progress and metrics reported by the training script from the TrainJob status.
+    Returns None when nothing was reported, e.g. the TrainJobStatus feature gate is disabled.
+    """
+    if not (trainjob_status and trainjob_status.trainer_status):
+        return None
+
+    trainer_status = trainjob_status.trainer_status
+    return types.TrainerStatus(
+        progress_percentage=trainer_status.progress_percentage,
+        estimated_remaining_seconds=trainer_status.estimated_remaining_seconds,
+        metrics=[
+            types.TrainerMetric(name=metric.name, value=metric.value)
+            for metric in trainer_status.metrics or []
+        ],
+        last_updated_time=trainer_status.last_updated_time,
+    )
+
+
 def get_resources_per_node(
     resources_per_node: dict,
 ) -> models.IoK8sApiCoreV1ResourceRequirements:
