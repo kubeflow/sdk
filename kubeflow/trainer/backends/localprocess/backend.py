@@ -14,12 +14,15 @@
 from collections.abc import Callable, Iterator
 from datetime import datetime
 import logging
+import os
 import random
+import shutil
 import string
 import tempfile
 import time
 import uuid
 
+from kubeflow.trainer.backends import local_workspace
 from kubeflow.trainer.backends.base import RuntimeBackend
 from kubeflow.trainer.backends.localprocess import utils as local_utils
 from kubeflow.trainer.backends.localprocess.constants import local_runtimes
@@ -30,7 +33,9 @@ from kubeflow.trainer.backends.localprocess.types import (
     LocalProcessBackendConfig,
 )
 from kubeflow.trainer.constants import constants
+from kubeflow.trainer.options.common import WORKSPACE_KEY
 from kubeflow.trainer.types import types
+from kubeflow.trainer.workspace.types import WorkspaceRef, WorkspaceSnapshot
 
 logger = logging.getLogger(__name__)
 
@@ -85,6 +90,7 @@ class LocalProcessBackend(RuntimeBackend):
 
         # Process options to extract configuration
         name = None
+        workspace = None
         if options:
             job_spec = {}
             for option in options:
@@ -92,6 +98,7 @@ class LocalProcessBackend(RuntimeBackend):
 
             metadata_section = job_spec.get("metadata", {})
             name = metadata_section.get("name")
+            workspace = job_spec.get(WORKSPACE_KEY)
 
         # Generate train job name if not provided via options
         trainjob_name = name or (
@@ -103,9 +110,27 @@ class LocalProcessBackend(RuntimeBackend):
         if not isinstance(trainer, types.CustomTrainer):
             raise ValueError("CustomTrainer must be set with LocalProcessBackend")
 
+        # Snapshot the workspace before creating anything, so that selection errors surface
+        # without leaving a temp dir behind.
+        snapshot = None
+        if workspace is not None:
+            snapshot = local_workspace.pack(
+                workspace.path,
+                include=workspace.include,
+                exclude=workspace.exclude,
+                max_size_bytes=workspace.max_size_bytes,
+            )
+
         # create temp dir
         venv_dir = tempfile.mkdtemp(prefix=trainjob_name)
         logger.debug(f"operating in {venv_dir}")
+
+        workspace_script = ""
+        workspace_ref = None
+        if snapshot is not None:
+            workspace_dir = self.__install_workspace(snapshot, venv_dir)
+            workspace_script = local_workspace.activate_script(workspace_dir, snapshot.sha256)
+            workspace_ref = local_workspace.ref(snapshot.sha256, workspace_dir)
 
         # get local runtime trainer
         runtime.trainer = local_utils.get_local_runtime_trainer(
@@ -121,6 +146,7 @@ class LocalProcessBackend(RuntimeBackend):
             train_job_name=trainjob_name,
             venv_dir=venv_dir,
             cleanup_venv=self.cfg.cleanup_venv,
+            workspace_script=workspace_script,
         )
 
         # set the command in the runtime trainer
@@ -140,6 +166,8 @@ class LocalProcessBackend(RuntimeBackend):
             step_name="train",
             job=train_job,
             runtime=runtime,
+            workspace=snapshot,
+            workspace_ref=workspace_ref,
         )
         # start the job.
         train_job.start()
@@ -162,6 +190,7 @@ class LocalProcessBackend(RuntimeBackend):
                         types.Step(name=s.step_name, pod_name=s.step_name, status=s.job.status)
                         for s in _job.steps
                     ],
+                    workspace=_job.workspace_ref,
                 )
             )
         return result
@@ -188,6 +217,7 @@ class LocalProcessBackend(RuntimeBackend):
             runtime=_job.runtime,
             num_nodes=1,
             status=status,
+            workspace=_job.workspace_ref,
         )
 
     def get_job_logs(
@@ -265,6 +295,16 @@ class LocalProcessBackend(RuntimeBackend):
         # remove the job from the list of jobs
         self.__local_jobs.remove(_job)
 
+    def get_job_workspace(self, name: str, path: str | os.PathLike) -> WorkspaceSnapshot:
+        _job = next((j for j in self.__local_jobs if j.name == name), None)
+        if _job is None:
+            raise ValueError(f"No TrainJob with name {name}")
+        if _job.workspace is None:
+            raise ValueError(f"TrainJob {name} was not created with a Workspace")
+
+        # The archive is kept in memory: the job temp dir is removed when cleanup_venv is set.
+        return local_workspace.restore(_job.workspace.archive, _job.workspace.sha256, path)
+
     def __get_job_status(self, job: LocalBackendJobs) -> str:
         if not job.steps:
             return constants.TRAINJOB_CREATED
@@ -287,10 +327,18 @@ class LocalProcessBackend(RuntimeBackend):
         step_name: str,
         job: LocalJob,
         runtime: types.Runtime,
+        workspace: WorkspaceSnapshot | None = None,
+        workspace_ref: WorkspaceRef | None = None,
     ):
         existing_jobs = [j for j in self.__local_jobs if j.name == train_job_name]
         if not existing_jobs:
-            _job = LocalBackendJobs(name=train_job_name, runtime=runtime, created=datetime.now())
+            _job = LocalBackendJobs(
+                name=train_job_name,
+                runtime=runtime,
+                created=datetime.now(),
+                workspace=workspace,
+                workspace_ref=workspace_ref,
+            )
             self.__local_jobs.append(_job)
         else:
             _job = existing_jobs[0]
@@ -301,6 +349,22 @@ class LocalProcessBackend(RuntimeBackend):
             _job.steps.append(_step)
         else:
             logger.warning(f"Step '{step_name}' already registered.")
+
+    @staticmethod
+    def __install_workspace(snapshot: WorkspaceSnapshot, venv_dir: str) -> str:
+        """Extract the snapshot into ``<venv_dir>/code`` and return that directory.
+
+        The training function runs from there with it first on ``PYTHONPATH``, like on
+        Kubernetes. Its entry file stays in ``venv_dir``, outside the user's tree. The temp
+        dir is removed if the extraction fails.
+        """
+        try:
+            workspace_dir = local_workspace.install(snapshot, venv_dir)
+        except Exception:
+            shutil.rmtree(venv_dir, ignore_errors=True)
+            raise
+        logger.debug(f"Workspace {snapshot.sha256} extracted into {workspace_dir}")
+        return workspace_dir
 
     def __convert_local_runtime_to_runtime(self, local_runtime) -> types.Runtime:
         return types.Runtime(
