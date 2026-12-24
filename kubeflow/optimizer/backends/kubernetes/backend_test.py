@@ -262,13 +262,15 @@ def create_experiment_cr(
     namespace: str = DEFAULT_NAMESPACE,
     status_conditions: list[models.V1beta1ExperimentCondition] | None = None,
     best_trial: models.V1beta1OptimalTrial | None = None,
+    trial_counts: dict[str, int] | None = None,
 ) -> models.V1beta1Experiment:
     """Create a mock Experiment CR."""
     status = None
-    if status_conditions is not None or best_trial is not None:
+    if status_conditions is not None or best_trial is not None or trial_counts is not None:
         status = models.V1beta1ExperimentStatus(
             conditions=status_conditions,
             currentOptimalTrial=best_trial,
+            **(trial_counts or {}),
         )
 
     return models.V1beta1Experiment(
@@ -576,6 +578,58 @@ def test_get_job(optimizer_backend, test_case):
             ),
         ),
         TestCase(
+            name="succeeded condition with every trial failed maps to OPTIMIZATION_JOB_FAILED",
+            expected_status=SUCCESS,
+            config={
+                "name": "all-trials-failed-job",
+                "conditions": [
+                    models.V1beta1ExperimentCondition(
+                        type=constants.EXPERIMENT_SUCCEEDED, status="True"
+                    ),
+                ],
+                "trial_counts": {"trialsFailed": 2},
+            },
+            expected_output=get_optimization_job_data_type(
+                name="all-trials-failed-job",
+                status=constants.OPTIMIZATION_JOB_FAILED,
+            ),
+        ),
+        TestCase(
+            name="succeeded condition with some trials failed maps to OPTIMIZATION_JOB_COMPLETE",
+            expected_status=SUCCESS,
+            config={
+                "name": "some-trials-failed-job",
+                "conditions": [
+                    models.V1beta1ExperimentCondition(
+                        type=constants.EXPERIMENT_SUCCEEDED, status="True"
+                    ),
+                ],
+                "trial_counts": {"trialsFailed": 1, "trialsSucceeded": 1},
+            },
+            expected_output=get_optimization_job_data_type(
+                name="some-trials-failed-job",
+                status=constants.OPTIMIZATION_JOB_COMPLETE,
+            ),
+        ),
+        TestCase(
+            name="succeeded condition with early stopped and failed trials maps to "
+            "OPTIMIZATION_JOB_COMPLETE",
+            expected_status=SUCCESS,
+            config={
+                "name": "early-stopped-job",
+                "conditions": [
+                    models.V1beta1ExperimentCondition(
+                        type=constants.EXPERIMENT_SUCCEEDED, status="True"
+                    ),
+                ],
+                "trial_counts": {"trialsFailed": 1, "trialsEarlyStopped": 1},
+            },
+            expected_output=get_optimization_job_data_type(
+                name="early-stopped-job",
+                status=constants.OPTIMIZATION_JOB_COMPLETE,
+            ),
+        ),
+        TestCase(
             name="failed condition maps to OPTIMIZATION_JOB_FAILED",
             expected_status=SUCCESS,
             config={
@@ -628,7 +682,11 @@ def test_get_job_status_conditions(optimizer_backend, test_case):
     conditions = test_case.config.get("conditions")
     trial_status = test_case.config.get("trial_status", trainer_constants.TRAINJOB_COMPLETE)
 
-    experiment = create_experiment_cr(name=job_name, status_conditions=conditions)
+    experiment = create_experiment_cr(
+        name=job_name,
+        status_conditions=conditions,
+        trial_counts=test_case.config.get("trial_counts"),
+    )
 
     def patched_get(*args, **kwargs):
         mock_thread = Mock()
@@ -1017,6 +1075,20 @@ def test_get_best_results(optimizer_backend, test_case):
             expected_error=RuntimeError,
         ),
         TestCase(
+            name="job with every trial failed raises when waiting for complete",
+            expected_status=FAILED,
+            config={
+                "name": BASIC_OPTIMIZATION_JOB_NAME,
+                "_conditions": [
+                    models.V1beta1ExperimentCondition(
+                        type=constants.EXPERIMENT_SUCCEEDED, status="True"
+                    ),
+                ],
+                "_trial_counts": {"trialsFailed": 2},
+            },
+            expected_error=RuntimeError,
+        ),
+        TestCase(
             name="timeout error to wait for failed status",
             expected_status=FAILED,
             config={
@@ -1041,7 +1113,11 @@ def test_wait_for_job_status(optimizer_backend, test_case):
     job_name = test_case.config.get("name", BASIC_OPTIMIZATION_JOB_NAME)
     status_conditions = test_case.config.get("_conditions")
 
-    experiment = create_experiment_cr(name=job_name, status_conditions=status_conditions)
+    experiment = create_experiment_cr(
+        name=job_name,
+        status_conditions=status_conditions,
+        trial_counts=test_case.config.get("_trial_counts"),
+    )
 
     def patched_get(*args, **kwargs):
         mock_thread = Mock()
