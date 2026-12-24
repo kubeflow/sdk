@@ -56,6 +56,13 @@ TRAINJOB_ANCESTOR_LABEL = "trainer.kubeflow.org/trainjob-ancestor-step"
 # The label key to identify ML framework that runtime uses (e.g. torch, deepspeed, torchtune, etc.)
 RUNTIME_FRAMEWORK_LABEL = "trainer.kubeflow.org/framework"
 
+# The label and value Kubeflow Trainer uses to mark a deprecated runtime.
+RUNTIME_SUPPORT_LABEL = "trainer.kubeflow.org/support"
+RUNTIME_SUPPORT_DEPRECATED = "deprecated"
+RUNTIME_DEPRECATION_POLICY_URL = (
+    "https://trainer.kubeflow.org/en/latest/operator-guides/runtime.html#runtime-deprecation-policy"
+)
+
 # The name of the ReplicatedJob and container of the dataset initializer.
 # Also, it represents the `trainjob-ancestor-step` label value for the dataset initializer step.
 DATASET_INITIALIZER = "dataset-initializer"
