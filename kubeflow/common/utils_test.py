@@ -44,6 +44,39 @@ def sample_decorated_function() -> None:
     pass
 
 
+def create_nested_function():
+    """Create a function in an indented scope with an indented multi-line string."""
+
+    def nested_function() -> str:
+        return """Question:
+        {question}
+            Answer:"""
+
+    return nested_function
+
+
+def create_nested_function_with_unindented_string():
+    """Create a function in an indented scope with a multi-line string at column 0."""
+
+    def nested_function() -> str:
+        return """
+model:
+  layers: 2
+"""
+
+    return nested_function
+
+
+def create_nested_decorated_function():
+    """Create a decorated function in an indented scope."""
+
+    @sample_decorator
+    def nested_function() -> None:
+        pass
+
+    return nested_function
+
+
 # --------------------------
 # Tests
 # --------------------------
@@ -110,6 +143,11 @@ def test_validate_wait_for_job_status(test_case):
             config={"func": sample_function},
         ),
         TestCase(
+            name="nested function with unindented multi-line string",
+            expected_status=SUCCESS,
+            config={"func": create_nested_function_with_unindented_string()},
+        ),
+        TestCase(
             name="not a function",
             expected_status=SUCCESS,
             config={"func": "not a function"},
@@ -134,6 +172,13 @@ def test_validate_wait_for_job_status(test_case):
             name="decorated function",
             expected_status=SUCCESS,
             config={"func": sample_decorated_function},
+            expected_error=ValueError,
+            expected_output="Decorated functions are not supported.",
+        ),
+        TestCase(
+            name="nested decorated function",
+            expected_status=SUCCESS,
+            config={"func": create_nested_decorated_function()},
             expected_error=ValueError,
             expected_output="Decorated functions are not supported.",
         ),
@@ -232,3 +277,34 @@ def test_get_component_namespace(test_case, monkeypatch):
             assert len(recorded_warnings) == 0
 
     assert ns == expected_ns
+
+
+@pytest.mark.parametrize(
+    "test_case",
+    [
+        TestCase(
+            name="top-level function",
+            expected_status=SUCCESS,
+            config={"func": sample_function},
+        ),
+        TestCase(
+            name="nested function with indented multi-line string",
+            expected_status=SUCCESS,
+            config={"func": create_nested_function()},
+        ),
+        TestCase(
+            name="nested function with unindented multi-line string",
+            expected_status=SUCCESS,
+            config={"func": create_nested_function_with_unindented_string()},
+        ),
+    ],
+)
+def test_get_function_source(test_case):
+    """Test that the function source runs as a script and defines the same function."""
+    print("Executing test:", test_case.name)
+
+    func = test_case.config["func"]
+    namespace = {}
+    exec(utils.get_function_source(func), namespace)
+
+    assert namespace[func.__name__]() == func()
