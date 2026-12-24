@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+import builtins
 from unittest.mock import MagicMock, Mock
 
 import pytest
@@ -23,7 +24,7 @@ import pytest
 from kubeflow.test.common import FAILED, SUCCESS, TestCase
 
 
-@pytest.fixture(autouse=True)
+@pytest.fixture
 def skip_if_no_model_registry():
     """Skip tests if model-registry not installed."""
     pytest.importorskip("model_registry")
@@ -40,7 +41,7 @@ def mock_registry():
 
 
 @pytest.fixture
-def client(mock_registry, monkeypatch):
+def client(skip_if_no_model_registry, mock_registry, monkeypatch):
     """Create ModelRegistryClient with mock registry."""
     from kubeflow.hub.api.model_registry_client import ModelRegistryClient
 
@@ -70,11 +71,13 @@ def test_init_import_error(test_case, monkeypatch):
 
     from kubeflow.hub.api.model_registry_client import ModelRegistryClient
 
+    real_import = builtins.__import__
+
     # Simulate missing model_registry by making import fail
     def mock_import(name, *args, **kwargs):
         if name == "model_registry":
             raise ImportError("No module named 'model_registry'")
-        return __import__(name, *args, **kwargs)
+        return real_import(name, *args, **kwargs)
 
     monkeypatch.setattr("builtins.__import__", mock_import)
 
@@ -86,6 +89,7 @@ def test_init_import_error(test_case, monkeypatch):
         assert "pip install 'kubeflow[hub]'" in str(e)
 
 
+@pytest.mark.usefixtures("skip_if_no_model_registry")
 @pytest.mark.parametrize(
     "test_case",
     [
