@@ -111,16 +111,23 @@ def get_search_space_from_katib_spec(
         else:
             if not (
                 p.feasible_space
-                and p.feasible_space.min
-                and p.feasible_space.max
-                and p.feasible_space.distribution
+                and p.feasible_space.min is not None
+                and p.feasible_space.max is not None
             ):
                 raise ValueError(f"Katib continuous parameters are invalid: {parameters}")
+
+            # distribution is optional in Katib and defaults to uniform, so read
+            # it only when present instead of rejecting the whole parameter.
+            distribution = (
+                Distribution(p.feasible_space.distribution)
+                if p.feasible_space.distribution
+                else Distribution.UNIFORM
+            )
 
             search_space[p.name] = ContinuousSearchSpace(
                 min=float(p.feasible_space.min),
                 max=float(p.feasible_space.max),
-                distribution=Distribution(p.feasible_space.distribution),
+                distribution=distribution,
             )
 
     return search_space
