@@ -54,6 +54,22 @@ from kubeflow.test.common import (
     TestCase,
 )
 import kubeflow.trainer.constants.constants as trainer_constants
+from kubeflow.trainer.options import (
+    ActiveDeadlineSeconds,
+    Annotations,
+    JobSetSpecPatch,
+    JobSetTemplatePatch,
+    JobSpecPatch,
+    JobTemplatePatch,
+    Labels,
+    Name,
+    PodSpecPatch,
+    PodTemplatePatch,
+    ReplicatedJobPatch,
+    RuntimePatch,
+    TrainerCommand,
+    TrainingRuntimeSpecPatch,
+)
 from kubeflow.trainer.types import types as trainer_types
 from kubeflow.trainer.types.types import (
     CustomTrainer,
@@ -512,6 +528,181 @@ def test_optimize(optimizer_backend, test_case):
     except Exception as e:
         assert test_case.expected_status != SUCCESS
         assert type(e) is test_case.expected_error
+
+    print("test execution complete")
+
+
+def trial_train_func(lr: float) -> None:
+    """Training function for the Trial spec tests."""
+    print(f"Training with lr={lr}")
+
+
+def create_trial_runtime() -> Runtime:
+    """Create a CustomTrainer Runtime, so the Trial spec is built without a runtime lookup."""
+    trainer = RuntimeTrainer(
+        trainer_type=TrainerType.CUSTOM_TRAINER,
+        framework="torch",
+        num_nodes=1,
+        image="trainer:latest",
+    )
+    trainer.set_command(trainer_constants.TORCH_COMMAND)
+    return Runtime(
+        name="torch",
+        trainer=trainer,
+        kind=trainer_types.RuntimeKind.CLUSTER_TRAINING_RUNTIME,
+    )
+
+
+@pytest.mark.parametrize(
+    "test_case",
+    [
+        TestCase(
+            name="no options leaves the trial spec unchanged",
+            expected_status=SUCCESS,
+            config={"options": None},
+            expected_output={"metadata": None, "spec": {}},
+        ),
+        TestCase(
+            name="labels and annotations go to the trial metadata",
+            expected_status=SUCCESS,
+            config={
+                "options": [
+                    Labels({"kueue.x-k8s.io/queue-name": "gpu-queue"}),
+                    Annotations({"owner": "ml-team"}),
+                ],
+            },
+            expected_output={
+                "metadata": {
+                    "labels": {"kueue.x-k8s.io/queue-name": "gpu-queue"},
+                    "annotations": {"owner": "ml-team"},
+                },
+                "spec": {},
+            },
+        ),
+        TestCase(
+            name="runtime patch and active deadline seconds go to the trial spec",
+            expected_status=SUCCESS,
+            config={
+                "options": [
+                    RuntimePatch(
+                        training_runtime_spec=TrainingRuntimeSpecPatch(
+                            template=JobSetTemplatePatch(
+                                spec=JobSetSpecPatch(
+                                    replicated_jobs=[
+                                        ReplicatedJobPatch(
+                                            name="node",
+                                            template=JobTemplatePatch(
+                                                spec=JobSpecPatch(
+                                                    template=PodTemplatePatch(
+                                                        spec=PodSpecPatch(
+                                                            tolerations=[
+                                                                {
+                                                                    "key": "nvidia.com/gpu",
+                                                                    "operator": "Exists",
+                                                                    "effect": "NoSchedule",
+                                                                }
+                                                            ],
+                                                        ),
+                                                    ),
+                                                ),
+                                            ),
+                                        ),
+                                    ],
+                                ),
+                            ),
+                        ),
+                    ),
+                    ActiveDeadlineSeconds(seconds=3600),
+                ],
+            },
+            expected_output={
+                "metadata": None,
+                "spec": {
+                    "activeDeadlineSeconds": 3600,
+                    "runtimePatches": [
+                        {
+                            "manager": "trainer.kubeflow.org/kubeflow-sdk",
+                            "trainingRuntimeSpec": {
+                                "template": {
+                                    "spec": {
+                                        "replicatedJobs": [
+                                            {
+                                                "name": "node",
+                                                "template": {
+                                                    "spec": {
+                                                        "template": {
+                                                            "spec": {
+                                                                "tolerations": [
+                                                                    {
+                                                                        "key": "nvidia.com/gpu",
+                                                                        "operator": "Exists",
+                                                                        "effect": "NoSchedule",
+                                                                    }
+                                                                ],
+                                                            },
+                                                        },
+                                                    },
+                                                },
+                                            }
+                                        ],
+                                    },
+                                },
+                            },
+                        }
+                    ],
+                },
+            },
+        ),
+        TestCase(
+            name="Name option is rejected because Katib names the Trials",
+            expected_status=FAILED,
+            config={"options": [Name("my-trial")]},
+            expected_error=ValueError,
+        ),
+        TestCase(
+            name="option that rejects the trainer type fails as it does in train()",
+            expected_status=FAILED,
+            config={"options": [TrainerCommand(command=["python", "train.py"])]},
+            expected_error=ValueError,
+        ),
+    ],
+)
+def test_optimize_with_trial_options(
+    optimizer_backend: KubernetesBackend, test_case: TestCase
+) -> None:
+    """Test that TrainJobTemplate options are applied to every Trial TrainJob."""
+    print("Executing test:", test_case.name)
+
+    # Build the real Trial spec instead of the fixture's mocked one.
+    del optimizer_backend.trainer_backend._get_trainjob_spec
+
+    trial_template = TrainJobTemplate(
+        trainer=CustomTrainer(func=trial_train_func),
+        runtime=create_trial_runtime(),
+        options=test_case.config["options"],
+    )
+
+    try:
+        optimizer_backend.optimize(
+            trial_template=trial_template,
+            search_space={"lr": Search.uniform(min=0.001, max=0.1)},
+        )
+
+        assert test_case.expected_status == SUCCESS
+
+        payload = optimizer_backend.custom_api.create_namespaced_custom_object.call_args[0][4]
+        trial_spec = payload["spec"]["trialTemplate"]["trialSpec"]
+        assert trial_spec.get("metadata") == test_case.expected_output["metadata"]
+        for key, value in test_case.expected_output["spec"].items():
+            assert trial_spec["spec"][key] == value
+        if not test_case.expected_output["spec"]:
+            assert "runtimePatches" not in trial_spec["spec"]
+            assert "activeDeadlineSeconds" not in trial_spec["spec"]
+
+    except Exception as e:
+        assert test_case.expected_status == FAILED
+        assert type(e) is test_case.expected_error
+        optimizer_backend.custom_api.create_namespaced_custom_object.assert_not_called()
 
     print("test execution complete")
 

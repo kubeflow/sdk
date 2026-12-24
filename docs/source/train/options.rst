@@ -3,7 +3,8 @@ Training Options
 
 Training options allow you to customize the metadata and configuration of your training
 jobs. They are optional arguments that can be passed to the ``options`` parameter of
-``TrainerClient.train()``.
+``TrainerClient.train()``, or set on ``TrainJobTemplate(options=...)`` to apply them to every
+Trial of ``OptimizerClient.optimize()``.
 
 Using Options
 -------------

@@ -99,6 +99,69 @@ Common Patterns
 
    objectives=[Objective(name="loss", type="minimize")]
 
+**Apply Trainer options to every trial:**
+
+``TrainJobTemplate`` takes the same ``options`` as ``TrainerClient.train()``. They are applied
+to each Trial TrainJob, for example to schedule trials on tainted GPU nodes, add queue labels,
+or stop runaway trials. ``Name`` is not allowed, because each Trial is named by the
+OptimizationJob. ``TrainerCommand`` and ``TrainerArgs`` are not supported either, because they
+require a ``CustomTrainerContainer`` and Trials run a ``CustomTrainer``.
+
+.. code-block:: python
+
+   from kubeflow.trainer import CustomTrainer, TrainJobTemplate
+   from kubeflow.trainer.options import (
+       ActiveDeadlineSeconds,
+       JobSetSpecPatch,
+       JobSetTemplatePatch,
+       JobSpecPatch,
+       JobTemplatePatch,
+       Labels,
+       PodSpecPatch,
+       PodTemplatePatch,
+       ReplicatedJobPatch,
+       RuntimePatch,
+       TrainingRuntimeSpecPatch,
+   )
+
+   gpu_tolerations = RuntimePatch(
+       training_runtime_spec=TrainingRuntimeSpecPatch(
+           template=JobSetTemplatePatch(
+               spec=JobSetSpecPatch(
+                   replicated_jobs=[
+                       ReplicatedJobPatch(
+                           name="node",
+                           template=JobTemplatePatch(
+                               spec=JobSpecPatch(
+                                   template=PodTemplatePatch(
+                                       spec=PodSpecPatch(
+                                           tolerations=[
+                                               {
+                                                   "key": "nvidia.com/gpu",
+                                                   "operator": "Exists",
+                                                   "effect": "NoSchedule",
+                                               }
+                                           ],
+                                       ),
+                                   ),
+                               ),
+                           ),
+                       ),
+                   ],
+               ),
+           ),
+       ),
+   )
+
+   trial_template = TrainJobTemplate(
+       trainer=CustomTrainer(func=train),
+       options=[
+           gpu_tolerations,
+           Labels({"kueue.x-k8s.io/queue-name": "gpu-queue"}),
+           ActiveDeadlineSeconds(seconds=3600),
+       ],
+   )
+
 **Get logs from the best trial:**
 
 .. code-block:: python
