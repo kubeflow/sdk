@@ -71,6 +71,12 @@ Guides
 
       Package your Python code and run it on Kubernetes.
 
+   .. grid-item-card:: Shipping Your Workspace
+      :link: workspace
+      :link-type: doc
+
+      Ship your project's modules and config files with the training function.
+
    .. grid-item-card:: Distributed Training
       :link: distributed
       :link-type: doc
