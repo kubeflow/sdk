@@ -58,14 +58,17 @@ def test_convert_value(test_case: TestCase):
     print("test execution complete")
 
 
+@pytest.mark.parametrize("distribution", [None, "uniform"])
 @pytest.mark.parametrize("step", [None, "16"])
-def test_get_search_space_preserves_integer_bounds_and_step(step: str | None) -> None:
+def test_get_search_space_preserves_integer_bounds_and_step(
+    step: str | None, distribution: str | None
+) -> None:
     """Integer Katib parameters should retain their discrete search space."""
     parameter = models.V1beta1ParameterSpec(
         name="batch_size",
         parameterType="int",
         feasibleSpace=models.V1beta1FeasibleSpace(
-            min="16", max="128", step=step, distribution="uniform"
+            min="16", max="128", step=step, distribution=distribution
         ),
     )
 

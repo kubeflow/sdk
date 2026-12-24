@@ -110,18 +110,15 @@ def get_search_space_from_katib_spec(
                 choices=[str(v) for v in p.feasible_space.list]
             )
         elif p.parameter_type == constants.INT_PARAMETER:
-            if not (
-                p.feasible_space
-                and p.feasible_space.min
-                and p.feasible_space.max
-                and p.feasible_space.distribution
-            ):
+            if not (p.feasible_space and p.feasible_space.min and p.feasible_space.max):
                 raise ValueError(f"Katib integer parameters are invalid: {parameters}")
 
             search_space[p.name] = IntegerSearchSpace(
                 min=int(p.feasible_space.min),
                 max=int(p.feasible_space.max),
-                distribution=Distribution(p.feasible_space.distribution),
+                distribution=Distribution(
+                    p.feasible_space.distribution or Distribution.UNIFORM.value
+                ),
                 step=int(p.feasible_space.step) if p.feasible_space.step is not None else None,
             )
         else:
