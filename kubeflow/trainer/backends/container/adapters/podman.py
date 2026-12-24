@@ -98,7 +98,10 @@ class PodmanClientAdapter(BaseContainerClientAdapter):
             image=image,
             command=command,
             name=name,
-            network=network_id,
+            # podman-py (<= 5.8.0) maps `network` to a field that netavark ignores, which leaves
+            # rootless containers outside the job network. `networks` needs bridge mode.
+            networks={network_id: {}},
+            network_mode="bridge",
             working_dir=working_dir,
             environment=environment,
             labels=labels,
