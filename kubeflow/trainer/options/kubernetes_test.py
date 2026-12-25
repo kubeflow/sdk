@@ -227,6 +227,8 @@ class TestContainerPatch:
         "kwargs,expected_error",
         [
             ({"name": ""}, "Container name must be a non-empty string"),
+            ({"name": "   "}, "Container name must be a non-empty string"),
+            ({"name": 123}, "Container name must be a non-empty string"),
             (
                 {"name": "trainer", "env": [{"invalid": "structure"}]},
                 "Each env entry must have a 'name' key",
@@ -258,6 +260,34 @@ class TestPodSpecPatch:
     @pytest.mark.parametrize(
         "kwargs,expected_error",
         [
+            (
+                {"service_account_name": 123},
+                "service_account_name must be a non-empty string",
+            ),
+            (
+                {"service_account_name": ""},
+                "service_account_name must be a non-empty string",
+            ),
+            (
+                {"service_account_name": "   "},
+                "service_account_name must be a non-empty string",
+            ),
+            (
+                {"init_containers": "invalid_type"},
+                "init_containers must be a list of ContainerPatch instances",
+            ),
+            (
+                {"init_containers": [{"name": "init"}]},
+                "init_containers must be a list of ContainerPatch instances",
+            ),
+            (
+                {"containers": "invalid_type"},
+                "containers must be a list of ContainerPatch instances",
+            ),
+            (
+                {"containers": [{"name": "trainer"}]},
+                "containers must be a list of ContainerPatch instances",
+            ),
             (
                 {"security_context": "invalid_type"},
                 "security_context must be a dictionary",
@@ -347,6 +377,16 @@ class TestPodSpecPatch:
         patch = PodSpecPatch(*([None] * 10), 3600, scheduler_name="volcano")
         assert patch.termination_grace_period_seconds == 3600
         assert patch.scheduler_name == "volcano"
+
+
+class TestReplicatedJobPatch:
+    """Test ReplicatedJobPatch validation."""
+
+    @pytest.mark.parametrize("name", ["", "   ", 123])
+    def test_replicated_job_patch_rejects_invalid_name(self, name):
+        """Test ReplicatedJobPatch validates replicated job name."""
+        with pytest.raises(ValueError, match="ReplicatedJob name must be a non-empty string"):
+            ReplicatedJobPatch(name=name)
 
 
 class TestRuntimePatch:

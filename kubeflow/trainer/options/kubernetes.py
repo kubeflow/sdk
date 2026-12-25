@@ -48,7 +48,7 @@ class ContainerPatch:
 
     def __post_init__(self):
         """Validate the container patch configuration."""
-        if not self.name or not self.name.strip():
+        if not isinstance(self.name, str) or not self.name.strip():
             raise ValueError("Container name must be a non-empty string")
 
         if self.security_context is not None and not isinstance(self.security_context, dict):
@@ -140,6 +140,21 @@ class PodSpecPatch:
 
     def __post_init__(self):
         """Validate pod spec patch configuration."""
+        if self.service_account_name is not None and (
+            not isinstance(self.service_account_name, str) or not self.service_account_name.strip()
+        ):
+            raise ValueError("service_account_name must be a non-empty string")
+
+        for field_name, container_patches in (
+            ("init_containers", self.init_containers),
+            ("containers", self.containers),
+        ):
+            if container_patches is not None and (
+                not isinstance(container_patches, list)
+                or not all(isinstance(c, ContainerPatch) for c in container_patches)
+            ):
+                raise ValueError(f"{field_name} must be a list of ContainerPatch instances")
+
         if self.security_context is not None and not isinstance(self.security_context, dict):
             raise ValueError("security_context must be a dictionary")
         if self.node_selector is not None and not isinstance(self.node_selector, dict):
@@ -239,6 +254,11 @@ class ReplicatedJobPatch:
     # and add a corresponding `NumReplicas` option to easily configure TrainJobs.
     name: str
     template: JobTemplatePatch | None = None
+
+    def __post_init__(self):
+        """Validate replicated job patch configuration."""
+        if not isinstance(self.name, str) or not self.name.strip():
+            raise ValueError("ReplicatedJob name must be a non-empty string")
 
 
 @dataclass
