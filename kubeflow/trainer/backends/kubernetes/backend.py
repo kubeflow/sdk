@@ -55,6 +55,7 @@ class KubernetesBackend(RuntimeBackend):
         self.core_api = client.CoreV1Api(k8s_client)
 
         self.namespace = cfg.namespace
+        self._missing_runtimes: set[str] = set()
 
         # Perform control-plane version metadata verification.
         self.verify_backend()
@@ -672,7 +673,21 @@ class KubernetesBackend(RuntimeBackend):
         name = trainjob_cr.metadata.name
         namespace = trainjob_cr.metadata.namespace
 
-        runtime = self.get_runtime(trainjob_cr.spec.runtime_ref.name)
+        runtime_name = trainjob_cr.spec.runtime_ref.name
+        try:
+            runtime = self.get_runtime(runtime_name)
+            self._missing_runtimes.discard(runtime_name)
+        except RuntimeError as e:
+            # The runtime can be deleted while its TrainJobs still exist.
+            if not (isinstance(e.__cause__, client.ApiException) and e.__cause__.status == 404):
+                raise
+            if runtime_name not in self._missing_runtimes:
+                self._missing_runtimes.add(runtime_name)
+                logger.warning(
+                    f"Runtime {runtime_name} no longer exists. TrainJobs that reference it "
+                    "are returned without a runtime"
+                )
+            runtime = None
 
         # Construct the TrainJob from the CR.
         trainjob = types.TrainJob(
@@ -685,6 +700,8 @@ class KubernetesBackend(RuntimeBackend):
                 trainjob_cr.spec.trainer.num_nodes
                 if trainjob_cr.spec.trainer and trainjob_cr.spec.trainer.num_nodes
                 else runtime.trainer.num_nodes
+                if runtime
+                else None
             ),
             status=constants.TRAINJOB_CREATED,  # The default TrainJob status.
         )
@@ -710,6 +727,17 @@ class KubernetesBackend(RuntimeBackend):
                     pod.metadata.creation_timestamp if pod.metadata else None,
                 ),
                 reverse=True,
+            )
+            is_mpi = (
+                runtime.trainer.command[0] == "mpirun"
+                if runtime
+                else any(
+                    pod.metadata
+                    and pod.metadata.labels
+                    and pod.metadata.labels.get(constants.JOBSET_RJOB_NAME_LABEL)
+                    == constants.LAUNCHER
+                    for pod in sorted_pods
+                )
             )
             seen_step_keys: set[str] = set()
             for pod in sorted_pods:
@@ -749,7 +777,7 @@ class KubernetesBackend(RuntimeBackend):
                             pod.metadata.name,
                             pod.spec,
                             pod.status,
-                            trainjob.runtime,
+                            is_mpi,
                             role,
                             int(pod.metadata.labels[constants.JOB_INDEX_LABEL]),
                         )
@@ -786,7 +814,7 @@ class KubernetesBackend(RuntimeBackend):
                 )
             )
 
-            if trainjob.num_nodes == num_running_nodes:
+            if trainjob.num_nodes and trainjob.num_nodes == num_running_nodes:
                 trainjob.status = constants.TRAINJOB_RUNNING
 
         return trainjob
