@@ -150,20 +150,9 @@ class LocalProcessBackend(RuntimeBackend):
         result = []
 
         for _job in self.__local_jobs:
-            if runtime and _job.runtime.name != runtime.name:
+            if runtime and (_job.runtime is None or _job.runtime.name != runtime.name):
                 continue
-            result.append(
-                types.TrainJob(
-                    name=_job.name,
-                    creation_timestamp=_job.created,
-                    runtime=runtime,
-                    num_nodes=1,
-                    steps=[
-                        types.Step(name=s.step_name, pod_name=s.step_name, status=s.job.status)
-                        for s in _job.steps
-                    ],
-                )
-            )
+            result.append(self.__convert_local_job_to_trainjob(_job))
         return result
 
     def get_job(self, name: str) -> types.TrainJob:
@@ -171,24 +160,7 @@ class LocalProcessBackend(RuntimeBackend):
         if _job is None:
             raise ValueError(f"No TrainJob with name {name}")
 
-        # check and set the correct job status to match `TrainerClient` supported statuses
-        status = self.__get_job_status(_job)
-
-        return types.TrainJob(
-            name=_job.name,
-            creation_timestamp=_job.created,
-            steps=[
-                types.Step(
-                    name=_step.step_name,
-                    pod_name=_step.step_name,
-                    status=_step.job.status,
-                )
-                for _step in _job.steps
-            ],
-            runtime=_job.runtime,
-            num_nodes=1,
-            status=status,
-        )
+        return self.__convert_local_job_to_trainjob(_job)
 
     def get_job_logs(
         self,
@@ -301,6 +273,26 @@ class LocalProcessBackend(RuntimeBackend):
             _job.steps.append(_step)
         else:
             logger.warning(f"Step '{step_name}' already registered.")
+
+    def __convert_local_job_to_trainjob(self, job: LocalBackendJobs) -> types.TrainJob:
+        # check and set the correct job status to match `TrainerClient` supported statuses
+        status = self.__get_job_status(job)
+
+        return types.TrainJob(
+            name=job.name,
+            creation_timestamp=job.created,
+            steps=[
+                types.Step(
+                    name=_step.step_name,
+                    pod_name=_step.step_name,
+                    status=_step.job.status,
+                )
+                for _step in (job.steps or [])
+            ],
+            runtime=job.runtime,
+            num_nodes=1,
+            status=status,
+        )
 
     def __convert_local_runtime_to_runtime(self, local_runtime) -> types.Runtime:
         return types.Runtime(
