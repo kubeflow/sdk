@@ -1989,3 +1989,33 @@ def test_get_job_events(kubernetes_backend, test_case):
     except Exception as e:
         assert type(e) is test_case.expected_error
     print("test execution complete")
+
+
+@pytest.mark.parametrize("event_uid", ["current-uid", None], ids=["with-uid", "without-uid"])
+def test_get_job_events_after_name_reuse(
+    kubernetes_backend: KubernetesBackend, event_uid: str | None
+) -> None:
+    trainjob = create_train_job(BASIC_TRAIN_JOB_NAME)
+    trainjob.metadata.uid = "current-uid"
+
+    event_thread = mock_list_namespaced_event()
+    events = event_thread.get.return_value.items
+    current, pod = events
+    current.involved_object.uid = event_uid
+    pod.involved_object.uid = "pod-uid"
+    stale = current.model_copy(deep=True)
+    stale.metadata.name = "previous-run-event"
+    stale.involved_object.uid = "previous-uid"
+    stale.first_timestamp = current.first_timestamp - datetime.timedelta(minutes=1)
+    stale.message = "Previous run failed"
+    events.append(stale)
+
+    with (
+        patch(f"{__name__}.create_train_job", return_value=trainjob),
+        patch.object(
+            kubernetes_backend.core_api, "list_namespaced_event", return_value=event_thread
+        ),
+    ):
+        result = kubernetes_backend.get_job_events(BASIC_TRAIN_JOB_NAME)
+
+    assert [event.message for event in result] == [current.message, pod.message]
