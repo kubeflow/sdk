@@ -1784,6 +1784,18 @@ def test_get_spark_job_executor_spec(test_case: TestCase) -> None:
             },
         ),
         TestCase(
+            name="file job rejects a falsy non-dictionary Spark configuration",
+            expected_status=FAILED,
+            expected_error=ValueError,
+            expected_output="spark_conf must be a dictionary.",
+            config={
+                "name": "test-job",
+                "namespace": "default",
+                "main_file": "s3://bucket/job.py",
+                "spark_conf": [],
+            },
+        ),
+        TestCase(
             name="file job without dynamic allocation",
             expected_status=SUCCESS,
             config={
