@@ -334,7 +334,7 @@ class DynamicAllocation:
             in use.
 
     Raises:
-        TypeError: If a count or the timeout is not an integer.
+        TypeError: If a count or the timeout is not an integer, or if ``shuffle_tracking_enabled`` is not a boolean.
         ValueError: If the values are out of range or inconsistent.
 
     Example::
@@ -365,6 +365,13 @@ class DynamicAllocation:
             value = getattr(self, field_name)
             if value is not None and (isinstance(value, bool) or not isinstance(value, int)):
                 raise TypeError(f"{field_name} must be an integer, got {type(value).__name__}")
+
+        if self.shuffle_tracking_enabled is not None and not isinstance(
+            self.shuffle_tracking_enabled, bool
+        ):
+            raise TypeError(
+                f"shuffle_tracking_enabled must be a boolean, got {type(self.shuffle_tracking_enabled).__name__}"
+            )
 
         if self.max_executors < 1:
             raise ValueError(f"max_executors must be at least 1, got {self.max_executors}")
