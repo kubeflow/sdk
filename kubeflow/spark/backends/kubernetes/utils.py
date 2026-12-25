@@ -392,6 +392,28 @@ def _validate_spark_conf(
             raise ValueError("All spark_conf values must be strings.")
 
 
+def _validate_java_options(
+    java_options: str,
+    role: str,
+) -> str:
+    """Validate and normalize JVM options string.
+
+    Args:
+        java_options: JVM options string.
+        role: Component role name for error messages.
+
+    Returns:
+        Stripped non-empty JVM options string.
+
+    Raises:
+        ValueError: If ``java_options`` is not a non-empty string.
+    """
+    if not isinstance(java_options, str) or not java_options.strip():
+        raise ValueError(f"{role} java_options must be a non-empty string.")
+
+    return java_options.strip()
+
+
 # ----------------------------------------------------------------------
 # Spark Connect session utility functions
 # ----------------------------------------------------------------------
@@ -579,6 +601,7 @@ def build_spark_connect_cr(
     - Executor resources: executor.resources_per_executor > resources_per_executor
     - Driver resources: driver.resources (only source)
     - Image: driver.image > default
+    - Driver / Executor Java options: spark_conf > driver.java_options / executor.java_options
 
     Args:
         name: Session name.
@@ -596,7 +619,7 @@ def build_spark_connect_cr(
 
     Raises:
         ValueError:
-            If the provided driver or executor resource configuration is invalid.
+            If the provided driver, executor, or spark_conf configuration is invalid.
     """
     _validate_spark_conf(spark_conf)
 
@@ -620,6 +643,18 @@ def build_spark_connect_cr(
     base_conf: dict[str, str] = {
         "spark.connect.grpc.binding.address": "0.0.0.0",
     }
+
+    if driver and driver.java_options is not None:
+        base_conf["spark.driver.extraJavaOptions"] = _validate_java_options(
+            driver.java_options,
+            "Driver",
+        )
+
+    if executor and executor.java_options is not None:
+        base_conf["spark.executor.extraJavaOptions"] = _validate_java_options(
+            executor.java_options,
+            "Executor",
+        )
 
     if spark_conf:
         base_conf.update(spark_conf)
@@ -712,19 +747,29 @@ def get_spark_job_driver_spec(
 ) -> models.SparkV1beta2DriverSpec:
     """Build DriverSpec for SparkApplication.
 
+    Args:
+        driver: Optional SDK Driver configuration.
+
     Returns:
         SparkApplication DriverSpec model.
 
     Raises:
         ValueError:
-            If the configured driver resources are invalid.
+            If the configured driver resources or java_options are invalid.
     """
     cpu, memory = _resolve_driver_resources(driver)
+    java_options = (
+        _validate_java_options(driver.java_options, "Driver")
+        if driver and driver.java_options is not None
+        else None
+    )
 
     return models.SparkV1beta2DriverSpec(
         core_request=cpu,
         core_limit=cpu,
         memory=memory,
+        java_options=java_options,
+        service_account=driver.service_account if driver and driver.service_account else None,
     )
 
 
