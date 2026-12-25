@@ -534,13 +534,19 @@ class ContainerBackend(RuntimeBackend):
                 ("model", container_utils.get_model_initializer(initializer.model, self.cfg))
             )
 
+        if not initializer_configs:
+            return
+
+        # Resolve all images before starting any initializer container.
+        for _, init in initializer_configs:
+            container_utils.maybe_pull_image(self._adapter, init.image, self.cfg.pull_policy)
+
         # Use ThreadPoolExecutor to run configured initializers in parallel
         futures = {}
         with concurrent.futures.ThreadPoolExecutor(
-            max_workers=len(initializer_configs) or 1
+            max_workers=len(initializer_configs)
         ) as executor:
             for name, init in initializer_configs:
-                container_utils.maybe_pull_image(self._adapter, init.image, self.cfg.pull_policy)
                 logger.debug("Queueing %s initializer", name)
                 future = executor.submit(
                     self._run_single_initializer,
