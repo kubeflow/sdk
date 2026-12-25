@@ -22,8 +22,10 @@ import pytest
 
 from kubeflow.test.common import FAILED, SUCCESS, TestCase
 from kubeflow.trainer.backends.localprocess.backend import LocalProcessBackend
-from kubeflow.trainer.backends.localprocess.constants import LOCAL_RUNTIME_IMAGE
+from kubeflow.trainer.backends.localprocess.constants import LOCAL_RUNTIME_IMAGE, TRAIN_STEP_NAME
+from kubeflow.trainer.backends.localprocess.job import LocalJob
 from kubeflow.trainer.backends.localprocess.types import (
+    LocalBackendStep,
     LocalProcessBackendConfig,
     LocalRuntimeTrainer,
 )
@@ -414,19 +416,92 @@ def test_list_jobs(local_backend, test_case):
         TestCase(
             name="get_logs_nonexistent_job",
             expected_status=FAILED,
-            config={"job_name": "nonexistent-job", "step": "train"},
+            config={"job_name": "nonexistent-job", "step": TRAIN_STEP_NAME},
             expected_error=ValueError,
+        ),
+        TestCase(
+            name="get_logs_default_returns_train_only",
+            expected_status=SUCCESS,
+            config={},
+        ),
+        TestCase(
+            name="get_logs_step_train_returns_train",
+            expected_status=SUCCESS,
+            config={"step": TRAIN_STEP_NAME},
+        ),
+        TestCase(
+            name="get_logs_step_node0_maps_to_train",
+            expected_status=SUCCESS,
+            config={"step": constants.NODE + "-0"},
+        ),
+        TestCase(
+            name="get_logs_unknown_step_returns_empty",
+            expected_status=SUCCESS,
+            config={"step": "does-not-exist", "expected_empty": True},
+        ),
+        TestCase(
+            name="get_logs_default_excludes_other_registered_steps",
+            expected_status=SUCCESS,
+            config={"extra_step": True},
+        ),
+        TestCase(
+            name="get_logs_step_node0_excludes_other_registered_steps",
+            expected_status=SUCCESS,
+            config={"step": constants.NODE + "-0", "extra_step": True},
         ),
     ],
 )
-def test_get_job_logs(local_backend, test_case):
+def test_get_job_logs(local_backend, mock_train_environment, test_case):
     """Test LocalProcessBackend.get_job_logs()."""
-    job_name = test_case.config.get("job_name")
-    step = test_case.config.get("step", "train")
+    # mock_train_environment fixture is required to avoid real subprocess execution
+    _ = mock_train_environment
 
     if test_case.expected_status == FAILED:
+        job_name = test_case.config.get("job_name")
+        step = test_case.config.get("step", TRAIN_STEP_NAME)
         with pytest.raises(test_case.expected_error):
             list(local_backend.get_job_logs(job_name, step=step))
+        return
+
+    runtime = types.Runtime(
+        name=TORCH_RUNTIME,
+        trainer=types.RuntimeTrainer(
+            trainer_type=types.TrainerType.CUSTOM_TRAINER,
+            framework="torch",
+            num_nodes=1,
+            image=LOCAL_RUNTIME_IMAGE,
+        ),
+        kind=types.RuntimeKind.TRAINING_RUNTIME,
+    )
+    trainer = types.CustomTrainer(func=dummy_training_function)
+    job_name = local_backend.train(runtime=runtime, trainer=trainer, options=[])
+
+    # train() registers exactly one step. Seed its stdout so returned lines can be
+    # attributed to the training step.
+    local_job = next(
+        j for j in local_backend._LocalProcessBackend__local_jobs if j.name == job_name
+    )
+    for s in local_job.steps:
+        s.job._stdout = "train log line\n"
+
+    # Guard: LocalProcess registers no other step today. If one is added
+    # (e.g. initializers), "node-0" must still resolve to the training step only.
+    if test_case.config.get("extra_step"):
+        other_job = LocalJob(name=f"{job_name}-other", command="echo other")
+        other_job._stdout = "other log line\n"
+        local_job.steps.append(LocalBackendStep(step_name="other-step", job=other_job))
+
+    expected_empty = test_case.config.get("expected_empty", False)
+
+    if "step" not in test_case.config:
+        logs = list(local_backend.get_job_logs(job_name))
+    else:
+        logs = list(local_backend.get_job_logs(job_name, step=test_case.config["step"]))
+
+    if expected_empty:
+        assert logs == []
+    else:
+        assert logs == ["train log line"]
 
 
 @pytest.mark.parametrize(
