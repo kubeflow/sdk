@@ -12,11 +12,16 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from collections.abc import Iterator
+from unittest.mock import MagicMock
+
 import pytest
 
 from kubeflow.common.constants import UNKNOWN
 from kubeflow.test.common import FAILED, SUCCESS, TestCase
 from kubeflow.trainer.backends.container import utils as container_utils
+from kubeflow.trainer.backends.container.adapters.docker import DockerClientAdapter
+from kubeflow.trainer.backends.container.adapters.podman import PodmanClientAdapter
 from kubeflow.trainer.constants import constants
 from kubeflow.trainer.types import types
 
@@ -206,3 +211,111 @@ def test_get_training_script_code(test_case: TestCase):
             match=test_case.expected_output,
         ):
             container_utils.get_training_script_code(trainer)
+
+
+@pytest.mark.parametrize(
+    "test_case",
+    [
+        TestCase(
+            name="pull succeeds when the stream has no error",
+            expected_status=SUCCESS,
+            config={
+                "image": "pytorch/pytorch:2.5.1",
+                "events": [{"status": "Pulling fs layer"}, {"status": "Pull complete"}],
+                "present_after_pull": True,
+            },
+            expected_output=("pytorch/pytorch", "2.5.1"),
+        ),
+        TestCase(
+            name="image without a tag pulls latest",
+            expected_status=SUCCESS,
+            config={
+                "image": "localhost:5000/busybox",
+                "events": [],
+                "present_after_pull": True,
+            },
+            expected_output=("localhost:5000/busybox", "latest"),
+        ),
+        TestCase(
+            name="error in the pull stream is raised with its message",
+            expected_status=FAILED,
+            config={
+                "image": "localhost:5000/busybox:broken",
+                "events": [
+                    {"status": "Pulling fs layer"},
+                    {"error": "short read: expected 2206402 bytes but got 0: unexpected EOF"},
+                ],
+                "present_after_pull": False,
+            },
+            expected_error=RuntimeError,
+            expected_output="short read: expected 2206402 bytes but got 0: unexpected EOF",
+        ),
+        TestCase(
+            name="stream that ends without an error or the image fails",
+            expected_status=FAILED,
+            config={
+                "image": "localhost:5000/busybox:aborted",
+                "events": [{"status": "Pulling fs layer"}],
+                "present_after_pull": False,
+            },
+            expected_error=RuntimeError,
+            expected_output="image not present after pull",
+        ),
+    ],
+)
+@pytest.mark.parametrize("pull_policy", ["IfNotPresent", "Always"])
+@pytest.mark.parametrize("adapter_class", [DockerClientAdapter, PodmanClientAdapter])
+def test_maybe_pull_image_stream(
+    adapter_class: type[DockerClientAdapter] | type[PodmanClientAdapter],
+    pull_policy: str,
+    test_case: TestCase,
+) -> None:
+    """Test that pull errors and missing images are reported for both runtimes."""
+    print("Executing test:", test_case.name)
+    image = test_case.config["image"]
+    is_docker = adapter_class is DockerClientAdapter
+    adapter = adapter_class.__new__(adapter_class)
+    adapter.client = MagicMock()
+    pull = adapter.client.api.pull if is_docker else adapter.client.images.pull
+    pulled = []
+
+    def stream_events(*args: object, **kwargs: object) -> Iterator[dict[str, str]]:
+        yield from test_case.config["events"]
+        pulled.append(True)
+
+    def get_image(name: str) -> MagicMock:
+        if pulled and test_case.config["present_after_pull"]:
+            return MagicMock()
+        raise Exception("No such image")
+
+    pull.side_effect = stream_events
+    adapter.client.images.get.side_effect = get_image
+
+    if test_case.expected_status == SUCCESS:
+        container_utils.maybe_pull_image(adapter, image, pull_policy)
+        if is_docker:
+            repository, tag = test_case.expected_output
+            pull.assert_called_once_with(repository, tag=tag, stream=True, decode=True)
+        else:
+            pull.assert_called_once_with(image, stream=True, decode=True)
+    else:
+        with pytest.raises(test_case.expected_error) as exc_info:
+            container_utils.maybe_pull_image(adapter, image, pull_policy)
+        assert test_case.expected_output in str(exc_info.value)
+        assert "No such image" not in str(exc_info.value)
+    print("test execution complete")
+
+
+def test_podman_pull_image_error_detail_only() -> None:
+    """Test that a Podman error event with only errorDetail is reported."""
+    adapter = PodmanClientAdapter.__new__(PodmanClientAdapter)
+    adapter.client = MagicMock()
+    adapter.client.images.pull.return_value = iter(
+        [
+            {"status": "Pulling fs layer", "progressDetail": {}, "id": "25f1d6b1951a"},
+            {"progressDetail": {}, "errorDetail": {"message": "blob unknown to registry"}},
+        ]
+    )
+
+    with pytest.raises(RuntimeError, match="blob unknown to registry"):
+        adapter.pull_image("localhost:5000/busybox:broken")
