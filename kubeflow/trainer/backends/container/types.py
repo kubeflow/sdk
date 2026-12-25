@@ -37,7 +37,28 @@ Configuration options:
 
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+
+PULL_POLICIES = {
+    "always": "Always",
+    "ifnotpresent": "IfNotPresent",
+    "never": "Never",
+}
+
+
+def normalize_pull_policy(pull_policy: str) -> str:
+    """Return the canonical spelling of a pull policy, or raise ValueError.
+
+    Surrounding whitespace is stripped and the case folded first: a copied value
+    or an environment variable usually carries the whitespace, and a padded
+    "Never " used to fall through to the IfNotPresent fallback, which pulls.
+    """
+    canonical = PULL_POLICIES.get(pull_policy.strip().casefold())
+    if canonical is None:
+        raise ValueError(
+            f"Unsupported pull policy {pull_policy!r}. Use 'Always', 'IfNotPresent' or 'Never'."
+        )
+    return canonical
 
 
 class TrainingRuntimeSource(BaseModel):
@@ -58,6 +79,13 @@ class TrainingRuntimeSource(BaseModel):
 
 class ContainerBackendConfig(BaseModel):
     pull_policy: str = Field(default="IfNotPresent")
+
+    @field_validator("pull_policy")
+    @classmethod
+    def _validate_pull_policy(cls, value: str) -> str:
+        """Normalize to the canonical spelling and reject everything else."""
+        return normalize_pull_policy(value)
+
     auto_remove: bool = Field(default=True)
     container_host: str | None = Field(default=None)
     container_runtime: Literal["docker", "podman"] | None = Field(default=None)

@@ -612,10 +612,15 @@ def test_train(container_backend, monkeypatch, tmp_path, test_case):
     print("Executing test:", test_case.name)
     adapter = container_backend._adapter
     workdir = tmp_path / "workdir"
-    workdir.mkdir()
+    # The directory does not exist before the attempt, so cleanup owns it and has
+    # to remove it on failure.
+    monkeypatch.setattr(
+        "kubeflow.trainer.backends.container.utils.workdir_path",
+        lambda job_name: str(workdir),
+    )
     monkeypatch.setattr(
         "kubeflow.trainer.backends.container.utils.create_workdir",
-        lambda job_name: str(workdir),
+        lambda job_name: (workdir.mkdir(), str(workdir))[1],
     )
 
     # Make an adapter method fail, optionally after some successful calls
@@ -764,6 +769,71 @@ def test_train(container_backend, monkeypatch, tmp_path, test_case):
             assert adapter.networks_deleted == [n["id"] for n in adapter.networks_created]
             assert not workdir.exists()
     print("test execution complete")
+
+
+def test_train_keeps_a_workspace_it_did_not_create(container_backend, monkeypatch, tmp_path):
+    """A failed attempt must not delete a directory an earlier run left behind.
+
+    The workspace path is derived from the job name and created with
+    exist_ok=True, so a run reusing a name finds the earlier run's outputs there.
+    Removing the directory on failure would destroy them, and correcting the
+    failure cannot bring them back.
+    """
+    workdir = tmp_path / "workdir"
+    workdir.mkdir()
+    outputs = workdir / "checkpoints"
+    outputs.write_text("earlier run")
+    monkeypatch.setattr(
+        "kubeflow.trainer.backends.container.utils.workdir_path",
+        lambda job_name: str(workdir),
+    )
+    monkeypatch.setattr(
+        "kubeflow.trainer.backends.container.utils.create_workdir",
+        lambda job_name: str(workdir),
+    )
+
+    def failing_create_network(*args, **kwargs):
+        raise RuntimeError("create_network failed")
+
+    monkeypatch.setattr(container_backend._adapter, "create_network", failing_create_network)
+
+    with pytest.raises(RuntimeError, match="create_network failed"):
+        container_backend.train(trainer=types.CustomTrainer(func=simple_train_func))
+
+    assert outputs.read_text() == "earlier run"
+    assert workdir.exists()
+
+
+def test_train_rejects_an_invalid_pull_policy_before_touching_a_workspace(
+    container_backend, monkeypatch, tmp_path
+):
+    """A use-time refusal must happen before the attempt takes the workspace.
+
+    Assigning to the config bypasses the field validator, which is the case a
+    config alone cannot catch. The refusal has to come before the workspace is
+    looked up, so nothing downstream can clean up a directory this attempt did
+    not create.
+    """
+    workdir = tmp_path / "workdir"
+    workdir.mkdir()
+    outputs = workdir / "checkpoints"
+    outputs.write_text("earlier run")
+    monkeypatch.setattr(
+        "kubeflow.trainer.backends.container.utils.workdir_path",
+        lambda job_name: str(workdir),
+    )
+    monkeypatch.setattr(
+        "kubeflow.trainer.backends.container.utils.create_workdir",
+        lambda job_name: str(workdir),
+    )
+    container_backend.cfg.pull_policy = "never_pull"
+
+    with pytest.raises(ValueError, match="Unsupported pull policy"):
+        container_backend.train(trainer=types.CustomTrainer(func=simple_train_func))
+
+    assert outputs.read_text() == "earlier run"
+    assert container_backend._adapter.containers_created == []
+    assert container_backend._adapter.networks_created == []
 
 
 @pytest.mark.parametrize(

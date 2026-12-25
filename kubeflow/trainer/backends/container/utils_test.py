@@ -206,3 +206,107 @@ def test_get_training_script_code(test_case: TestCase):
             match=test_case.expected_output,
         ):
             container_utils.get_training_script_code(trainer)
+
+
+class FakeImageAdapter:
+    """Minimal adapter that records the images it is asked to pull."""
+
+    def __init__(self, exists: bool = False):
+        self.exists = exists
+        self.pulled: list[str] = []
+
+    def image_exists(self, image: str) -> bool:
+        return self.exists
+
+    def pull_image(self, image: str) -> None:
+        self.pulled.append(image)
+
+
+@pytest.mark.parametrize(
+    "policy, exists, expected_pulled",
+    [
+        ("Always", True, ["img"]),
+        ("always", True, ["img"]),
+        ("ALWAYS", True, ["img"]),
+        ("IfNotPresent", True, []),
+        ("ifnotpresent", True, []),
+        ("Never", True, []),
+        ("never", True, []),
+        ("NEVER", True, []),
+    ],
+)
+def test_maybe_pull_image_known_policies(policy, exists, expected_pulled):
+    adapter = FakeImageAdapter(exists=exists)
+
+    container_utils.maybe_pull_image(adapter, "img", policy)
+
+    assert adapter.pulled == expected_pulled
+
+
+def test_maybe_pull_image_if_not_present_pulls_missing_image():
+    adapter = FakeImageAdapter(exists=False)
+
+    container_utils.maybe_pull_image(adapter, "img", "IfNotPresent")
+
+    assert adapter.pulled == ["img"]
+
+
+def test_maybe_pull_image_never_missing_image_raises():
+    adapter = FakeImageAdapter(exists=False)
+
+    with pytest.raises(RuntimeError, match="pull policy is Never"):
+        container_utils.maybe_pull_image(adapter, "img", "never")
+
+    assert adapter.pulled == []
+
+
+@pytest.mark.parametrize("policy", ["never_pull", "Alway", "", "   "])
+def test_maybe_pull_image_rejects_unknown_policy(policy):
+    adapter = FakeImageAdapter(exists=False)
+
+    with pytest.raises(ValueError, match="Unsupported pull policy"):
+        container_utils.maybe_pull_image(adapter, "img", policy)
+
+    assert adapter.pulled == []
+
+
+@pytest.mark.parametrize("policy", ["Never ", " never", "\tNEVER\n"])
+def test_maybe_pull_image_strips_whitespace_before_matching(policy):
+    adapter = FakeImageAdapter(exists=False)
+
+    # Treated as Never, so it raises instead of pulling. A padded value used to
+    # miss the match and pull through the IfNotPresent fallback.
+    with pytest.raises(RuntimeError, match="pull policy is Never"):
+        container_utils.maybe_pull_image(adapter, "img", policy)
+
+    assert adapter.pulled == []
+
+
+@pytest.mark.parametrize(
+    "policy, expected",
+    [
+        ("Always", "Always"),
+        ("always", "Always"),
+        ("IfNotPresent", "IfNotPresent"),
+        ("ifnotpresent", "IfNotPresent"),
+        ("Never", "Never"),
+        ("never", "Never"),
+        ("Never ", "Never"),
+        (" never", "Never"),
+        ("\tAlways\n", "Always"),
+    ],
+)
+def test_container_backend_config_stores_the_canonical_policy(policy, expected):
+    from kubeflow.trainer.backends.container.types import ContainerBackendConfig
+
+    assert ContainerBackendConfig(pull_policy=policy).pull_policy == expected
+
+
+@pytest.mark.parametrize("policy", ["never_pull", "Alway", "", "   "])
+def test_container_backend_config_rejects_unknown_pull_policy(policy):
+    from pydantic import ValidationError
+
+    from kubeflow.trainer.backends.container.types import ContainerBackendConfig
+
+    with pytest.raises(ValidationError):
+        ContainerBackendConfig(pull_policy=policy)
