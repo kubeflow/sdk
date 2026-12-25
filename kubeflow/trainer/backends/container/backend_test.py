@@ -536,6 +536,35 @@ def test_get_runtime_packages(container_backend):
             },
         ),
         TestCase(
+            name="train with Kaggle dataset initializer",
+            expected_status=SUCCESS,
+            config={
+                "num_nodes": 1,
+                "initializer": types.Initializer(
+                    dataset=types.KaggleDatasetInitializer(
+                        storage_uri="kaggle://datasets/uciml/iris",
+                    )
+                ),
+                "expected_containers": 2,  # 1 dataset-initializer + 1 training node
+                "expected_initializer_type": "dataset",
+            },
+        ),
+        TestCase(
+            name="train with Kaggle model initializer",
+            expected_status=SUCCESS,
+            config={
+                "num_nodes": 1,
+                "initializer": types.Initializer(
+                    model=types.KaggleModelInitializer(
+                        storage_uri="kaggle://models/google/bert/tensorFlow2/answer-equivalence-bem",
+                        access_token="kaggle-token",
+                    )
+                ),
+                "expected_containers": 2,  # 1 model-initializer + 1 training node
+                "expected_initializer_type": "model",
+            },
+        ),
+        TestCase(
             name="train with both dataset and model initializers",
             expected_status=SUCCESS,
             config={
