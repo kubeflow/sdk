@@ -76,8 +76,9 @@ class OptimizerClient:
             trial_config: Optional configuration to run Trials.
             search_space: Dictionary mapping parameter names to Search specifications using
                 Search.uniform(), Search.loguniform(), Search.choice(), etc.
-            objectives: Optional list of objectives to optimize. Defaults to minimizing the
-                "loss" metric.
+            objectives: Optional list of objectives. Only the first one is optimized. The rest are
+                recorded as additional metrics and their direction is ignored. Defaults to
+                minimizing the "loss" metric.
             algorithm: The optimization algorithm to use. Defaults to RandomSearch.
 
         Returns:
