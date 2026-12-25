@@ -638,13 +638,21 @@ def get_dataset_initializer(
     dataset: (
         types.HuggingFaceDatasetInitializer
         | types.S3DatasetInitializer
+        | types.KaggleDatasetInitializer
         | types.DataCacheInitializer
     ),
 ) -> models.TrainerV1alpha1DatasetInitializer:
     """
     Get the TrainJob dataset initializer from the given config.
     """
-    if isinstance(dataset, (types.HuggingFaceDatasetInitializer, types.S3DatasetInitializer)):
+    if isinstance(
+        dataset,
+        (
+            types.HuggingFaceDatasetInitializer,
+            types.S3DatasetInitializer,
+            types.KaggleDatasetInitializer,
+        ),
+    ):
         return models.TrainerV1alpha1DatasetInitializer(
             storageUri=dataset.storage_uri,
             env=get_optional_initializer_envs(dataset, required_fields={"storage_uri"}),
@@ -669,12 +677,17 @@ def get_dataset_initializer(
 
 
 def get_model_initializer(
-    model: types.HuggingFaceModelInitializer | types.S3ModelInitializer,
+    model: (
+        types.HuggingFaceModelInitializer | types.S3ModelInitializer | types.KaggleModelInitializer
+    ),
 ) -> models.TrainerV1alpha1ModelInitializer:
     """
     Get the TrainJob model initializer from the given config.
     """
-    if isinstance(model, (types.HuggingFaceModelInitializer, types.S3ModelInitializer)):
+    if isinstance(
+        model,
+        (types.HuggingFaceModelInitializer, types.S3ModelInitializer, types.KaggleModelInitializer),
+    ):
         return models.TrainerV1alpha1ModelInitializer(
             storageUri=model.storage_uri,
             env=get_optional_initializer_envs(model, required_fields={"storage_uri"}),

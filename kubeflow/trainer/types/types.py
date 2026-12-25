@@ -17,6 +17,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
+from urllib.parse import urlparse
 
 import kubeflow.common.constants as common_constants
 from kubeflow.trainer.constants import constants
@@ -371,6 +372,33 @@ class S3DatasetInitializer(BaseInitializer):
 
 
 @dataclass
+class KaggleDatasetInitializer(BaseInitializer):
+    """Configuration for downloading datasets or competition files from Kaggle.
+
+    Args:
+        storage_uri (`str`): The Kaggle URI in the format
+            'kaggle://datasets/<username>/<dataset>' or 'kaggle://competitions/<competition>'.
+        access_token (`Optional[str]`): Kaggle API token for private datasets and competitions.
+    """
+
+    access_token: str | None = None
+
+    def __post_init__(self):
+        """Validate KaggleDatasetInitializer parameters."""
+
+        # Same checks as the Trainer dataset initializer, so a bad URI fails here, not in the Pod.
+        uri = urlparse(self.storage_uri)
+        path = uri.path.lstrip("/")
+        if uri.scheme != "kaggle" or not (
+            (uri.netloc == "datasets" and "/" in path) or (uri.netloc == "competitions" and path)
+        ):
+            raise ValueError(
+                "storage_uri must be in format 'kaggle://datasets/<username>/<dataset>' or "
+                f"'kaggle://competitions/<competition>', got {self.storage_uri}"
+            )
+
+
+@dataclass
 class DataCacheInitializer(BaseInitializer):
     """Configuration for distributed data caching system for training workloads.
 
@@ -464,20 +492,52 @@ class S3ModelInitializer(BaseInitializer):
 
 
 @dataclass
+class KaggleModelInitializer(BaseInitializer):
+    """Configuration for downloading models from Kaggle.
+
+    Args:
+        storage_uri (`str`): The Kaggle URI for the model in the format
+            'kaggle://models/<username>/<model>/<framework>/<variation>'.
+        access_token (`Optional[str]`): Kaggle API token for private models.
+    """
+
+    access_token: str | None = None
+
+    def __post_init__(self):
+        """Validate KaggleModelInitializer parameters."""
+
+        # Same checks as the Trainer model initializer, so a bad URI fails here, not in the Pod.
+        uri = urlparse(self.storage_uri)
+        if (
+            uri.scheme != "kaggle"
+            or uri.netloc != "models"
+            or len(uri.path.lstrip("/").split("/")) < 4
+        ):
+            raise ValueError(
+                "storage_uri must be in format "
+                f"'kaggle://models/<username>/<model>/<framework>/<variation>', got {self.storage_uri}"
+            )
+
+
+@dataclass
 class Initializer:
     """Initializer defines configurations for dataset and pre-trained model initialization
 
     Args:
-        dataset (`Optional[Union[HuggingFaceDatasetInitializer, S3DatasetInitializer, DataCacheInitializer]]`):
+        dataset (`Optional[Union[HuggingFaceDatasetInitializer, S3DatasetInitializer, KaggleDatasetInitializer, DataCacheInitializer]]`):
             The configuration for one of the supported dataset initializers.
-        model (`Optional[Union[HuggingFaceModelInitializer, S3ModelInitializer]]`):
+        model (`Optional[Union[HuggingFaceModelInitializer, S3ModelInitializer, KaggleModelInitializer]]`):
             The configuration for one of the supported model initializers.
     """  # noqa: E501
 
-    dataset: HuggingFaceDatasetInitializer | S3DatasetInitializer | DataCacheInitializer | None = (
-        None
-    )
-    model: HuggingFaceModelInitializer | S3ModelInitializer | None = None
+    dataset: (
+        HuggingFaceDatasetInitializer
+        | S3DatasetInitializer
+        | KaggleDatasetInitializer
+        | DataCacheInitializer
+        | None
+    ) = None
+    model: HuggingFaceModelInitializer | S3ModelInitializer | KaggleModelInitializer | None = None
 
 
 # TODO (andreyvelich): Add train() and optimize() methods to this class.

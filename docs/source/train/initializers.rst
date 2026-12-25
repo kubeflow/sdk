@@ -29,6 +29,9 @@ Available Initializers
      - S3-compatible
      - ``S3DatasetInitializer``
    * - Dataset
+     - Kaggle
+     - ``KaggleDatasetInitializer``
+   * - Dataset
      - Distributed cache
      - ``DataCacheInitializer`` *(Kubernetes only)*
    * - Model
@@ -37,6 +40,9 @@ Available Initializers
    * - Model
      - S3-compatible
      - ``S3ModelInitializer``
+   * - Model
+     - Kaggle
+     - ``KaggleModelInitializer``
 
 Pass them via the ``Initializer`` wrapper to ``client.train()``. When both
 ``dataset`` and ``model`` are set they download **in parallel**, so total wait
@@ -80,6 +86,22 @@ The dataset is available inside the training container at ``/workspace/dataset``
                access_key_id="...",
                secret_access_key="...",
                region="us-east-1",
+           )
+       ),
+       trainer=CustomTrainer(func=train),
+   )
+
+**Kaggle:**
+
+.. code-block:: python
+
+   from kubeflow.trainer import Initializer, KaggleDatasetInitializer
+
+   client.train(
+       initializer=Initializer(
+           dataset=KaggleDatasetInitializer(
+               storage_uri="kaggle://datasets/uciml/iris",  # or kaggle://competitions/<name>
+               access_token="...",  # Kaggle API token, for private datasets and competitions
            )
        ),
        trainer=CustomTrainer(func=train),
@@ -149,6 +171,30 @@ are skipped. Pass ``ignore_patterns=[]`` to download everything.
        ),
        trainer=CustomTrainer(func=fine_tune),
    )
+
+**Kaggle:**
+
+.. code-block:: python
+
+   from kubeflow.trainer import Initializer, KaggleModelInitializer
+
+   client.train(
+       initializer=Initializer(
+           model=KaggleModelInitializer(
+               storage_uri="kaggle://models/google/bert/tensorFlow2/answer-equivalence-bem",
+           )
+       ),
+       trainer=CustomTrainer(func=fine_tune),
+   )
+
+Kaggle always downloads the whole dataset or model, so ``ignore_patterns`` is not supported.
+
+.. note::
+
+   Kaggle initializers need Kubeflow Trainer initializer images that include the Kaggle
+   provider (`kubeflow/trainer#4514 <https://github.com/kubeflow/trainer/pull/4514>`_).
+   With the container backend, set ``dataset_initializer_image`` and
+   ``model_initializer_image`` in ``ContainerBackendConfig`` to such an image.
 
 Using Both Together
 -------------------

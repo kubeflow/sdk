@@ -179,3 +179,108 @@ def test_hugging_face_dataset_initializer(test_case: TestCase):
         assert test_case.expected_status == FAILED
         assert type(e) is test_case.expected_error
     print("test execution complete")
+
+
+@pytest.mark.parametrize(
+    "test_case",
+    [
+        TestCase(
+            name="valid dataset storage_uri",
+            expected_status=SUCCESS,
+            config={"storage_uri": "kaggle://datasets/uciml/iris"},
+        ),
+        TestCase(
+            name="valid competition storage_uri",
+            expected_status=SUCCESS,
+            config={"storage_uri": "kaggle://competitions/titanic"},
+        ),
+        TestCase(
+            name="dataset storage_uri without username raises ValueError",
+            expected_status=FAILED,
+            config={"storage_uri": "kaggle://datasets/iris"},
+            expected_error=ValueError,
+        ),
+        TestCase(
+            name="competition storage_uri without name raises ValueError",
+            expected_status=FAILED,
+            config={"storage_uri": "kaggle://competitions/"},
+            expected_error=ValueError,
+        ),
+        TestCase(
+            name="unknown resource type raises ValueError",
+            expected_status=FAILED,
+            config={"storage_uri": "kaggle://models/google/bert/tensorFlow2/bem"},
+            expected_error=ValueError,
+        ),
+        TestCase(
+            name="storage_uri without kaggle:// prefix raises ValueError",
+            expected_status=FAILED,
+            config={"storage_uri": "hf://datasets/uciml/iris"},
+            expected_error=ValueError,
+        ),
+    ],
+)
+def test_kaggle_dataset_initializer(test_case: TestCase):
+    """Test KaggleDatasetInitializer creation and validation."""
+    print("Executing test:", test_case.name)
+
+    try:
+        initializer = types.KaggleDatasetInitializer(
+            storage_uri=test_case.config["storage_uri"],
+        )
+
+        assert test_case.expected_status == SUCCESS
+        assert initializer.storage_uri == test_case.config["storage_uri"]
+
+    except Exception as e:
+        assert test_case.expected_status == FAILED
+        assert type(e) is test_case.expected_error
+    print("test execution complete")
+
+
+@pytest.mark.parametrize(
+    "test_case",
+    [
+        TestCase(
+            name="valid model storage_uri",
+            expected_status=SUCCESS,
+            config={
+                "storage_uri": "kaggle://models/google/bert/tensorFlow2/answer-equivalence-bem"
+            },
+        ),
+        TestCase(
+            name="model storage_uri without variation raises ValueError",
+            expected_status=FAILED,
+            config={"storage_uri": "kaggle://models/google/bert/tensorFlow2"},
+            expected_error=ValueError,
+        ),
+        TestCase(
+            name="dataset storage_uri raises ValueError",
+            expected_status=FAILED,
+            config={"storage_uri": "kaggle://datasets/uciml/iris"},
+            expected_error=ValueError,
+        ),
+        TestCase(
+            name="storage_uri without kaggle:// prefix raises ValueError",
+            expected_status=FAILED,
+            config={"storage_uri": "s3://models/google/bert/tensorFlow2/bem"},
+            expected_error=ValueError,
+        ),
+    ],
+)
+def test_kaggle_model_initializer(test_case: TestCase):
+    """Test KaggleModelInitializer creation and validation."""
+    print("Executing test:", test_case.name)
+
+    try:
+        initializer = types.KaggleModelInitializer(
+            storage_uri=test_case.config["storage_uri"],
+        )
+
+        assert test_case.expected_status == SUCCESS
+        assert initializer.storage_uri == test_case.config["storage_uri"]
+
+    except Exception as e:
+        assert test_case.expected_status == FAILED
+        assert type(e) is test_case.expected_error
+    print("test execution complete")
