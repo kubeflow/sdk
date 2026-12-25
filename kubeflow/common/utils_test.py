@@ -101,6 +101,10 @@ def test_validate_wait_for_job_status(test_case):
         utils.validate_wait_for_job_status(polling_interval, timeout)
 
 
+def sample_generator_function():
+    yield 1
+
+
 @pytest.mark.parametrize(
     "test_case",
     [
@@ -108,6 +112,13 @@ def test_validate_wait_for_job_status(test_case):
             name="valid function",
             expected_status=SUCCESS,
             config={"func": sample_function},
+        ),
+        TestCase(
+            name="generator function",
+            expected_status=SUCCESS,
+            config={"func": sample_generator_function},
+            expected_error=ValueError,
+            expected_output="Generator functions are not supported.",
         ),
         TestCase(
             name="not a function",
