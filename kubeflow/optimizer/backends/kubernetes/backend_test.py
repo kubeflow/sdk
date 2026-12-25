@@ -607,6 +607,83 @@ def test_get_job(optimizer_backend, test_case):
             ),
         ),
         TestCase(
+            name="running condition maps to OPTIMIZATION_JOB_RUNNING without running trials",
+            expected_status=SUCCESS,
+            config={
+                "name": "running-cond-job",
+                "conditions": [
+                    models.V1beta1ExperimentCondition(
+                        type=constants.OPTIMIZATION_JOB_CREATED, status="True"
+                    ),
+                    models.V1beta1ExperimentCondition(
+                        type=constants.OPTIMIZATION_JOB_RUNNING, status="True"
+                    ),
+                ],
+                "trial_status": trainer_constants.TRAINJOB_COMPLETE,
+            },
+            expected_output=get_optimization_job_data_type(
+                name="running-cond-job",
+                status=constants.OPTIMIZATION_JOB_RUNNING,
+            ),
+        ),
+        TestCase(
+            name="created condition with running trial falls back to OPTIMIZATION_JOB_RUNNING",
+            expected_status=SUCCESS,
+            config={
+                "name": "running-trial-fallback-job",
+                "conditions": [
+                    models.V1beta1ExperimentCondition(
+                        type=constants.OPTIMIZATION_JOB_CREATED, status="True"
+                    ),
+                ],
+                "trial_status": trainer_constants.TRAINJOB_RUNNING,
+            },
+            expected_output=get_optimization_job_data_type(
+                name="running-trial-fallback-job",
+                status=constants.OPTIMIZATION_JOB_RUNNING,
+            ),
+        ),
+        TestCase(
+            name="succeeded condition takes precedence over running condition and trials",
+            expected_status=SUCCESS,
+            config={
+                "name": "succeeded-precedence-job",
+                "conditions": [
+                    models.V1beta1ExperimentCondition(
+                        type=constants.OPTIMIZATION_JOB_RUNNING, status="True"
+                    ),
+                    models.V1beta1ExperimentCondition(
+                        type=constants.EXPERIMENT_SUCCEEDED, status="True"
+                    ),
+                ],
+                "trial_status": trainer_constants.TRAINJOB_RUNNING,
+            },
+            expected_output=get_optimization_job_data_type(
+                name="succeeded-precedence-job",
+                status=constants.OPTIMIZATION_JOB_COMPLETE,
+            ),
+        ),
+        TestCase(
+            name="running condition with status False maps to OPTIMIZATION_JOB_CREATED",
+            expected_status=SUCCESS,
+            config={
+                "name": "running-false-job",
+                "conditions": [
+                    models.V1beta1ExperimentCondition(
+                        type=constants.OPTIMIZATION_JOB_CREATED, status="True"
+                    ),
+                    models.V1beta1ExperimentCondition(
+                        type=constants.OPTIMIZATION_JOB_RUNNING, status="False"
+                    ),
+                ],
+                "trial_status": trainer_constants.TRAINJOB_COMPLETE,
+            },
+            expected_output=get_optimization_job_data_type(
+                name="running-false-job",
+                status=constants.OPTIMIZATION_JOB_CREATED,
+            ),
+        ),
+        TestCase(
             name="no conditions maps to OPTIMIZATION_JOB_CREATED",
             expected_status=SUCCESS,
             config={
