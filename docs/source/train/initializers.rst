@@ -193,9 +193,10 @@ Kaggle always downloads the whole dataset or model, so ``ignore_patterns`` is no
 
 .. note::
 
-   Kaggle initializers require Kubeflow Trainer initializer images newer than v2.4.0.
-   With the container backend, set ``dataset_initializer_image`` and
-   ``model_initializer_image`` in ``ContainerBackendConfig`` to such an image.
+   Kaggle initializers require Kubeflow Trainer initializer images newer than v2.4.0. No
+   Trainer release includes them yet, and the container backend's default images don't
+   support Kaggle. With the container backend, set ``dataset_initializer_image`` and
+   ``model_initializer_image`` in ``ContainerBackendConfig`` to an image that does.
 
 Using Both Together
 -------------------

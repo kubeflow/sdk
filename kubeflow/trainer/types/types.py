@@ -383,14 +383,19 @@ class KaggleDatasetInitializer(BaseInitializer):
 
     access_token: str | None = None
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         """Validate KaggleDatasetInitializer parameters."""
 
-        # Same checks as the Trainer dataset initializer, so a bad URI fails here, not in the Pod.
+        # Same checks as the Trainer dataset initializer (kubeflow/trainer#4644), so a bad URI
+        # fails here, not in the Pod. A trailing slash is dropped, since Trainer releases
+        # without #4644 pass it on to kagglehub.
+        self.storage_uri = self.storage_uri.rstrip("/")
         uri = urlparse(self.storage_uri)
-        path = uri.path.lstrip("/")
+        path = uri.path.removeprefix("/")
+        segments = path.split("/") if path else []
         if uri.scheme != "kaggle" or not (
-            (uri.netloc == "datasets" and "/" in path) or (uri.netloc == "competitions" and path)
+            (uri.netloc == "datasets" and len(segments) >= 2 and all(segments))
+            or (uri.netloc == "competitions" and len(segments) == 1 and segments[0])
         ):
             raise ValueError(
                 "storage_uri must be in format 'kaggle://datasets/<username>/<dataset>' or "
@@ -504,15 +509,21 @@ class KaggleModelInitializer(BaseInitializer):
 
     access_token: str | None = None
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         """Validate KaggleModelInitializer parameters."""
 
-        # Same checks as the Trainer model initializer, so a bad URI fails here, not in the Pod.
+        # Same checks as the Trainer model initializer (kubeflow/trainer#4644), so a bad URI
+        # fails here, not in the Pod. A trailing slash is dropped, since Trainer releases
+        # without #4644 pass it on to kagglehub.
+        self.storage_uri = self.storage_uri.rstrip("/")
         uri = urlparse(self.storage_uri)
+        path = uri.path.removeprefix("/")
+        segments = path.split("/") if path else []
         if (
             uri.scheme != "kaggle"
             or uri.netloc != "models"
-            or len(uri.path.lstrip("/").split("/")) < 4
+            or len(segments) < 4
+            or not all(segments)
         ):
             raise ValueError(
                 "storage_uri must be in format "

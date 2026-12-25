@@ -216,6 +216,7 @@ def test_get_training_script_code(test_case: TestCase):
             name="Kaggle dataset initializer with access token",
             expected_status=SUCCESS,
             config={
+                "get_initializer": container_utils.get_dataset_initializer,
                 "initializer": types.KaggleDatasetInitializer(
                     storage_uri="kaggle://datasets/uciml/iris", access_token="kaggle-token"
                 ),
@@ -233,6 +234,7 @@ def test_get_training_script_code(test_case: TestCase):
             name="Kaggle model initializer without access token",
             expected_status=SUCCESS,
             config={
+                "get_initializer": container_utils.get_model_initializer,
                 "initializer": types.KaggleModelInitializer(
                     storage_uri="kaggle://models/google/bert/tensorFlow2/answer-equivalence-bem"
                 ),
@@ -247,13 +249,15 @@ def test_get_training_script_code(test_case: TestCase):
         ),
     ],
 )
-def test_get_kaggle_initializer(test_case: TestCase):
+def test_get_kaggle_initializer(test_case: TestCase) -> None:
     """Test that Kaggle initializers pass the storage URI and token to the container."""
-    initializer = test_case.config["initializer"]
-    if isinstance(initializer, types.KaggleDatasetInitializer):
-        container = container_utils.get_dataset_initializer(initializer, ContainerBackendConfig())
-    else:
-        container = container_utils.get_model_initializer(initializer, ContainerBackendConfig())
+    print("Executing test:", test_case.name)
 
+    container = test_case.config["get_initializer"](
+        test_case.config["initializer"], ContainerBackendConfig()
+    )
+
+    assert test_case.expected_status == SUCCESS
     assert container.name == test_case.expected_output["name"]
     assert container.env == test_case.expected_output["env"]
+    print("test execution complete")
