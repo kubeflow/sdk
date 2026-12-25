@@ -497,7 +497,8 @@ class KaggleModelInitializer(BaseInitializer):
 
     Args:
         storage_uri (`str`): The Kaggle URI for the model in the format
-            'kaggle://models/<username>/<model>/<framework>/<variation>'.
+            'kaggle://models/<username>/<model>/<framework>/<variation>', optionally
+            followed by '/<version>'.
         access_token (`Optional[str]`): Kaggle API token for private models.
     """
 
