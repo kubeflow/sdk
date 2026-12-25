@@ -75,14 +75,17 @@ def validate_python_function(func: Callable) -> None:
 
     Raises:
         ValueError: If the function is not a Python function, is asynchronous,
-            is a lambda function, is decorated, or its source cannot be
-            inspected or parsed.
+            is a generator function, is a lambda function, is decorated, or its
+            source cannot be inspected or parsed.
     """
     if not inspect.isfunction(func):
         raise ValueError("Function must be a Python function.")
 
     if inspect.iscoroutinefunction(func):
         raise ValueError("Async functions are not supported.")
+
+    if inspect.isgeneratorfunction(func):
+        raise ValueError("Generator functions are not supported.")
 
     if func.__name__ == "<lambda>":
         raise ValueError("Lambda functions are not supported.")
