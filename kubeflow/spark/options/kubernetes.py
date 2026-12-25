@@ -247,6 +247,27 @@ class Toleration:
     value: str = ""
     effect: str = "NoSchedule"
 
+    def __post_init__(self) -> None:
+        """Reject tolerations that Kubernetes would reject on submit."""
+        if self.operator not in ("Equal", "Exists"):
+            raise ValueError(f"operator must be 'Equal' or 'Exists', got {self.operator!r}")
+        if self.effect not in (
+            "",
+            "NoSchedule",
+            "PreferNoSchedule",
+            "NoExecute",
+        ):
+            raise ValueError(
+                "effect must be empty, 'NoSchedule', 'PreferNoSchedule' or "
+                f"'NoExecute', got {self.effect!r}"
+            )
+        if self.operator == "Exists" and self.value:
+            raise ValueError(
+                f"value must be empty when operator is 'Exists', got value={self.value!r}"
+            )
+        if not self.key and self.operator != "Exists":
+            raise ValueError("key must not be empty unless operator is 'Exists'")
+
     def __call__(self, resource: SparkResource, backend: RuntimeBackend) -> None:
         """Apply toleration to the Spark resource.
 
