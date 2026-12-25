@@ -21,8 +21,12 @@ from kubeflow.trainer.constants import constants
 from kubeflow.trainer.types import types
 
 
-def simple_train_func():
+def simple_train_func() -> None:
     print("Training...")
+
+
+def train_with_kwargs(*, lr: float, num_epochs: int) -> None:
+    print(f"Training with lr={lr}, num_epochs={num_epochs}")
 
 
 @pytest.mark.parametrize(
@@ -170,9 +174,19 @@ def test_aggregate_status_from_containers(test_case: TestCase):
     "test_case",
     [
         TestCase(
-            name="valid function",
+            name="valid function without arguments",
             expected_status=SUCCESS,
             config={"func": simple_train_func},
+            expected_output="Training...\n",
+        ),
+        TestCase(
+            name="valid function with keyword arguments",
+            expected_status=SUCCESS,
+            config={
+                "func": train_with_kwargs,
+                "func_args": {"lr": 0.01, "num_epochs": 5},
+            },
+            expected_output="Training with lr=0.01, num_epochs=5\n",
         ),
         TestCase(
             name="non python function",
@@ -190,16 +204,19 @@ def test_aggregate_status_from_containers(test_case: TestCase):
         ),
     ],
 )
-def test_get_training_script_code(test_case: TestCase):
+def test_get_training_script_code(test_case: TestCase, capsys: pytest.CaptureFixture[str]) -> None:
     """Test training script generation."""
 
-    trainer = types.CustomTrainer(func=test_case.config["func"])
+    trainer = types.CustomTrainer(
+        func=test_case.config["func"],
+        func_args=test_case.config.get("func_args"),
+    )
 
     if test_case.expected_status == SUCCESS:
         code = container_utils.get_training_script_code(trainer)
 
-        assert "def simple_train_func" in code
-        assert "simple_train_func()" in code
+        exec(code, {})
+        assert capsys.readouterr().out == test_case.expected_output
     else:
         with pytest.raises(
             test_case.expected_error,
