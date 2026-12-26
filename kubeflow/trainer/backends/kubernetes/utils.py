@@ -214,7 +214,8 @@ def get_trainjob_node_step(
     # For the MPI use-cases, the launcher container is always node-0
     # Thus, we should increase the index for other nodes.
     if (
-        trainjob_runtime.trainer.command[0] == "mpirun"
+        trainjob_runtime.trainer.command
+        and trainjob_runtime.trainer.command[0] == "mpirun"
         and replicated_job_name != constants.LAUNCHER
     ):
         # TODO (andreyvelich): We should also override the device_count
