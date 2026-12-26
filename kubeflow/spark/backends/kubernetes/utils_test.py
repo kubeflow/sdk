@@ -813,6 +813,44 @@ def test_build_service_url(test_case: TestCase) -> None:
                 ),
             },
         ),
+        TestCase(
+            name="spark connect cr with driver and executor java options",
+            expected_status=SUCCESS,
+            config={
+                "driver": Driver(java_options="  -Xmx4g -XX:+UseG1GC  "),
+                "executor": Executor(java_options="-Xmx28g -XX:+UseG1GC"),
+            },
+        ),
+        TestCase(
+            name="spark conf overrides driver and executor java options",
+            expected_status=SUCCESS,
+            config={
+                "driver": Driver(java_options="-Xmx4g"),
+                "executor": Executor(java_options="-Xmx8g"),
+                "spark_conf": {
+                    "spark.driver.extraJavaOptions": "-Xmx6g",
+                    "spark.executor.extraJavaOptions": "-Xmx16g",
+                },
+            },
+        ),
+        TestCase(
+            name="spark connect cr with empty driver java options",
+            expected_status=FAILED,
+            expected_error=ValueError,
+            expected_output=r"Driver java_options must be a non-empty string.",
+            config={
+                "driver": Driver(java_options=""),
+            },
+        ),
+        TestCase(
+            name="spark connect cr with whitespace executor java options",
+            expected_status=FAILED,
+            expected_error=ValueError,
+            expected_output=r"Executor java_options must be a non-empty string.",
+            config={
+                "executor": Executor(java_options="   "),
+            },
+        ),
     ],
 )
 def test_build_spark_connect_cr(test_case: TestCase, mock_k8s_backend) -> None:
@@ -1010,6 +1048,18 @@ def test_build_spark_connect_cr(test_case: TestCase, mock_k8s_backend) -> None:
     elif test_case.name == "spark connect cr with dynamic allocation keeps executor num instances":
         assert spark_connect.spec.dynamic_allocation.enabled is True
         assert spark_connect.spec.executor.instances == 4
+
+    elif test_case.name == "spark connect cr with driver and executor java options":
+        assert spark_connect.spec.spark_conf["spark.driver.extraJavaOptions"] == (
+            "-Xmx4g -XX:+UseG1GC"
+        )
+        assert spark_connect.spec.spark_conf["spark.executor.extraJavaOptions"] == (
+            "-Xmx28g -XX:+UseG1GC"
+        )
+
+    elif test_case.name == "spark conf overrides driver and executor java options":
+        assert spark_connect.spec.spark_conf["spark.driver.extraJavaOptions"] == "-Xmx6g"
+        assert spark_connect.spec.spark_conf["spark.executor.extraJavaOptions"] == "-Xmx16g"
 
     print("test execution complete")
 
@@ -1546,6 +1596,26 @@ def test_read_pod_logs(test_case: TestCase) -> None:
             expected_status=SUCCESS,
             config={},
         ),
+        TestCase(
+            name="spark job driver spec with java options and service account",
+            expected_status=SUCCESS,
+            config={
+                "driver": Driver(
+                    resources={"cpu": "2", "memory": "4Gi"},
+                    java_options="  -Xmx4g -XX:+UseG1GC  ",
+                    service_account="spark-sa",
+                ),
+            },
+        ),
+        TestCase(
+            name="spark job driver spec with invalid java options",
+            expected_status=FAILED,
+            expected_error=ValueError,
+            expected_output=r"Driver java_options must be a non-empty string.",
+            config={
+                "driver": Driver(java_options="   "),
+            },
+        ),
     ],
 )
 def test_get_spark_job_driver_spec(test_case: TestCase) -> None:
@@ -1553,17 +1623,35 @@ def test_get_spark_job_driver_spec(test_case: TestCase) -> None:
 
     print("Executing test:", test_case.name)
 
-    spec = get_spark_job_driver_spec()
+    driver = test_case.config.get("driver")
+
+    if test_case.expected_status == FAILED:
+        with pytest.raises(test_case.expected_error, match=test_case.expected_output):
+            get_spark_job_driver_spec(driver)
+
+        print("test execution complete")
+        return
+
+    spec = get_spark_job_driver_spec(driver)
 
     assert test_case.expected_status == SUCCESS
 
-    assert spec.cores is None
-    assert spec.core_request == str(constants.DEFAULT_DRIVER_CPU)
-    assert spec.core_limit == str(constants.DEFAULT_DRIVER_CPU)
-    assert spec.memory == _memory_kubernetes_to_spark(
-        constants.DEFAULT_DRIVER_MEMORY,
-    )
-    assert spec.service_account is None
+    if test_case.name == "default spark job driver spec leaves service account unset":
+        assert spec.cores is None
+        assert spec.core_request == str(constants.DEFAULT_DRIVER_CPU)
+        assert spec.core_limit == str(constants.DEFAULT_DRIVER_CPU)
+        assert spec.memory == _memory_kubernetes_to_spark(
+            constants.DEFAULT_DRIVER_MEMORY,
+        )
+        assert spec.java_options is None
+        assert spec.service_account is None
+    elif test_case.name == "spark job driver spec with java options and service account":
+        assert spec.cores is None
+        assert spec.core_request == "2"
+        assert spec.core_limit == "2"
+        assert spec.memory == "4g"
+        assert spec.java_options == "-Xmx4g -XX:+UseG1GC"
+        assert spec.service_account == "spark-sa"
 
     print("test execution complete")
 
