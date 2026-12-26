@@ -74,6 +74,9 @@ FAIL_LOGS = "fail_logs"
 LIST_RUNTIMES = "list_runtimes"
 BASIC_TRAIN_JOB_NAME = "basic-job"
 JOB_WITH_POD_RESTARTS = "job-with-pod-restarts"
+JOB_WITHOUT_CONDITIONS = "job-without-conditions"
+RESUMED_JOB = "resumed-job"
+SUSPENDED_JOB = "suspended-job"
 TRAIN_JOBS = "trainjobs"
 TRAIN_JOB_WITH_BUILT_IN_TRAINER = "train-job-with-built-in-trainer"
 TRAIN_JOB_WITH_CUSTOM_TRAINER = "train-job-with-custom-trainer"
@@ -427,7 +430,11 @@ def get_namespaced_custom_object_response(*args, **kwargs):
     if args[4] == FORBIDDEN:
         raise client.ApiException(status=403)
     if args[3] == TRAIN_JOBS:  # TODO: review this.
-        mock_thread.get.return_value = add_status(create_train_job(train_job_name=args[4]))
+        train_job = create_train_job(train_job_name=args[4])
+        if args[4] in {JOB_WITHOUT_CONDITIONS, RESUMED_JOB, SUSPENDED_JOB}:
+            mock_thread.get.return_value = add_unfinished_status(train_job)
+        else:
+            mock_thread.get.return_value = add_status(train_job)
     elif args[3] == constants.TRAINING_RUNTIME_PLURAL:
         # Return a namespaced TrainingRuntime for the requested name.
         mock_thread.get.return_value = normalize_model(
@@ -457,6 +464,27 @@ def add_status(
         ]
     )
     train_job.status = status
+    return train_job
+
+
+def add_unfinished_status(
+    train_job: models.TrainerV1alpha1TrainJob,
+) -> models.TrainerV1alpha1TrainJob:
+    """Make the train job single-node and unfinished, suspended or resumed based on its name."""
+    train_job.spec.trainer = models.TrainerV1alpha1Trainer(numNodes=1)
+    train_job.status = models.TrainerV1alpha1TrainJobStatus()
+    if train_job.metadata.name != JOB_WITHOUT_CONDITIONS:
+        suspended = train_job.metadata.name == SUSPENDED_JOB
+        train_job.spec.suspend = suspended
+        train_job.status.conditions = [
+            models.IoK8sApimachineryPkgApisMetaV1Condition(
+                type="Suspended",
+                status=str(suspended),
+                lastTransitionTime=datetime.datetime.now(),
+                reason="Suspended" if suspended else "Resumed",
+                message="TrainJob is suspended" if suspended else "TrainJob is resumed",
+            )
+        ]
     return train_job
 
 
@@ -816,6 +844,18 @@ def get_train_job_data_type(
         num_nodes=2,
         status="Complete",
     )
+
+
+def get_unfinished_train_job_data_type(
+    runtime_name: str,
+    train_job_name: str,
+    status: str,
+) -> types.TrainJob:
+    """Create the expected single-node TrainJob that has not finished."""
+    train_job = get_train_job_data_type(runtime_name, train_job_name)
+    train_job.num_nodes = 1
+    train_job.status = status
+    return train_job
 
 
 def get_train_job_with_restarted_pods_data_type(
@@ -1565,6 +1605,36 @@ def test_train(kubernetes_backend, test_case):
             ),
         ),
         TestCase(
+            name="reports Running when all nodes run and there are no conditions",
+            expected_status=SUCCESS,
+            config={"name": JOB_WITHOUT_CONDITIONS},
+            expected_output=get_unfinished_train_job_data_type(
+                runtime_name=TORCH_RUNTIME,
+                train_job_name=JOB_WITHOUT_CONDITIONS,
+                status=constants.TRAINJOB_RUNNING,
+            ),
+        ),
+        TestCase(
+            name="reports Running when all nodes run after a resume",
+            expected_status=SUCCESS,
+            config={"name": RESUMED_JOB},
+            expected_output=get_unfinished_train_job_data_type(
+                runtime_name=TORCH_RUNTIME,
+                train_job_name=RESUMED_JOB,
+                status=constants.TRAINJOB_RUNNING,
+            ),
+        ),
+        TestCase(
+            name="keeps Created while the Pods of a suspended job shut down",
+            expected_status=SUCCESS,
+            config={"name": SUSPENDED_JOB},
+            expected_output=get_unfinished_train_job_data_type(
+                runtime_name=TORCH_RUNTIME,
+                train_job_name=SUSPENDED_JOB,
+                status=constants.TRAINJOB_CREATED,
+            ),
+        ),
+        TestCase(
             name="timeout error when getting job",
             expected_status=FAILED,
             config={"name": TIMEOUT},
@@ -1590,73 +1660,6 @@ def test_get_job(kubernetes_backend, test_case):
     except Exception as e:
         assert type(e) is test_case.expected_error
     print("test execution complete")
-
-
-@pytest.mark.parametrize(
-    "conditions",
-    [
-        None,
-        [
-            models.IoK8sApimachineryPkgApisMetaV1Condition(
-                type="Suspended",
-                status="False",
-                lastTransitionTime=datetime.datetime.now(),
-                reason="Resumed",
-                message="TrainJob is resumed",
-            )
-        ],
-    ],
-    ids=["no conditions", "resumed"],
-)
-def test_get_job_running_status(kubernetes_backend, conditions):
-    """Test KubernetesBackend.get_job reports Running when all nodes run, also after a resume."""
-    train_job = create_train_job(train_job_name=BASIC_TRAIN_JOB_NAME)
-    train_job.status = models.TrainerV1alpha1TrainJobStatus(conditions=conditions)
-    train_job.spec.trainer = train_job.spec.trainer or models.TrainerV1alpha1Trainer()
-    train_job.spec.trainer.num_nodes = 1
-
-    def get_response(*args, **kwargs):
-        if args[3] != TRAIN_JOBS:
-            return get_namespaced_custom_object_response(*args, **kwargs)
-        mock_thread = Mock()
-        mock_thread.get.return_value = train_job
-        return mock_thread
-
-    kubernetes_backend.custom_api.get_namespaced_custom_object = Mock(side_effect=get_response)
-
-    job = kubernetes_backend.get_job(BASIC_TRAIN_JOB_NAME)
-    assert job.status == constants.TRAINJOB_RUNNING
-
-
-def test_get_job_suspended_status(kubernetes_backend):
-    """Test KubernetesBackend.get_job keeps Created while a suspended job's Pods shut down."""
-    train_job = create_train_job(train_job_name=BASIC_TRAIN_JOB_NAME)
-    train_job.spec.suspend = True
-    train_job.status = models.TrainerV1alpha1TrainJobStatus(
-        conditions=[
-            models.IoK8sApimachineryPkgApisMetaV1Condition(
-                type="Suspended",
-                status="True",
-                lastTransitionTime=datetime.datetime.now(),
-                reason="Suspended",
-                message="TrainJob is suspended",
-            )
-        ]
-    )
-    train_job.spec.trainer = train_job.spec.trainer or models.TrainerV1alpha1Trainer()
-    train_job.spec.trainer.num_nodes = 1
-
-    def get_response(*args, **kwargs):
-        if args[3] != TRAIN_JOBS:
-            return get_namespaced_custom_object_response(*args, **kwargs)
-        mock_thread = Mock()
-        mock_thread.get.return_value = train_job
-        return mock_thread
-
-    kubernetes_backend.custom_api.get_namespaced_custom_object = Mock(side_effect=get_response)
-
-    job = kubernetes_backend.get_job(BASIC_TRAIN_JOB_NAME)
-    assert job.status == constants.TRAINJOB_CREATED
 
 
 @pytest.mark.parametrize(
