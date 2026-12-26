@@ -238,6 +238,13 @@ class KubernetesBackend(RuntimeBackend):
             else:
                 trial_name = best_trial.name
             logger.debug(f"Getting logs from trial: {trial_name}")
+        else:
+            # Verify that the given trial belongs to the OptimizationJob.
+            optimization_job = self.get_job(name)
+            if trial_name not in [trial.name for trial in optimization_job.trials]:
+                raise ValueError(
+                    f"Trial {trial_name} does not belong to OptimizationJob {name}"
+                )
 
         # Get the Trial's Pod name.
         pod_name = None

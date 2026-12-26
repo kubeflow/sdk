@@ -710,6 +710,12 @@ def test_list_jobs(optimizer_backend, test_case):
             expected_output=["test log content"],
         ),
         TestCase(
+            name="trial_name from another job raises ValueError",
+            expected_status=FAILED,
+            config={"name": BASIC_OPTIMIZATION_JOB_NAME, "trial_name": "other-job-trial"},
+            expected_error=ValueError,
+        ),
+        TestCase(
             name="follow=True passed through to read_pod_logs",
             expected_status=SUCCESS,
             config={
