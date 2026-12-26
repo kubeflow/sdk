@@ -46,7 +46,7 @@ def no_github_runtimes():
 
 
 @pytest.fixture(autouse=True)
-def isolated_home(tmp_path, monkeypatch):
+def isolated_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """Keep job working directories out of the real home directory."""
     home = tmp_path / "home"
     home.mkdir()
@@ -1220,7 +1220,9 @@ def test_get_common_socket_locations(test_case, tmp_path):
     print("test execution complete")
 
 
-def test_train_creates_workdir_under_isolated_home(container_backend, isolated_home):
+def test_train_creates_workdir_under_isolated_home(
+    container_backend: ContainerBackend, isolated_home: Path
+) -> None:
     """Job working directories are created under the test's home, not the real one."""
     runtime = container_backend.get_runtime(constants.DEFAULT_TRAINING_RUNTIME)
     job_name = container_backend.train(
