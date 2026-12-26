@@ -45,6 +45,15 @@ def no_github_runtimes():
         yield
 
 
+@pytest.fixture(autouse=True)
+def isolated_home(tmp_path, monkeypatch):
+    """Keep job working directories out of the real home directory."""
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    return home
+
+
 # Mock Container Adapter
 class MockContainerAdapter(BaseContainerClientAdapter):
     """Mock adapter for testing ContainerBackend without Docker/Podman."""
@@ -1209,6 +1218,16 @@ def test_get_common_socket_locations(test_case, tmp_path):
             assert locations[0] == test_case.config["expected_first"]
 
     print("test execution complete")
+
+
+def test_train_creates_workdir_under_isolated_home(container_backend, isolated_home):
+    """Job working directories are created under the test's home, not the real one."""
+    runtime = container_backend.get_runtime(constants.DEFAULT_TRAINING_RUNTIME)
+    job_name = container_backend.train(
+        runtime=runtime, trainer=types.CustomTrainer(func=simple_train_func)
+    )
+
+    assert (isolated_home / ".kubeflow" / "trainer" / "containers" / job_name).is_dir()
 
 
 def test_create_adapter_error_message_format():
