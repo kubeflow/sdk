@@ -20,6 +20,7 @@ import tempfile
 import time
 import uuid
 
+from kubeflow.common.utils import get_func_call
 from kubeflow.trainer.backends.base import RuntimeBackend
 from kubeflow.trainer.backends.localprocess import utils as local_utils
 from kubeflow.trainer.backends.localprocess.constants import local_runtimes
@@ -102,6 +103,9 @@ class LocalProcessBackend(RuntimeBackend):
         # localprocess backend only supports CustomTrainer
         if not isinstance(trainer, types.CustomTrainer):
             raise ValueError("CustomTrainer must be set with LocalProcessBackend")
+
+        # Check func_args before the venv directory is created.
+        get_func_call(trainer.func.__name__, trainer.func_args)
 
         # create temp dir
         venv_dir = tempfile.mkdtemp(prefix=trainjob_name)

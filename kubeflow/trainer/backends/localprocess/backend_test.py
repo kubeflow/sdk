@@ -16,6 +16,7 @@
 Unit tests for the LocalProcessBackend class in the Kubeflow Trainer SDK.
 """
 
+from pathlib import Path
 from unittest.mock import Mock, patch
 
 import pytest
@@ -580,3 +581,17 @@ def test_get_job_status(local_backend, test_case):
 
     status = local_backend._LocalProcessBackend__get_job_status(job)
     assert status == test_case.expected_output
+
+
+def test_train_rejects_non_literal_func_args(
+    local_backend: LocalProcessBackend, mock_train_environment: dict
+) -> None:
+    """Invalid func_args fail before the venv directory or the job is created."""
+    trainer = types.CustomTrainer(func=dummy_training_function, func_args={"out": Path("/tmp/out")})
+
+    with pytest.raises(ValueError, match=r"func_args\['out'\]"):
+        local_backend.train(runtime=local_backend.get_runtime(TORCH_RUNTIME), trainer=trainer)
+
+    mock_train_environment["mkdtemp"].assert_not_called()
+    mock_train_environment["start"].assert_not_called()
+    assert local_backend.list_jobs() == []

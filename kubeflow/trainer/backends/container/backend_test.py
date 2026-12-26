@@ -1229,3 +1229,20 @@ def test_create_adapter_error_message_format():
         # Guard the patch target: the failure must come from the mocked adapter, not from
         # a genuinely unavailable Docker daemon.
         assert mock_docker.called
+
+
+def test_train_rejects_non_literal_func_args(
+    container_backend: ContainerBackend, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Invalid func_args fail before the workdir, network or containers are created."""
+    create_workdir = Mock(return_value=str(tmp_path))
+    monkeypatch.setattr("kubeflow.trainer.backends.container.utils.create_workdir", create_workdir)
+    adapter = container_backend._adapter
+    trainer = types.CustomTrainer(func=simple_train_func, func_args={"lr": float("inf")})
+
+    with pytest.raises(ValueError, match=r"func_args\['lr'\] = inf"):
+        container_backend.train(trainer=trainer)
+
+    create_workdir.assert_not_called()
+    assert adapter.networks_created == []
+    assert adapter.containers_created == []
