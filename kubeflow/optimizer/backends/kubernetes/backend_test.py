@@ -148,6 +148,14 @@ def get_namespaced_custom_object_response(*args, **kwargs):
     if args[3] == constants.EXPERIMENT_PLURAL:
         experiment = create_experiment_cr(name=args[4])
         mock_thread.get.return_value = normalize_model(experiment, models.V1beta1Experiment)
+    elif args[3] == constants.TRIAL_PLURAL:
+        experiment_name = (
+            BASIC_OPTIMIZATION_JOB_NAME
+            if args[4] in (BASIC_TRIAL_NAME, BASIC_TRIAL_NAME_2)
+            else "other-job"
+        )
+        trial = create_trial_cr(name=args[4], experiment_name=experiment_name)
+        mock_thread.get.return_value = normalize_model(trial, models.V1beta1Trial)
     return mock_thread
 
 
@@ -308,6 +316,7 @@ def create_experiment_cr(
 def create_trial_cr(
     name: str = BASIC_TRIAL_NAME,
     namespace: str = DEFAULT_NAMESPACE,
+    experiment_name: str = BASIC_OPTIMIZATION_JOB_NAME,
 ) -> models.V1beta1Trial:
     """Create a mock Trial CR."""
     return models.V1beta1Trial(
@@ -316,6 +325,7 @@ def create_trial_cr(
         metadata=models.IoK8sApimachineryPkgApisMetaV1ObjectMeta(
             name=name,
             namespace=namespace,
+            labels={constants.EXPERIMENT_LABEL: experiment_name},
         ),
         spec=models.V1beta1TrialSpec(
             parameterAssignments=[

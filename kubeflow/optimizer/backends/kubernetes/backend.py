@@ -239,12 +239,7 @@ class KubernetesBackend(RuntimeBackend):
                 trial_name = best_trial.name
             logger.debug(f"Getting logs from trial: {trial_name}")
         else:
-            # Verify that the given trial belongs to the OptimizationJob.
-            optimization_job = self.get_job(name)
-            if trial_name not in [trial.name for trial in optimization_job.trials]:
-                raise ValueError(
-                    f"Trial {trial_name} does not belong to OptimizationJob {name}"
-                )
+            self.__verify_trial_belongs_to_job(name, trial_name)
 
         # Get the Trial's Pod name.
         pod_name = None
@@ -441,6 +436,37 @@ class KubernetesBackend(RuntimeBackend):
             )
 
         return None
+
+    def __verify_trial_belongs_to_job(self, name: str, trial_name: str) -> None:
+        """Verify that the Trial belongs to the OptimizationJob.
+
+        Only the Trial CR metadata is read, so sibling Trials and the
+        OptimizationJob algorithm are not loaded.
+        """
+        try:
+            thread = self.custom_api.get_namespaced_custom_object(
+                constants.GROUP,
+                constants.VERSION,
+                self.namespace,
+                constants.TRIAL_PLURAL,
+                trial_name,
+                async_req=True,
+            )
+            trial = models.V1beta1Trial.from_dict(
+                thread.get(common_constants.DEFAULT_TIMEOUT)  # type: ignore
+            )
+        except multiprocessing.TimeoutError as e:
+            raise TimeoutError(
+                f"Timeout to get {constants.TRIAL_KIND}: {self.namespace}/{trial_name}"
+            ) from e
+        except Exception as e:
+            raise RuntimeError(
+                f"Failed to get {constants.TRIAL_KIND}: {self.namespace}/{trial_name}"
+            ) from e
+
+        labels = trial.metadata.labels if trial.metadata else None
+        if not labels or labels.get(constants.EXPERIMENT_LABEL) != name:
+            raise ValueError(f"Trial {trial_name} does not belong to OptimizationJob {name}")
 
     def __get_experiment_cr(self, name: str) -> models.V1beta1Experiment:
         """Get the Experiment CR from Kubernetes API"""
