@@ -239,6 +239,22 @@ def mock_list_namespaced_event(*args, **kwargs):
             ),
         ]
     )
+    # Different resource kinds can share a name in the same namespace.
+    for kind, name in (
+        (constants.EXPERIMENT_KIND, BASIC_TRIAL_NAME),
+        (constants.TRIAL_KIND, BASIC_OPTIMIZATION_JOB_NAME),
+    ):
+        mock_thread.get.return_value.items.append(
+            models.IoK8sApiCoreV1Event(
+                metadata=models.IoK8sApimachineryPkgApisMetaV1ObjectMeta(
+                    name=f"unrelated-{name}", namespace=DEFAULT_NAMESPACE
+                ),
+                involvedObject=models.IoK8sApiCoreV1ObjectReference(
+                    kind=kind, name=name, namespace=DEFAULT_NAMESPACE
+                ),
+                firstTimestamp=datetime.datetime(2025, 6, 1, 10, 33, 0),
+            )
+        )
     return mock_thread
 
 
