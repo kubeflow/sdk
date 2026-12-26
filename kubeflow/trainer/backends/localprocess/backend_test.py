@@ -16,6 +16,7 @@
 Unit tests for the LocalProcessBackend class in the Kubeflow Trainer SDK.
 """
 
+import functools
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -595,3 +596,15 @@ def test_train_rejects_non_literal_func_args(
     mock_train_environment["mkdtemp"].assert_not_called()
     mock_train_environment["start"].assert_not_called()
     assert local_backend.list_jobs() == []
+
+
+def test_train_rejects_callable_without_name(
+    local_backend: LocalProcessBackend, mock_train_environment: dict
+) -> None:
+    """A callable that is not a Python function keeps raising ValueError, before mkdtemp."""
+    trainer = types.CustomTrainer(func=functools.partial(dummy_training_function))
+
+    with pytest.raises(ValueError, match="Function must be a Python function."):
+        local_backend.train(runtime=local_backend.get_runtime(TORCH_RUNTIME), trainer=trainer)
+
+    mock_train_environment["mkdtemp"].assert_not_called()

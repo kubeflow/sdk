@@ -91,13 +91,17 @@ def get_func_call(func_name: str, func_args: dict[str, Any] | None) -> str:
     for key, value in func_args.items():
         if not isinstance(key, str):
             raise ValueError(f"func_args keys must be strings, got {key!r}.")
+        value_repr = None
         try:
-            round_trips = ast.literal_eval(repr(value)) == value
-        except (ValueError, TypeError, SyntaxError, MemoryError, RecursionError):
+            value_repr = repr(value)
+            round_trips = bool(ast.literal_eval(value_repr) == value)
+        except Exception:
+            # repr, literal_eval, == or bool() of the comparison can raise for arbitrary objects.
             round_trips = False
         if not round_trips:
+            shown = value_repr if value_repr is not None else "<unrepresentable>"
             raise ValueError(
-                f"func_args[{key!r}] = {value!r} ({type(value).__name__}) cannot be passed to "
+                f"func_args[{key!r}] = {shown} ({type(value).__name__}) cannot be passed to "
                 "the training function: values must be Python literals (str, bytes, numbers, "
                 "bool, None, or lists, tuples, dicts and sets of them). Convert it first, for "
                 "example with str() or float()."

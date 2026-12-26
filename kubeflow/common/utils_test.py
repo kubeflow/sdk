@@ -267,6 +267,31 @@ def test_get_func_call(func_args: dict | None, expected: str) -> None:
     assert captured == (func_args or {})
 
 
+class _BadRepr:
+    def __repr__(self) -> str:
+        raise RuntimeError("no repr")
+
+
+class _Truthless:
+    def __bool__(self) -> bool:
+        raise RuntimeError("no truth value")
+
+
+class _BadEq:
+    def __repr__(self) -> str:
+        return "1"
+
+    def __eq__(self, other: object) -> _Truthless:  # type: ignore[override]
+        return _Truthless()
+
+
+def _nested(depth: int) -> list:
+    value: list = []
+    for _ in range(depth):
+        value = [value]
+    return value
+
+
 @pytest.mark.parametrize(
     "func_args, match",
     [
@@ -276,6 +301,9 @@ def test_get_func_call(func_args: dict | None, expected: str) -> None:
         ({"layers": [1, Path("/tmp")]}, r"func_args\['layers'\]"),
         ({"opts": {"x": object()}}, r"func_args\['opts'\]"),
         ({1: "a"}, "func_args keys must be strings, got 1"),
+        ({"x": _BadRepr()}, r"func_args\['x'\] = <unrepresentable> \(_BadRepr\)"),
+        ({"x": _BadEq()}, r"func_args\['x'\] = 1 \(_BadEq\)"),
+        ({"x": _nested(100_000)}, r"func_args\['x'\] = <unrepresentable> \(list\)"),
     ],
 )
 def test_get_func_call_rejects_non_literal_values(func_args: dict, match: str) -> None:
