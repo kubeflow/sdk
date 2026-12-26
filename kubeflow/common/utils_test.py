@@ -11,6 +11,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
+from pathlib import Path
 import warnings
 
 import pytest
@@ -232,3 +233,80 @@ def test_get_component_namespace(test_case, monkeypatch):
             assert len(recorded_warnings) == 0
 
     assert ns == expected_ns
+
+
+@pytest.mark.parametrize(
+    "func_args, expected",
+    [
+        (None, "train()"),
+        ({}, "train(**{})"),
+        (
+            {"lr": 0.01, "epochs": 2, "name": "run", "flag": True, "none": None},
+            "train(**{'lr': 0.01, 'epochs': 2, 'name': 'run', 'flag': True, 'none': None})",
+        ),
+        (
+            {"layers": [1, 2], "shape": (3, 4), "opts": {"a": 1}, "tags": {"x"}, "raw": b"b"},
+            "train(**{'layers': [1, 2], 'shape': (3, 4), 'opts': {'a': 1}, 'tags': {'x'}, "
+            "'raw': b'b'})",
+        ),
+        # Optimizer placeholders are plain strings.
+        ({"lr": "${trialParameters.lr}"}, "train(**{'lr': '${trialParameters.lr}'})"),
+    ],
+)
+def test_get_func_call(func_args: dict | None, expected: str) -> None:
+    """get_func_call renders a call whose arguments read back as the same values."""
+    call = utils.get_func_call("train", func_args)
+    assert call == expected
+
+    captured = {}
+
+    def train(**kwargs: object) -> None:
+        captured.update(kwargs)
+
+    exec(call, {"train": train})
+    assert captured == (func_args or {})
+
+
+class _BadRepr:
+    def __repr__(self) -> str:
+        raise RuntimeError("no repr")
+
+
+class _Truthless:
+    def __bool__(self) -> bool:
+        raise RuntimeError("no truth value")
+
+
+class _BadEq:
+    def __repr__(self) -> str:
+        return "1"
+
+    def __eq__(self, other: object) -> _Truthless:  # type: ignore[override]
+        return _Truthless()
+
+
+def _nested(depth: int) -> list:
+    value: list = []
+    for _ in range(depth):
+        value = [value]
+    return value
+
+
+@pytest.mark.parametrize(
+    "func_args, match",
+    [
+        ({"out": Path("/tmp/out")}, r"func_args\['out'\] = .*Path"),
+        ({"lr": float("inf")}, r"func_args\['lr'\] = inf \(float\)"),
+        ({"lr": float("nan")}, r"func_args\['lr'\] = nan \(float\)"),
+        ({"layers": [1, Path("/tmp")]}, r"func_args\['layers'\]"),
+        ({"opts": {"x": object()}}, r"func_args\['opts'\]"),
+        ({1: "a"}, "func_args keys must be strings, got 1"),
+        ({"x": _BadRepr()}, r"func_args\['x'\] = <unrepresentable> \(_BadRepr\)"),
+        ({"x": _BadEq()}, r"func_args\['x'\] = 1 \(_BadEq\)"),
+        ({"x": _nested(100_000)}, r"func_args\['x'\] = <unrepresentable> \(list\)"),
+    ],
+)
+def test_get_func_call_rejects_non_literal_values(func_args: dict, match: str) -> None:
+    """Values whose repr is not a literal would raise NameError in the generated script."""
+    with pytest.raises(ValueError, match=match):
+        utils.get_func_call("train", func_args)
