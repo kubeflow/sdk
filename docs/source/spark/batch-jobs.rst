@@ -31,6 +31,10 @@ The cluster must be able to fetch the example from GitHub. The driver logs
 include ``Row count: 10`` and ``Sum of squares: 285``. After inspecting the logs,
 run ``client.delete_job(job_name)`` to remove the example job.
 
+If waiting fails or times out, retrieve the driver logs with
+``client.get_job_logs(job_name)`` before deleting the job. Waiting does not
+automatically delete a failed or unfinished job.
+
 .. note::
    The job script itself is fetched from ``https://raw.githubusercontent.com/...``
    here — that's the URI scheme with a working, tested example today. The job's
