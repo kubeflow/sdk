@@ -85,6 +85,12 @@ def test_create_and_connect(test_case: TestCase):
     "test_case",
     [
         TestCase(
+            name="empty server URL does not create a session",
+            expected_status=FAILED,
+            config={"base_url": ""},
+            expected_error=ValueError,
+        ),
+        TestCase(
             name="connect without a token",
             expected_status=SUCCESS,
             config={"base_url": "sc://server:15002"},
@@ -136,7 +142,20 @@ def test_connect(test_case: TestCase):
             assert type(e) is test_case.expected_error
             mock_spark_session.builder.remote.assert_not_called()
 
+        client.backend.create_and_connect.assert_not_called()
+
     print("test execution complete")
+
+
+def test_connect_without_base_url():
+    """Omitting the server URL creates a new Spark Connect session."""
+    with patch("kubeflow.spark.api.spark_client.KubernetesBackend"):
+        client = SparkClient()
+
+    session = client.connect()
+
+    client.backend.create_and_connect.assert_called_once()
+    assert session is client.backend.create_and_connect.return_value
 
 
 @pytest.mark.parametrize(
