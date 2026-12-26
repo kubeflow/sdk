@@ -12,9 +12,18 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from kubeflow_katib_api import models
 import pytest
 
-from kubeflow.optimizer.backends.kubernetes.utils import convert_value
+from kubeflow.optimizer.backends.kubernetes.utils import (
+    convert_value,
+    get_algorithm_from_katib_spec,
+    get_objectives_from_katib_spec,
+    get_search_space_from_katib_spec,
+)
+from kubeflow.optimizer.constants import constants
+from kubeflow.optimizer.types.algorithm_types import RandomSearch
+from kubeflow.optimizer.types.search_types import CategoricalSearchSpace
 from kubeflow.test.common import FAILED, SUCCESS, TestCase
 
 
@@ -47,3 +56,103 @@ def test_convert_value(test_case: TestCase):
         assert result == test_case.expected_output
         assert isinstance(result, type(test_case.expected_output))
     print("test execution complete")
+
+
+@pytest.mark.parametrize(
+    "test_case",
+    [
+        TestCase(
+            name="unsupported-algorithm",
+            config={"algorithm": models.V1beta1AlgorithmSpec(algorithm_name="unsupported-algo")},
+            expected_status=FAILED,
+            expected_error=ValueError,
+        ),
+        TestCase(
+            name="random-search-with-settings",
+            config={
+                "algorithm": models.V1beta1AlgorithmSpec(
+                    algorithm_name="random",
+                    algorithm_settings=[
+                        models.V1beta1AlgorithmSetting(name="random_state", value="42")
+                    ],
+                )
+            },
+            expected_output=RandomSearch(random_state=42),
+        ),
+    ],
+)
+def test_get_algorithm_from_katib_spec(test_case: TestCase):
+    """Test get_algorithm_from_katib_spec handles unsupported algorithms and settings."""
+    try:
+        result = get_algorithm_from_katib_spec(test_case.config["algorithm"])
+    except Exception as e:
+        assert test_case.expected_status == FAILED
+        assert isinstance(e, test_case.expected_error)
+    else:
+        assert test_case.expected_status == SUCCESS
+        assert result == test_case.expected_output
+
+
+def test_get_objectives_from_katib_spec_empty_metric():
+    """Test get_objectives_from_katib_spec raises ValueError when metric name is empty."""
+    objective = models.V1beta1ObjectiveSpec(type="maximize", objective_metric_name=None)
+    with pytest.raises(ValueError, match="Objective metric name cannot be empty"):
+        get_objectives_from_katib_spec(objective)
+
+
+@pytest.mark.parametrize(
+    "test_case",
+    [
+        TestCase(
+            name="valid-categorical",
+            config={
+                "parameters": [
+                    models.V1beta1ParameterSpec(
+                        name="optimizer",
+                        parameter_type=constants.CATEGORICAL_PARAMETERS,
+                        feasible_space=models.V1beta1FeasibleSpace(list=["adam", "sgd"]),
+                    )
+                ]
+            },
+            expected_output={"optimizer": CategoricalSearchSpace(choices=["adam", "sgd"])},
+        ),
+        TestCase(
+            name="invalid-categorical-missing-list",
+            config={
+                "parameters": [
+                    models.V1beta1ParameterSpec(
+                        name="optimizer",
+                        parameter_type=constants.CATEGORICAL_PARAMETERS,
+                        feasible_space=models.V1beta1FeasibleSpace(),
+                    )
+                ]
+            },
+            expected_status=FAILED,
+            expected_error=ValueError,
+        ),
+        TestCase(
+            name="invalid-continuous-missing-bounds",
+            config={
+                "parameters": [
+                    models.V1beta1ParameterSpec(
+                        name="lr",
+                        parameter_type=constants.DOUBLE_PARAMETER,
+                        feasible_space=models.V1beta1FeasibleSpace(min="0.01"),
+                    )
+                ]
+            },
+            expected_status=FAILED,
+            expected_error=ValueError,
+        ),
+    ],
+)
+def test_get_search_space_from_katib_spec(test_case: TestCase):
+    """Test get_search_space_from_katib_spec handles categorical and invalid parameters."""
+    try:
+        result = get_search_space_from_katib_spec(test_case.config["parameters"])
+    except Exception as e:
+        assert test_case.expected_status == FAILED
+        assert isinstance(e, test_case.expected_error)
+    else:
+        assert test_case.expected_status == SUCCESS
+        assert result == test_case.expected_output
