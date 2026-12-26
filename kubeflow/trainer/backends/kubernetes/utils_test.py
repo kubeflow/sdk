@@ -1756,3 +1756,32 @@ def test_get_tpu_num_nodes(test_case: TestCase):
         assert test_case.expected_status == FAILED
         assert isinstance(e, test_case.expected_error)
     print("test execution complete")
+
+
+def test_get_trainjob_node_step_empty_command():
+    """get_trainjob_node_step should not raise IndexError when trainer.command is empty."""
+    from kubeflow_trainer_api import models
+
+    runtime_trainer = types.RuntimeTrainer(
+        trainer_type=types.TrainerType.CUSTOM_TRAINER,
+        framework="torch",
+        image="pytorch/pytorch:latest",
+    )
+    runtime_trainer.set_command(())
+    runtime = types.Runtime(
+        name="torch-empty",
+        trainer=runtime_trainer,
+        kind=types.RuntimeKind.CLUSTER_TRAINING_RUNTIME,
+    )
+    pod_spec = models.IoK8sApiCoreV1PodSpec(
+        containers=[models.IoK8sApiCoreV1Container(name=constants.NODE)]
+    )
+    step = utils.get_trainjob_node_step(
+        pod_name="job-node-0",
+        pod_spec=pod_spec,
+        pod_status=None,
+        trainjob_runtime=runtime,
+        replicated_job_name=constants.NODE,
+        job_index=0,
+    )
+    assert step.name == f"{constants.NODE}-0"
