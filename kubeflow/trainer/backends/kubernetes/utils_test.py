@@ -1758,7 +1758,7 @@ def test_get_tpu_num_nodes(test_case: TestCase):
     print("test execution complete")
 
 
-def test_get_trainjob_node_step_empty_command():
+def test_get_trainjob_node_step_empty_command() -> None:
     """get_trainjob_node_step should not raise IndexError when trainer.command is empty."""
     from kubeflow_trainer_api import models
 
