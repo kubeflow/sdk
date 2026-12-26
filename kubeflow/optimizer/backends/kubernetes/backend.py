@@ -443,6 +443,10 @@ class KubernetesBackend(RuntimeBackend):
         Only the Trial CR metadata is read, so sibling Trials and the
         OptimizationJob algorithm are not loaded.
         """
+        # The Trial label alone is not enough: an orphaned Trial can outlive
+        # a deleted OptimizationJob, so check that the job still exists.
+        self.__get_experiment_cr(name)
+
         try:
             thread = self.custom_api.get_namespaced_custom_object(
                 constants.GROUP,

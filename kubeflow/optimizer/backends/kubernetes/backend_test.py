@@ -146,6 +146,8 @@ def get_namespaced_custom_object_response(*args, **kwargs):
     if args[4] == RUNTIME:
         raise RuntimeError()
     if args[3] == constants.EXPERIMENT_PLURAL:
+        if args[4] == "deleted-job":
+            raise RuntimeError("experiment not found")
         experiment = create_experiment_cr(name=args[4])
         mock_thread.get.return_value = normalize_model(experiment, models.V1beta1Experiment)
     elif args[3] == constants.TRIAL_PLURAL:
@@ -724,6 +726,12 @@ def test_list_jobs(optimizer_backend, test_case):
             expected_status=FAILED,
             config={"name": BASIC_OPTIMIZATION_JOB_NAME, "trial_name": "other-job-trial"},
             expected_error=ValueError,
+        ),
+        TestCase(
+            name="deleted job with orphaned trial raises RuntimeError",
+            expected_status=FAILED,
+            config={"name": "deleted-job", "trial_name": BASIC_TRIAL_NAME},
+            expected_error=RuntimeError,
         ),
         TestCase(
             name="follow=True passed through to read_pod_logs",
