@@ -347,10 +347,9 @@ class KubernetesBackend(RuntimeBackend):
         # Get the OptimizationJob to ensure it exists
         job = self.get_job(name)
 
-        # Create set of all OptimizationJob-related resource names
-        optimization_job_resources = {name}
+        optimization_job_resources = {(constants.EXPERIMENT_KIND, name)}
         for trial in job.trials:
-            optimization_job_resources.add(trial.name)
+            optimization_job_resources.add((constants.TRIAL_KIND, trial.name))
 
         events = []
         try:
@@ -367,11 +366,7 @@ class KubernetesBackend(RuntimeBackend):
 
                 involved_object = event.involved_object
 
-                # Check if event is related to OptimizationJob resources
-                if (
-                    involved_object.kind in {constants.EXPERIMENT_KIND, constants.TRIAL_KIND}
-                    and involved_object.name in optimization_job_resources
-                ):
+                if (involved_object.kind, involved_object.name) in optimization_job_resources:
                     events.append(
                         Event(
                             involved_object_kind=involved_object.kind,
