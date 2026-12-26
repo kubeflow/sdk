@@ -58,10 +58,41 @@ __all__ = [
 ]
 
 
-def _load_runtime_from_yaml(path: Path) -> dict[str, Any]:
+def _load_yaml_documents(content: str) -> list[dict[str, Any]]:
+    """Return the documents of a runtime YAML stream.
+
+    A stream can hold several documents separated by ``---``, and a document can be a
+    ``kind: List`` (as printed by ``kubectl get ... -o yaml``), whose items are returned
+    in its place. Empty documents are skipped.
+    """
+    documents: list[dict[str, Any]] = []
+    for document in yaml.safe_load_all(content):
+        if document is None:
+            continue
+        if isinstance(document, dict) and document.get("kind") == "List":
+            documents.extend(item for item in document.get("items") or [] if item is not None)
+        else:
+            documents.append(document)
+    return documents
+
+
+def _load_runtime_from_yaml(path: Path) -> list[dict[str, Any]]:
     with open(path) as f:
-        data: dict[str, Any] = yaml.safe_load(f)
-    return data
+        return _load_yaml_documents(f.read())
+
+
+def _parse_runtime_documents(
+    documents: list[dict[str, Any]], source: str
+) -> list[base_types.Runtime]:
+    """Parse each runtime document, skipping (with a warning) the ones that are invalid."""
+    runtimes: list[base_types.Runtime] = []
+    for index, document in enumerate(documents):
+        document_source = source if len(documents) == 1 else f"{source} (document {index + 1})"
+        try:
+            runtimes.append(_parse_runtime_yaml(document, source=document_source))
+        except Exception as e:
+            logger.warning(f"Failed to load runtime from {document_source}: {e}")
+    return runtimes
 
 
 def _discover_github_runtime_files(
@@ -127,9 +158,9 @@ def _fetch_runtime_from_github(
     repo: str = "trainer",
     branch: str = "master",
     path: str = "manifests/base/runtimes",
-) -> dict[str, Any] | None:
+) -> list[dict[str, Any]] | None:
     """
-    Fetch a runtime YAML from GitHub.
+    Fetch the runtime documents of a YAML file from GitHub.
 
     Args:
         runtime_file: YAML filename to fetch
@@ -145,7 +176,7 @@ def _fetch_runtime_from_github(
         logger.debug(f"Fetching runtime from GitHub: {url}")
         with urllib.request.urlopen(url, timeout=5) as response:
             content = response.read().decode("utf-8")
-            data = yaml.safe_load(content)
+            data = _load_yaml_documents(content)
             logger.debug(f"Successfully fetched {runtime_file} from GitHub")
             return data
     except (urllib.error.URLError, TimeoutError, Exception) as e:
@@ -224,7 +255,7 @@ def _get_github_runtime_files() -> list[str]:
     return []
 
 
-def _get_cached_runtime(runtime_file: str) -> dict[str, Any] | None:
+def _get_cached_runtime(runtime_file: str) -> list[dict[str, Any]] | None:
     """
     Get cached runtime if it exists and is not expired.
 
@@ -251,7 +282,7 @@ def _get_cached_runtime(runtime_file: str) -> dict[str, Any] | None:
 
         # Load cached runtime
         with open(cache_file) as f:
-            data = yaml.safe_load(f)
+            data = _load_yaml_documents(f.read())
 
         logger.debug(f"Using cached runtime: {runtime_file}")
         return data
@@ -260,7 +291,7 @@ def _get_cached_runtime(runtime_file: str) -> dict[str, Any] | None:
         return None
 
 
-def _cache_runtime(runtime_file: str, data: dict[str, Any]) -> None:
+def _cache_runtime(runtime_file: str, data: list[dict[str, Any]]) -> None:
     """Cache a runtime YAML with metadata."""
     try:
         CACHE_DIR.mkdir(parents=True, exist_ok=True)
@@ -270,7 +301,7 @@ def _cache_runtime(runtime_file: str, data: dict[str, Any]) -> None:
 
         # Write runtime data
         with open(cache_file, "w") as f:
-            yaml.safe_dump(data, f)
+            yaml.safe_dump_all(data, f)
 
         # Write metadata
         metadata = {
@@ -285,7 +316,7 @@ def _cache_runtime(runtime_file: str, data: dict[str, Any]) -> None:
         logger.debug(f"Failed to cache {runtime_file}: {e}")
 
 
-def _load_runtime_from_github_with_cache(runtime_file: str) -> dict[str, Any] | None:
+def _load_runtime_from_github_with_cache(runtime_file: str) -> list[dict[str, Any]] | None:
     """
     Load runtime from GitHub with caching.
 
@@ -484,11 +515,13 @@ def _load_from_github_url(github_path: str) -> list[base_types.Runtime]:
                 runtime_file, owner=owner, repo=repo, path=custom_path
             )
             if data is not None:
-                runtime = _parse_runtime_yaml(data, source=f"github://{github_path}/{runtime_file}")
-                if runtime.name not in runtime_names_seen:
-                    runtimes.append(runtime)
-                    runtime_names_seen.add(runtime.name)
-                    logger.debug(f"Loaded runtime from GitHub: {runtime.name}")
+                for runtime in _parse_runtime_documents(
+                    data, source=f"github://{github_path}/{runtime_file}"
+                ):
+                    if runtime.name not in runtime_names_seen:
+                        runtimes.append(runtime)
+                        runtime_names_seen.add(runtime.name)
+                        logger.debug(f"Loaded runtime from GitHub: {runtime.name}")
         except Exception as e:
             logger.debug(f"Failed to parse GitHub runtime {runtime_file}: {e}")
 
@@ -513,12 +546,9 @@ def _load_from_http_url(url: str) -> list[base_types.Runtime]:
         logger.debug(f"Fetching runtime from HTTP: {url}")
         with urllib.request.urlopen(url, timeout=5) as response:
             content = response.read().decode("utf-8")
-            import yaml
-
-            data = yaml.safe_load(content)
-            runtime = _parse_runtime_yaml(data, source=url)
-            runtimes.append(runtime)
-            logger.debug(f"Loaded runtime from HTTP: {runtime.name}")
+            for runtime in _parse_runtime_documents(_load_yaml_documents(content), source=url):
+                runtimes.append(runtime)
+                logger.debug(f"Loaded runtime from HTTP: {runtime.name}")
     except Exception as e:
         logger.debug(f"Failed to load runtime from HTTP {url}: {e}")
 
@@ -545,18 +575,18 @@ def _load_from_filesystem(path: str) -> list[base_types.Runtime]:
             # Load all YAML files from directory
             for yaml_file in sorted(runtime_path.glob("*.yaml")):
                 try:
-                    data = _load_runtime_from_yaml(yaml_file)
-                    runtime = _parse_runtime_yaml(data, source=str(yaml_file))
-                    runtimes.append(runtime)
-                    logger.debug(f"Loaded runtime from file: {runtime.name}")
+                    documents = _load_runtime_from_yaml(yaml_file)
+                    for runtime in _parse_runtime_documents(documents, source=str(yaml_file)):
+                        runtimes.append(runtime)
+                        logger.debug(f"Loaded runtime from file: {runtime.name}")
                 except Exception as e:
                     logger.warning(f"Failed to load runtime from {yaml_file}: {e}")
         elif runtime_path.is_file():
             # Load single YAML file
-            data = _load_runtime_from_yaml(runtime_path)
-            runtime = _parse_runtime_yaml(data, source=str(runtime_path))
-            runtimes.append(runtime)
-            logger.debug(f"Loaded runtime from file: {runtime.name}")
+            documents = _load_runtime_from_yaml(runtime_path)
+            for runtime in _parse_runtime_documents(documents, source=str(runtime_path)):
+                runtimes.append(runtime)
+                logger.debug(f"Loaded runtime from file: {runtime.name}")
         else:
             logger.warning(f"Path does not exist: {runtime_path}")
     except Exception as e:
