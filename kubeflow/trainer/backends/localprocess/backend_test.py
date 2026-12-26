@@ -462,13 +462,55 @@ def test_get_job_logs(local_backend, test_case):
             config={"name": BASIC_TRAIN_JOB_NAME, "timeout": 10, "polling_interval": -1},
             expected_error=ValueError,
         ),
+        TestCase(
+            name="failed job raises RuntimeError when Failed is not expected",
+            expected_status=FAILED,
+            config={
+                "name": "failed-job",
+                "timeout": 10,
+                "polling_interval": 2,
+            },
+            expected_error=RuntimeError,
+        ),
+        TestCase(
+            name="failed job returns TrainJob when Failed is in expected status",
+            expected_status=SUCCESS,
+            config={
+                "name": "failed-job",
+                "status": {constants.TRAINJOB_COMPLETE, constants.TRAINJOB_FAILED},
+                "timeout": 10,
+                "polling_interval": 2,
+            },
+            expected_output=constants.TRAINJOB_FAILED,
+        ),
     ],
 )
-def test_wait_for_job_status(local_backend, test_case):
+def test_wait_for_job_status(local_backend, mock_train_environment, test_case):
     """Test LocalProcessBackend.wait_for_job_status()."""
+    if test_case.config["name"] == "failed-job":
+        runtime = types.Runtime(
+            name=TORCH_RUNTIME,
+            trainer=types.RuntimeTrainer(
+                trainer_type=types.TrainerType.CUSTOM_TRAINER,
+                framework="torch",
+                image=LOCAL_RUNTIME_IMAGE,
+            ),
+            kind=types.RuntimeKind.TRAINING_RUNTIME,
+        )
+        local_backend.train(
+            runtime=runtime,
+            trainer=types.CustomTrainer(func=dummy_training_function),
+            options=[Name(name="failed-job")],
+        )
+        job = local_backend._LocalProcessBackend__local_jobs[0]
+        job.steps[0].job._status = constants.TRAINJOB_FAILED
+
     if test_case.expected_status == FAILED:
         with pytest.raises(test_case.expected_error):
             local_backend.wait_for_job_status(**test_case.config)
+    else:
+        trainjob = local_backend.wait_for_job_status(**test_case.config)
+        assert trainjob.status == test_case.expected_output
 
 
 @pytest.mark.parametrize(
