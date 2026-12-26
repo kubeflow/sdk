@@ -208,7 +208,7 @@ def test_get_training_script_code(test_case: TestCase):
             container_utils.get_training_script_code(trainer)
 
 
-def test_maybe_pull_image_logs_warning(caplog):
+def test_maybe_pull_image_logs_warning(caplog: pytest.LogCaptureFixture) -> None:
     """maybe_pull_image emits a WARNING log when pulling an image."""
     import logging
     from unittest.mock import MagicMock
