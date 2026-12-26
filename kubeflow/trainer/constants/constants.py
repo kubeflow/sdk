@@ -93,6 +93,9 @@ CPU_LABEL = "cpu"
 # The label for NVIDIA GPU in the container resources.
 GPU_LABEL = "nvidia.com/gpu"
 
+# The label for AMD GPU in the container resources.
+AMD_GPU_LABEL = "amd.com/gpu"
+
 # The prefix for NVIDIA MIG device in the container resources.
 GPU_MIG_PREFIX = "nvidia.com/mig-"
 
