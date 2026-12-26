@@ -55,7 +55,8 @@ class ModelRegistryClient:
                 The scheme is used to infer is_secure and port if not explicitly provided.
 
         Keyword Args:
-            port: Server port. If not provided, inferred from base_url scheme:
+            port: Server port. If not provided, inferred from base_url:
+                - a port in base_url is used as is
                 - https:// defaults to 443
                 - http:// defaults to 8080
                 - no scheme defaults to 443
@@ -84,12 +85,7 @@ class ModelRegistryClient:
                 "  pip install 'kubeflow[hub]'\n"
             ) from e
 
-        is_http = base_url.startswith("http://")
-        if is_secure is None:
-            is_secure = not is_http
-        if port is None:
-            port = 8080 if is_http else 443
-
+        # Leave port and is_secure as given: model-registry infers both from base_url.
         self._registry = ModelRegistry(
             server_address=base_url,
             port=port,
