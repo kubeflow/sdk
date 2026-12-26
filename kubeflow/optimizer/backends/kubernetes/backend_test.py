@@ -576,6 +576,23 @@ def test_get_job(optimizer_backend, test_case):
             ),
         ),
         TestCase(
+            name="succeeded condition with all failed trials maps to OPTIMIZATION_JOB_FAILED",
+            expected_status=SUCCESS,
+            config={
+                "name": "succeeded-all-failed-job",
+                "conditions": [
+                    models.V1beta1ExperimentCondition(
+                        type=constants.EXPERIMENT_SUCCEEDED, status="True"
+                    ),
+                ],
+                "trial_status": trainer_constants.TRAINJOB_FAILED,
+            },
+            expected_output=get_optimization_job_data_type(
+                name="succeeded-all-failed-job",
+                status=constants.OPTIMIZATION_JOB_FAILED,
+            ),
+        ),
+        TestCase(
             name="failed condition maps to OPTIMIZATION_JOB_FAILED",
             expected_status=SUCCESS,
             config={
