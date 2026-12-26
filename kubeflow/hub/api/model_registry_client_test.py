@@ -216,7 +216,7 @@ def test_init(test_case, monkeypatch):
         ),
     ],
 )
-def test_init_connection(test_case, monkeypatch):
+def test_init_connection(test_case: TestCase, monkeypatch: pytest.MonkeyPatch) -> None:
     """Test the connection model-registry opens for the arguments ModelRegistryClient passes."""
     import model_registry._client as mr_client
 
@@ -228,6 +228,7 @@ def test_init_connection(test_case, monkeypatch):
 
     ModelRegistryClient(author="test", **test_case.config)
 
+    assert test_case.expected_output is not None
     connect, port = test_case.expected_output
     getattr(api_client, connect).assert_called_once()
     assert getattr(api_client, connect).call_args.args[:2] == (test_case.config["base_url"], port)
