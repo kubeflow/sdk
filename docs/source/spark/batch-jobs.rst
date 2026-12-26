@@ -19,11 +19,21 @@ managed by the Spark Operator.
 
    job_name = client.submit_job(
        job=FileJob(
-           file_source="https://raw.githubusercontent.com/<repo>/<branch>/daily_pipeline.py",
-           args=["--date", "2024-01-15", "--output", "s3a://bucket/output/"],
+           file_source="https://raw.githubusercontent.com/kubeflow/sdk/main/examples/spark/spark_job.py",
        ),
-       spark_conf={"spark.sql.adaptive.enabled": "true"},
    )
+   client.wait_for_job_status(job_name, timeout=600)
+   for line in client.get_job_logs(job_name):
+       print(line)
+
+Run this with the Kubernetes and Spark Operator setup described in :doc:`index`.
+The cluster must be able to fetch the example from GitHub. The driver logs
+include ``Row count: 10`` and ``Sum of squares: 285``. After inspecting the logs,
+run ``client.delete_job(job_name)`` to remove the example job.
+
+If waiting fails or times out, retrieve the driver logs with
+``client.get_job_logs(job_name)`` before deleting the job. Waiting does not
+automatically delete a failed or unfinished job.
 
 .. note::
    The job script itself is fetched from ``https://raw.githubusercontent.com/...``
