@@ -561,6 +561,20 @@ def mock_list_namespaced_event(*args, **kwargs):
                 reason="Scheduled",
                 firstTimestamp=datetime.datetime(2025, 6, 1, 10, 31, 0),
             ),
+            models.IoK8sApiCoreV1Event(
+                metadata=models.IoK8sApimachineryPkgApisMetaV1ObjectMeta(
+                    name="test-event-3",
+                    namespace=DEFAULT_NAMESPACE,
+                ),
+                involvedObject=models.IoK8sApiCoreV1ObjectReference(
+                    kind="Pod",
+                    name="node-0-pod",
+                    namespace=DEFAULT_NAMESPACE,
+                ),
+                message="0/3 nodes are available: insufficient nvidia.com/gpu",
+                reason="FailedScheduling",
+                eventTime=datetime.datetime(2025, 6, 1, 10, 32, 0),
+            ),
         ]
     )
     return mock_thread
@@ -1957,6 +1971,13 @@ def test_delete_job(kubernetes_backend, test_case):
                     message="Pod scheduled successfully",
                     reason="Scheduled",
                     event_time=datetime.datetime(2025, 6, 1, 10, 31, 0),
+                ),
+                types.Event(
+                    involved_object_kind="Pod",
+                    involved_object_name="node-0-pod",
+                    message="0/3 nodes are available: insufficient nvidia.com/gpu",
+                    reason="FailedScheduling",
+                    event_time=datetime.datetime(2025, 6, 1, 10, 32, 0),
                 ),
             ],
         ),
