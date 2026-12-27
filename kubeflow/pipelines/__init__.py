@@ -93,3 +93,7 @@ def __getattr__(name: str):
             raise ImportError(_KFP_INSTALL_MSG) from e
 
     raise AttributeError(f"module 'kubeflow.pipelines' has no attribute {name!r}")
+
+
+def __dir__() -> list[str]:
+    return sorted(set(globals()) | set(__all__))
