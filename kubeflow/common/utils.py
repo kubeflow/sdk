@@ -88,9 +88,13 @@ def get_func_call(func_name: str, func_args: dict[str, Any] | None) -> str:
     if func_args is None:
         return f"{func_name}()"
 
-    for key, value in func_args.items():
+    # Validate and render one plain-dict snapshot, writing the repr that passed validation,
+    # so a mapping or value cannot show one thing to the check and another to the script.
+    rendered: list[str] = []
+    for key, value in dict(func_args).items():
         if not isinstance(key, str):
-            raise ValueError(f"func_args keys must be strings, got {key!r}.")
+            raise ValueError(f"func_args keys must be strings, got {_safe_repr(key)}.")
+        key = str.__str__(key)
         value_repr = None
         try:
             value_repr = repr(value)
@@ -98,7 +102,7 @@ def get_func_call(func_name: str, func_args: dict[str, Any] | None) -> str:
         except Exception:
             # repr, literal_eval, == or bool() of the comparison can raise for arbitrary objects.
             round_trips = False
-        if not round_trips:
+        if not round_trips or value_repr is None:
             shown = value_repr if value_repr is not None else "<unrepresentable>"
             raise ValueError(
                 f"func_args[{key!r}] = {shown} ({type(value).__name__}) cannot be passed to "
@@ -106,10 +110,17 @@ def get_func_call(func_name: str, func_args: dict[str, Any] | None) -> str:
                 "bool, None, or lists, tuples, dicts and sets of them). Convert it first, for "
                 "example with str() or float()."
             )
+        rendered.append(f"{key!r}: {value_repr}")
 
-    # Write a plain dict: the repr of a dict subclass such as OrderedDict names a type that
-    # the generated script does not import.
-    return f"{func_name}(**{dict(func_args)!r})"
+    return f"{func_name}(**{{{', '.join(rendered)}}})"
+
+
+def _safe_repr(value: Any) -> str:
+    """Return repr(value), or a placeholder when its __repr__ raises."""
+    try:
+        return repr(value)
+    except Exception:
+        return "<unrepresentable>"
 
 
 def validate_python_function(func: Callable) -> None:

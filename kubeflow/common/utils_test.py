@@ -314,3 +314,54 @@ def test_get_func_call_rejects_non_literal_values(func_args: dict, match: str) -
     """Values whose repr is not a literal would raise NameError in the generated script."""
     with pytest.raises(ValueError, match=match):
         utils.get_func_call("train", func_args)
+
+
+class _ItemsLie(dict):
+    """A dict whose items() reports a literal while the stored value is not one."""
+
+    def items(self):  # type: ignore[override]
+        return [("lr", 1)]
+
+
+class _ChangingRepr:
+    """A value whose repr is a literal the first time and an undefined name afterwards."""
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def __repr__(self) -> str:
+        self.calls += 1
+        return "1" if self.calls == 1 else "undefined_name"
+
+    def __eq__(self, other: object) -> bool:
+        return other == 1
+
+    __hash__ = None  # type: ignore[assignment]
+
+
+class _BadReprKey:
+    def __repr__(self) -> str:
+        raise RuntimeError("no repr")
+
+
+class _BadReprStrKey(str):
+    def __repr__(self) -> str:
+        raise RuntimeError("no repr")
+
+
+def test_get_func_call_validates_what_it_renders() -> None:
+    """The rendered call uses the same snapshot and repr that passed validation."""
+    with pytest.raises(ValueError, match="cannot be passed"):
+        utils.get_func_call("train", _ItemsLie(lr=object()))
+
+    call = utils.get_func_call("train", {"lr": _ChangingRepr()})
+    assert call == "train(**{'lr': 1})"
+
+
+def test_get_func_call_error_survives_bad_key_repr() -> None:
+    """A key whose __repr__ raises still produces the ValueError."""
+    with pytest.raises(ValueError, match="keys must be strings"):
+        utils.get_func_call("train", {_BadReprKey(): 1})
+    with pytest.raises(ValueError, match="func_args\\['lr'\\]"):
+        utils.get_func_call("train", {_BadReprStrKey("lr"): object()})
+    assert utils.get_func_call("train", {_BadReprStrKey("lr"): 1}) == "train(**{'lr': 1})"
