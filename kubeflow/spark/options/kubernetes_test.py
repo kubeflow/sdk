@@ -1123,3 +1123,30 @@ def test_dependencies_incompatible_backend(
         assert resource.spec.deps is None
 
     print("test execution complete")
+
+
+@pytest.mark.parametrize(
+    "kwargs, expected_error, match",
+    [
+        ({"packages": ["org.postgresql:postgresql"]}, ValueError, "groupId:artifactId:version"),
+        ({"packages": ["org.postgresql:postgresql:"]}, ValueError, "groupId:artifactId:version"),
+        ({"packages": ["a:b:1,c:d"]}, ValueError, "'c:d'"),
+        ({"packages": [" "]}, ValueError, "empty entries"),
+        ({"exclude_packages": ["org.slf4j:slf4j-api:2.0.0"]}, ValueError, "groupId:artifactId'"),
+        ({"packages": "org.postgresql:postgresql:42.7.4"}, TypeError, "list of strings"),
+        ({"jars": ["local:///a.jar", 1]}, TypeError, "list of strings"),
+    ],
+)
+def test_dependencies_rejects_invalid_values(kwargs, expected_error, match):
+    """Malformed dependencies are rejected when the option is created."""
+    with pytest.raises(expected_error, match=match):
+        Dependencies(**kwargs)
+
+
+def test_dependencies_accepts_spark_coordinate_forms():
+    """Coordinates Spark accepts, including '/' separators and comma lists, are kept."""
+    option = Dependencies(
+        packages=["org.postgresql:postgresql:42.7.4", "a/b/1,c:d:2"],
+        exclude_packages=["org.slf4j:slf4j-api"],
+    )
+    assert option.packages == ["org.postgresql:postgresql:42.7.4", "a/b/1,c:d:2"]
