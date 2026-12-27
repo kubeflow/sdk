@@ -295,6 +295,11 @@ def _validate_cpu_value(cpu: str | int | None) -> int:
         if not cpu:
             raise ValueError("CPU value cannot be empty")
 
+        # The original string also becomes a Kubernetes resource quantity.
+        # int() and float() accept separators and non-ASCII digits that Kubernetes rejects.
+        if not cpu.isascii() or re.search(r"[\s_]", cpu):
+            raise ValueError(f"Invalid CPU value '{cpu}'.")
+
         if cpu.endswith("m"):
             milli_cpu = cpu[:-1]
 
