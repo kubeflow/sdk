@@ -91,7 +91,9 @@ def get_install_packages(
 
     for i, orig in enumerate(runtime_packages):
         # Without overrides, preserve unlabelled URLs, paths and conditional requirements.
-        if not trainer_packages and ("/" in orig or "\\" in orig or ";" in orig):
+        if not trainer_packages and (
+            orig.strip() in {".", ".."} or "/" in orig or "\\" in orig or ";" in orig
+        ):
             canon = f"@{i}"  # An opaque entry cannot collide with a distribution name.
         else:
             canon = _canonicalize_name(_extract_name(orig))

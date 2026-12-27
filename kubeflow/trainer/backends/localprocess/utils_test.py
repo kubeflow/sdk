@@ -101,3 +101,9 @@ def test_runtime_duplicates_keep_last(trainer_packages: list[str] | None) -> Non
 def test_runtime_only_direct_urls_remain_distinct() -> None:
     urls = ["https://example.org/a.whl", "https://example.org/b.whl"]
     assert utils.get_install_packages(urls) == urls
+
+
+@pytest.mark.parametrize("trainer_packages", [None, []])
+@pytest.mark.parametrize("path", [".", "..", "./", "../"])
+def test_runtime_only_local_directories(path: str, trainer_packages: list[str] | None) -> None:
+    assert utils.get_install_packages([path], trainer_packages) == [path]
