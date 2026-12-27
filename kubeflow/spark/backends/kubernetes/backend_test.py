@@ -885,6 +885,79 @@ def test_get_connect_url(kubernetes_backend, test_case):
     "test_case",
     [
         TestCase(
+            name="default config adds no kubectl flags",
+            expected_status=SUCCESS,
+            config={},
+            expected_output=[],
+        ),
+        TestCase(
+            name="context is passed to kubectl",
+            expected_status=SUCCESS,
+            config={"context": "staging"},
+            expected_output=["--context", "staging"],
+        ),
+        TestCase(
+            name="config_file is passed to kubectl",
+            expected_status=SUCCESS,
+            config={"config_file": "/tmp/staging.yaml"},
+            expected_output=["--kubeconfig", "/tmp/staging.yaml"],
+        ),
+        TestCase(
+            name="home directory in config_file is expanded",
+            expected_status=SUCCESS,
+            config={"config_file": "~/staging.yaml"},
+            expected_output=["--kubeconfig", "/home/user/staging.yaml"],
+        ),
+    ],
+)
+def test_get_connect_url_uses_backend_kube_config(test_case):
+    """Test that port-forward targets the cluster selected in the backend config."""
+    print("Executing test:", test_case.name)
+    info = SparkConnectInfo(
+        name="test-session",
+        namespace="default",
+        state=SparkConnectState.READY,
+        service_name="test-session-server",
+    )
+
+    with (
+        patch.dict(
+            "os.environ",
+            {
+                "HOME": "/home/user",
+                "KUBERNETES_SERVICE_HOST": "",
+                "SPARK_CONNECT_LOCAL_PORT": "15002",
+            },
+        ),
+        patch("kubernetes.config.load_kube_config", return_value=None),
+        patch("kubernetes.client.CustomObjectsApi"),
+        patch("kubernetes.client.CoreV1Api"),
+        patch(
+            "kubeflow.spark.backends.kubernetes.backend.subprocess.Popen",
+            return_value=Mock(poll=Mock(return_value=None)),
+        ) as mock_popen,
+        patch("kubeflow.spark.backends.kubernetes.backend.time.sleep"),
+        patch.object(KubernetesBackend, "_wait_for_connect_port", return_value=True),
+    ):
+        backend = KubernetesBackend(KubernetesBackendConfig(**test_case.config))
+        backend.get_connect_url(info)
+
+    assert mock_popen.call_args.args[0] == [
+        "kubectl",
+        "port-forward",
+        "svc/test-session-server",
+        "15002:15002",
+        "-n",
+        "default",
+        *test_case.expected_output,
+    ]
+    print("test execution complete")
+
+
+@pytest.mark.parametrize(
+    "test_case",
+    [
+        TestCase(
             name="TCP connect succeeds returns True",
             expected_status=SUCCESS,
             config={"side_effect": None},
