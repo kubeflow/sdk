@@ -14,6 +14,7 @@
 
 import builtins
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -121,7 +122,7 @@ def test_get_command_using_train_func_writes_utf8(
 ) -> None:
     real_open = builtins.open
 
-    def cp1252_default_open(file, mode="r", *args, **kwargs):
+    def cp1252_default_open(file: Any, mode: str = "r", *args: Any, **kwargs: Any) -> Any:
         if "b" not in mode and "w" in mode and kwargs.get("encoding") is None:
             kwargs["encoding"] = "cp1252"
         return real_open(file, mode, *args, **kwargs)
