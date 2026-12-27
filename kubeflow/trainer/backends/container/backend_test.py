@@ -29,6 +29,7 @@ from unittest.mock import Mock, patch
 import pytest
 
 from kubeflow.test.common import FAILED, SUCCESS, TestCase
+from kubeflow.trainer.backends.container import runtime_loader
 from kubeflow.trainer.backends.container.adapters.base import (
     BaseContainerClientAdapter,
 )
@@ -36,6 +37,12 @@ from kubeflow.trainer.backends.container.backend import ContainerBackend
 from kubeflow.trainer.backends.container.types import ContainerBackendConfig
 from kubeflow.trainer.constants import constants
 from kubeflow.trainer.types import types
+
+
+@pytest.fixture(autouse=True)
+def no_github_runtimes():
+    with patch.object(runtime_loader, "_discover_github_runtime_files", return_value=[]):
+        yield
 
 
 # Mock Container Adapter

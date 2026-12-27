@@ -61,6 +61,32 @@ def test_s3_upload_params_requires_bucket_name():
         S3UploadParams(s3_prefix="prefix")  # ty: ignore[missing-argument]
 
 
+def test_s3_upload_params_hides_credentials_from_repr() -> None:
+    """Test S3UploadParams keeps credentials out of repr() and str()."""
+    params = S3UploadParams(
+        bucket_name="bucket",
+        s3_prefix="prefix",
+        access_key_id="id_secret",
+        secret_access_key="key_secret",
+    )
+
+    for text in (repr(params), str(params)):
+        assert "id_secret" not in text
+        assert "key_secret" not in text
+    assert params.secret_access_key == "key_secret"
+
+
+def test_s3_upload_params_hides_credentials_from_validation_errors() -> None:
+    """Test a ValidationError on S3UploadParams doesn't echo the credentials."""
+    with pytest.raises(ValidationError) as exc_info:
+        S3UploadParams(  # ty: ignore[missing-argument]
+            s3_prefix="prefix", access_key_id="id_secret", secret_access_key="key_secret"
+        )
+
+    assert "id_secret" not in str(exc_info.value)
+    assert "key_secret" not in str(exc_info.value)
+
+
 def test_oci_upload_params_requires_base_image_and_oci_ref():
     """Test OCIUploadParams validates required fields."""
     with pytest.raises(ValidationError):

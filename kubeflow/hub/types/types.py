@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
 
 
 @dataclass
@@ -66,11 +66,14 @@ class StorageConfig:
 class S3UploadParams(BaseModel):
     """Parameters for uploading a model artifact to S3-compatible storage."""
 
+    # ValidationError would otherwise print the input dict, credentials included.
+    model_config = ConfigDict(hide_input_in_errors=True)
+
     bucket_name: str
     s3_prefix: str
     endpoint_url: str | None = None
-    access_key_id: str | None = None
-    secret_access_key: str | None = None
+    access_key_id: str | None = Field(default=None, repr=False)
+    secret_access_key: str | None = Field(default=None, repr=False)
     region: str | None = None
     multipart_threshold: int = 1024 * 1024
     multipart_chunksize: int = 1024 * 1024
