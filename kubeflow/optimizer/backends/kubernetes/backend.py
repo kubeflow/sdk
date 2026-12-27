@@ -324,6 +324,9 @@ class KubernetesBackend(RuntimeBackend):
     def delete_job(self, name: str):
         """Delete the OptimizationJob"""
 
+        if isinstance(name, str) and not name.strip():
+            raise ValueError("Job name must not be empty.")
+
         try:
             self.custom_api.delete_namespaced_custom_object(
                 constants.GROUP,

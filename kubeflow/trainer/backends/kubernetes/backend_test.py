@@ -1989,3 +1989,11 @@ def test_get_job_events(kubernetes_backend, test_case):
     except Exception as e:
         assert type(e) is test_case.expected_error
     print("test execution complete")
+
+
+@pytest.mark.parametrize("name", ["", "   "])
+def test_delete_job_rejects_blank_names(kubernetes_backend, name: str) -> None:
+    with pytest.raises(ValueError, match="Job name must not be empty"):
+        kubernetes_backend.delete_job(name)
+
+    kubernetes_backend.custom_api.delete_namespaced_custom_object.assert_not_called()
