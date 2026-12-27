@@ -88,3 +88,16 @@ def test_get_command_using_train_func(test_case: TestCase, tmp_path: Path) -> No
     # than as a single positional dict.
     namespace: dict = {}
     exec(generated_code, namespace)
+
+
+@pytest.mark.parametrize("trainer_packages", [None, [], ["torch"]])
+def test_runtime_duplicates_keep_last(trainer_packages: list[str] | None) -> None:
+    runtime = ["My_Package==1", "numpy", "my-package==2"]
+    result = utils.get_install_packages(runtime, trainer_packages)
+    assert result == ["numpy", "my-package==2", *(trainer_packages or [])]
+    assert runtime == ["My_Package==1", "numpy", "my-package==2"]
+
+
+def test_runtime_only_direct_urls_remain_distinct() -> None:
+    urls = ["https://example.org/a.whl", "https://example.org/b.whl"]
+    assert utils.get_install_packages(urls) == urls

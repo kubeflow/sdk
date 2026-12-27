@@ -82,16 +82,19 @@ def get_install_packages(
     6) Ordering: keep runtime-only packages in their original order (emitting only their
        last occurrence), then append all trainer packages in their original order.
     """
-    if not trainer_packages:
-        return runtime_packages
+    if trainer_packages is None:
+        trainer_packages = []
 
     # --- Parse + normalize runtime ---
     runtime_parsed: list[tuple[str, str]] = []  # (orig, canonical_name)
     last_runtime_index_by_name: dict[str, int] = {}
 
     for i, orig in enumerate(runtime_packages):
-        raw_name = _extract_name(orig)
-        canon = _canonicalize_name(raw_name)
+        # Without overrides, preserve unlabelled URLs, paths and conditional requirements.
+        if not trainer_packages and ("/" in orig or "\\" in orig or ";" in orig):
+            canon = f"@{i}"  # An opaque entry cannot collide with a distribution name.
+        else:
+            canon = _canonicalize_name(_extract_name(orig))
         runtime_parsed.append((orig, canon))
         last_runtime_index_by_name[canon] = i  # last occurrence index wins among runtime
 
