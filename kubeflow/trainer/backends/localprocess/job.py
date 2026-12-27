@@ -55,7 +55,11 @@ class LocalJob(threading.Thread):
         self._cancel_requested = threading.Event()
         self._start_time = None
         self._end_time = None
-        self.env = env or {}
+        # Extend the current process environment rather than replacing it, so
+        # the training subprocess keeps PATH, HOME and other inherited variables
+        # and user-provided vars are added on top (matching the Kubernetes
+        # backend, where container env is layered over the image environment).
+        self.env = {**os.environ, **(env or {})}
         self.dependencies = dependencies or []
         self.execution_dir = execution_dir or os.getcwd()
 
