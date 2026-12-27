@@ -107,7 +107,9 @@ def get_func_call(func_name: str, func_args: dict[str, Any] | None) -> str:
                 "example with str() or float()."
             )
 
-    return f"{func_name}(**{func_args!r})"
+    # Write a plain dict: the repr of a dict subclass such as OrderedDict names a type that
+    # the generated script does not import.
+    return f"{func_name}(**{dict(func_args)!r})"
 
 
 def validate_python_function(func: Callable) -> None:

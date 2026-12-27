@@ -11,6 +11,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
+from collections import OrderedDict, defaultdict
 from pathlib import Path
 import warnings
 
@@ -251,6 +252,9 @@ def test_get_component_namespace(test_case, monkeypatch):
         ),
         # Optimizer placeholders are plain strings.
         ({"lr": "${trialParameters.lr}"}, "train(**{'lr': '${trialParameters.lr}'})"),
+        # dict subclasses are written as plain dicts, since the script does not import them.
+        (OrderedDict(lr=0.01), "train(**{'lr': 0.01})"),
+        (defaultdict(int, {"epochs": 2}), "train(**{'epochs': 2})"),
     ],
 )
 def test_get_func_call(func_args: dict | None, expected: str) -> None:
