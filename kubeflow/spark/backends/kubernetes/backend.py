@@ -104,18 +104,17 @@ class KubernetesBackend(RuntimeBackend):
         # kubectl doesn't see the config loaded below, so port-forward needs the same
         # selection to reach the cluster where the session was created.
         self._kubectl_context_args: list[str] = []
-        self._kubectl_env: dict[str, str] | None = None
+        self._kubectl_kubeconfig: str | None = None
 
         if backend_config.config_file:
             config.load_kube_config(config_file=backend_config.config_file)
             # config_file can list several files. kubectl merges them only from KUBECONFIG,
             # not from --kubeconfig. Absolute paths stay valid if the working directory changes.
-            kubeconfig = os.pathsep.join(
-                os.path.abspath(os.path.expanduser(path))
+            self._kubectl_kubeconfig = os.pathsep.join(
+                os.path.join(os.getcwd(), os.path.expanduser(path))
                 for path in backend_config.config_file.split(os.pathsep)
                 if path
             )
-            self._kubectl_env = {**os.environ, "KUBECONFIG": kubeconfig}
             # When several files set current-context, the Python client uses the last one and
             # kubectl the first, so name the context explicitly.
             _, active_context = config.list_kube_config_contexts(
@@ -130,6 +129,9 @@ class KubernetesBackend(RuntimeBackend):
                 config.load_incluster_config()
             except config.ConfigException:
                 config.load_kube_config()
+                # The current context can change before the port-forward starts.
+                _, active_context = config.list_kube_config_contexts()
+                self._kubectl_context_args = ["--context", active_context["name"]]
 
         self.custom_api = client.CustomObjectsApi()
         self.core_api = client.CoreV1Api()
@@ -551,11 +553,14 @@ class KubernetesBackend(RuntimeBackend):
                 " ".join(cmd),
                 url,
             )
+            env = None
+            if self._kubectl_kubeconfig:
+                env = {**os.environ, "KUBECONFIG": self._kubectl_kubeconfig}
             proc = subprocess.Popen(
                 cmd,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.PIPE,
-                env=self._kubectl_env,
+                env=env,
             )
             time.sleep(3.0)  # Allow port-forward to fully establish
             if proc.poll() is not None:

@@ -65,6 +65,10 @@ def kubernetes_backend():
     with (
         patch("kubernetes.config.load_kube_config", return_value=None),
         patch(
+            "kubernetes.config.list_kube_config_contexts",
+            return_value=([], {"name": "active"}),
+        ),
+        patch(
             "kubernetes.client.CustomObjectsApi",
             return_value=Mock(
                 create_namespaced_custom_object=Mock(side_effect=_mock_create),
@@ -424,6 +428,10 @@ def _run_verify_backend_with_core_api(core_api: Mock) -> tuple[list[str], int]:
     try:
         with (
             patch("kubernetes.config.load_kube_config", return_value=None),
+            patch(
+                "kubernetes.config.list_kube_config_contexts",
+                return_value=([], {"name": "active"}),
+            ),
             patch("kubernetes.config.load_incluster_config", return_value=None),
             patch("kubernetes.client.CustomObjectsApi", return_value=Mock()),
             patch("kubernetes.client.CoreV1Api", return_value=core_api),
@@ -886,10 +894,10 @@ def test_get_connect_url(kubernetes_backend, test_case):
     "test_case",
     [
         TestCase(
-            name="default config leaves the kubectl command and environment unchanged",
+            name="default config pins the context that is current at creation",
             expected_status=SUCCESS,
             config={},
-            expected_output={"args": [], "kubeconfig": None},
+            expected_output={"args": ["--context", "active"], "kubeconfig": None},
         ),
         TestCase(
             name="context is passed to kubectl",
@@ -918,10 +926,10 @@ def test_get_connect_url(kubernetes_backend, test_case):
         TestCase(
             name="relative config_file is resolved when the backend is created",
             expected_status=SUCCESS,
-            config={"config_file": "staging.yaml"},
+            config={"config_file": "link/../staging.yaml"},
             expected_output={
                 "args": ["--context", "active"],
-                "kubeconfig": ["{start_dir}/staging.yaml"],
+                "kubeconfig": ["{start_dir}/link/../staging.yaml"],
             },
         ),
     ],
@@ -963,8 +971,9 @@ def test_get_connect_url_uses_backend_kube_config(test_case, tmp_path, monkeypat
         start_dir = os.getcwd()
         backend = KubernetesBackend(KubernetesBackendConfig(**test_case.config))
 
-        # The port-forward starts later, possibly from another working directory.
+        # The port-forward starts later, when the working directory and PATH may differ.
         monkeypatch.chdir("/")
+        monkeypatch.setenv("PATH", "/new/bin")
         backend.get_connect_url(info)
 
     assert mock_popen.call_args.args[0] == [
@@ -985,7 +994,7 @@ def test_get_connect_url_uses_backend_kube_config(test_case, tmp_path, monkeypat
             path.format(start_dir=start_dir) for path in test_case.expected_output["kubeconfig"]
         ]
         assert env["KUBECONFIG"] == os.pathsep.join(paths)
-        assert env["HOME"] == "/home/user"
+        assert env["PATH"] == "/new/bin"
     print("test execution complete")
 
 
