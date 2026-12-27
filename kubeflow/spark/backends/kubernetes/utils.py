@@ -134,6 +134,113 @@ def _resolve_driver_resources(
     return cpu, memory
 
 
+def _select_executor_resource_dict(
+    executor: Executor | None = None,
+    resources_per_executor: dict | None = None,
+) -> dict | None:
+    """Select the effective executor resource dict using SDK precedence rules."""
+    if executor and executor.resources_per_executor:
+        return executor.resources_per_executor
+    if resources_per_executor:
+        return resources_per_executor
+    return None
+
+
+def _validate_gpu_quantity(quantity: Any, resource_name: str) -> int:
+    """Validate and normalize a GPU resource quantity to a positive integer.
+
+    Args:
+        quantity: Raw GPU quantity from the resources dict.
+        resource_name: GPU resource key (used in error messages).
+
+    Returns:
+        Positive integer GPU count.
+
+    Raises:
+        ValueError: If quantity is not a positive integer or integer string.
+    """
+    if quantity is None:
+        raise ValueError(f"GPU resource '{resource_name}' quantity cannot be None.")
+
+    if isinstance(quantity, bool):
+        raise ValueError(
+            f"Invalid GPU quantity type 'bool' for '{resource_name}'. Expected str or int."
+        )
+
+    if isinstance(quantity, int):
+        parsed = quantity
+    elif isinstance(quantity, str):
+        stripped = quantity.strip()
+        if not re.fullmatch(r"-?\d+", stripped):
+            raise ValueError(
+                f"Invalid GPU quantity {quantity!r} for '{resource_name}'. "
+                "Expected a positive integer."
+            )
+        parsed = int(stripped)
+    else:
+        raise ValueError(
+            f"Invalid GPU quantity type '{type(quantity).__name__}' for '{resource_name}'. "
+            "Expected str or int."
+        )
+
+    if parsed <= 0:
+        raise ValueError(
+            f"Invalid GPU quantity {quantity!r} for '{resource_name}'. Must be a positive integer."
+        )
+
+    return parsed
+
+
+def _resolve_gpu_resource(resources: dict | None) -> tuple[str, int] | None:
+    """Validate resource keys and extract an optional Kubernetes GPU request.
+
+    Only ``cpu``, ``memory``, and a single ``<vendor>/gpu`` resource entry are
+    supported. Any other key or multiple GPU keys raise ``ValueError`` instead
+    of being silently dropped.
+
+    Args:
+        resources: Resource requirements dict from Driver or Executor config.
+
+    Returns:
+        Tuple of ``(gpu_name, quantity)`` if a GPU resource is present, else ``None``.
+
+    Raises:
+        ValueError: If an unsupported resource key, multiple GPU keys, or an
+            invalid GPU quantity is provided.
+    """
+    if not resources:
+        return None
+
+    gpu_entry: tuple[str, int] | None = None
+
+    for key, value in resources.items():
+        if key in {"cpu", "memory"}:
+            continue
+
+        if isinstance(key, str):
+            vendor, sep, resource_type = key.partition("/")
+            is_gpu_key = bool(sep and vendor and resource_type == "gpu")
+        else:
+            is_gpu_key = False
+
+        if not is_gpu_key:
+            raise ValueError(
+                f"Unsupported resource key {key!r}. Supported keys are "
+                "'cpu', 'memory', and a single '<vendor>/gpu' resource "
+                "(for example, 'nvidia.com/gpu' or 'amd.com/gpu')."
+            )
+
+        if gpu_entry is not None:
+            raise ValueError(
+                f"Multiple GPU resources are not supported: {gpu_entry[0]!r} and {key!r}. "
+                "Specify at most one '<vendor>/gpu' resource."
+            )
+
+        gpu_entry = (key, _validate_gpu_quantity(value, key))
+
+    return gpu_entry
+
+
 def _resolve_executor_resources(
     executor: Executor | None = None,
     num_executors: int | None = None,
@@ -166,12 +273,7 @@ def _resolve_executor_resources(
     else:
         instances = constants.DEFAULT_NUM_EXECUTORS
 
-    resource_dict = None
-
-    if executor and executor.resources_per_executor:
-        resource_dict = executor.resources_per_executor
-    elif resources_per_executor:
-        resource_dict = resources_per_executor
+    resource_dict = _select_executor_resource_dict(executor, resources_per_executor)
 
     cpu = str(constants.DEFAULT_EXECUTOR_CPU)
     memory = _memory_kubernetes_to_spark(
@@ -500,6 +602,10 @@ def get_spark_connect_driver_spec(
             If the configured driver resources are invalid.
     """
     cpu, memory = _resolve_driver_resources(driver)
+    gpu_entry = _resolve_gpu_resource(driver.resources if driver else None)
+    gpu = (
+        models.SparkV1alpha1GPUSpec(name=gpu_entry[0], quantity=gpu_entry[1]) if gpu_entry else None
+    )
 
     template = None
 
@@ -517,6 +623,7 @@ def get_spark_connect_driver_spec(
         core_request=quantity,
         core_limit=quantity,
         memory=memory,
+        gpu=gpu,
         template=template,
     )
 
@@ -549,6 +656,12 @@ def get_spark_connect_executor_spec(
         num_executors,
         resources_per_executor,
     )
+    gpu_entry = _resolve_gpu_resource(
+        _select_executor_resource_dict(executor, resources_per_executor)
+    )
+    gpu = (
+        models.SparkV1alpha1GPUSpec(name=gpu_entry[0], quantity=gpu_entry[1]) if gpu_entry else None
+    )
 
     quantity = models.IoK8sApimachineryPkgApiResourceQuantity(cpu)
 
@@ -558,6 +671,7 @@ def get_spark_connect_executor_spec(
         core_request=quantity,
         core_limit=quantity,
         memory=memory,
+        gpu=gpu,
     )
 
 
@@ -730,11 +844,16 @@ def get_spark_job_driver_spec(
             If the configured driver resources are invalid.
     """
     cpu, memory = _resolve_driver_resources(driver)
+    gpu_entry = _resolve_gpu_resource(driver.resources if driver else None)
+    gpu = (
+        models.SparkV1beta2GPUSpec(name=gpu_entry[0], quantity=gpu_entry[1]) if gpu_entry else None
+    )
 
     return models.SparkV1beta2DriverSpec(
         core_request=cpu,
         core_limit=cpu,
         memory=memory,
+        gpu=gpu,
         java_options=(driver.java_options or None) if driver else None,
         service_account=(driver.service_account or None) if driver else None,
     )
@@ -769,6 +888,12 @@ def get_spark_job_executor_spec(
         num_executors=num_executors,
         resources_per_executor=resources_per_executor,
     )
+    gpu_entry = _resolve_gpu_resource(
+        _select_executor_resource_dict(executor, resources_per_executor)
+    )
+    gpu = (
+        models.SparkV1beta2GPUSpec(name=gpu_entry[0], quantity=gpu_entry[1]) if gpu_entry else None
+    )
 
     return models.SparkV1beta2ExecutorSpec(
         instances=instances,
@@ -776,6 +901,7 @@ def get_spark_job_executor_spec(
         core_request=cpu,
         core_limit=cpu,
         memory=memory,
+        gpu=gpu,
         java_options=(executor.java_options or None) if executor else None,
     )
 
