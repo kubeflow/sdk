@@ -428,8 +428,7 @@ def test_get_cleanup_venv_script_disabled_returns_blank():
 
 def test_get_cleanup_venv_script_enabled_includes_venv_dir():
     result = utils.get_cleanup_venv_script(venv_dir="/tmp/venv", cleanup_venv=True)
-    assert "/tmp/venv" in result
-    assert "rm -rf" in result
+    assert result.strip() == "rm -rf /tmp/venv"
 
 
 # ---------------------------------------------------------------------------
@@ -501,6 +500,7 @@ def test_get_local_train_job_script_invalid_trainer_type_raises():
 
 def test_get_local_train_job_script_without_packages_to_install():
     runtime = _make_local_runtime()
+    runtime.trainer.packages = []
     trainer = _make_custom_trainer(packages_to_install=None)
     with (
         patch("shutil.which", return_value="/usr/bin/python"),
