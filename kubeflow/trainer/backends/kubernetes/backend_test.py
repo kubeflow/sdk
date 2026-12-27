@@ -25,6 +25,7 @@ import logging
 import multiprocessing
 import random
 import string
+from typing import Any
 from unittest.mock import Mock, patch
 import uuid
 
@@ -2002,8 +2003,11 @@ def test_get_job_events(kubernetes_backend, test_case):
     ids=["nvidia", "amd", "both", "cpu"],
 )
 def test_get_runtime_packages_prints_gpu_info(
-    kubernetes_backend, available_tools, expected_tool, capsys
-):
+    kubernetes_backend: KubernetesBackend,
+    available_tools: set[str],
+    expected_tool: str | None,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     """The package inspection prints GPU info with nvidia-smi or, on AMD nodes, rocm-smi."""
     runtime = create_runtime_type(name=TORCH_RUNTIME)
     with patch.object(kubernetes_backend, "train", return_value="job") as train:
@@ -2011,7 +2015,7 @@ def test_get_runtime_packages_prints_gpu_info(
     print_packages = train.call_args.kwargs["trainer"].func
     capsys.readouterr()
 
-    def run(cmd, **kwargs):
+    def run(cmd: list[str], **kwargs: Any) -> Mock:
         return Mock(stdout=f"{cmd[0]} output")
 
     with (
