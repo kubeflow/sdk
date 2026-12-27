@@ -20,8 +20,11 @@ BaseContainerClientAdapter interface for Docker runtime.
 """
 
 from collections.abc import Iterator
+import logging
 
 from kubeflow.trainer.backends.container.adapters.base import BaseContainerClientAdapter
+
+logger = logging.getLogger(__name__)
 
 
 class DockerClientAdapter(BaseContainerClientAdapter):
@@ -88,7 +91,7 @@ class DockerClientAdapter(BaseContainerClientAdapter):
         working_dir: str,
     ) -> str:
         """Create and start a Docker container."""
-        container = self.client.containers.run(
+        container = self.client.containers.create(
             image=image,
             command=tuple(command),
             name=name,
@@ -100,6 +103,15 @@ class DockerClientAdapter(BaseContainerClientAdapter):
             volumes=volumes,
             auto_remove=False,
         )
+        try:
+            container.start()
+        except Exception:
+            # The backend cannot clean up this container until we return its ID.
+            try:
+                container.remove(force=True)
+            except Exception as cleanup_error:
+                logger.warning("Failed to remove container %s: %s", container.id, cleanup_error)
+            raise
         return container.id
 
     def get_container(self, container_id: str):
