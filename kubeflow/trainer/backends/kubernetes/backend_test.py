@@ -296,7 +296,7 @@ def get_custom_trainer(
     # Append the embedded training function script that matches EXEC_FUNC_SCRIPT
     # with torchrun as the entrypoint and a fixed lambda for deterministic tests.
     func_script = (
-        "\nread -r -d '' SCRIPT << EOM\n\n"
+        "\nread -r -d '' SCRIPT << 'EOM'\n\n"
         "def sample_train_func() -> None:\n"
         '    """Sample training function."""\n'
         '    print("Hello World")\n\n'
