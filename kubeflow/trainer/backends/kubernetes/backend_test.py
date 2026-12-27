@@ -1991,24 +1991,40 @@ def test_get_job_events(kubernetes_backend, test_case):
     print("test execution complete")
 
 
-def test_get_job_events_filters_by_kind_and_name(kubernetes_backend):
+def test_get_job_events_filters_by_kind_and_name(kubernetes_backend: KubernetesBackend) -> None:
     """Ensure get_job_events matches (kind, name) pairs and ignores logical step names."""
     event_thread = mock_list_namespaced_event(namespace=DEFAULT_NAMESPACE)
-    event_thread.get.return_value.items.append(
-        models.IoK8sApiCoreV1Event(
-            metadata=models.IoK8sApimachineryPkgApisMetaV1ObjectMeta(
-                name="jobset-event",
-                namespace=DEFAULT_NAMESPACE,
+    event_thread.get.return_value.items.extend(
+        [
+            models.IoK8sApiCoreV1Event(
+                metadata=models.IoK8sApimachineryPkgApisMetaV1ObjectMeta(
+                    name="initializer-pod-event",
+                    namespace=DEFAULT_NAMESPACE,
+                ),
+                involvedObject=models.IoK8sApiCoreV1ObjectReference(
+                    kind="Pod",
+                    name="dataset-initializer-pod",
+                    namespace=DEFAULT_NAMESPACE,
+                ),
+                message="Initializer pod created",
+                reason="Created",
+                firstTimestamp=datetime.datetime(2025, 6, 1, 10, 31, 30),
             ),
-            involvedObject=models.IoK8sApiCoreV1ObjectReference(
-                kind="JobSet",
-                name=BASIC_TRAIN_JOB_NAME,
-                namespace=DEFAULT_NAMESPACE,
+            models.IoK8sApiCoreV1Event(
+                metadata=models.IoK8sApimachineryPkgApisMetaV1ObjectMeta(
+                    name="jobset-event",
+                    namespace=DEFAULT_NAMESPACE,
+                ),
+                involvedObject=models.IoK8sApiCoreV1ObjectReference(
+                    kind="JobSet",
+                    name=BASIC_TRAIN_JOB_NAME,
+                    namespace=DEFAULT_NAMESPACE,
+                ),
+                message="JobSet created",
+                reason="Created",
+                firstTimestamp=datetime.datetime(2025, 6, 1, 10, 32, 0),
             ),
-            message="JobSet created",
-            reason="Created",
-            firstTimestamp=datetime.datetime(2025, 6, 1, 10, 32, 0),
-        )
+        ]
     )
     unrelated_refs = [
         ("Pod", BASIC_TRAIN_JOB_NAME),
@@ -2049,5 +2065,6 @@ def test_get_job_events_filters_by_kind_and_name(kubernetes_backend):
     assert [(e.involved_object_kind, e.involved_object_name) for e in events] == [
         (constants.TRAINJOB_KIND, BASIC_TRAIN_JOB_NAME),
         ("Pod", "node-0-pod"),
+        ("Pod", "dataset-initializer-pod"),
         ("JobSet", BASIC_TRAIN_JOB_NAME),
     ]
