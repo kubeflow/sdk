@@ -63,14 +63,32 @@ def _load_yaml_documents(content: str) -> list[dict[str, Any]]:
 
     A stream can hold several documents separated by ``---``, and a document can be a
     ``kind: List`` (as printed by ``kubectl get ... -o yaml``), whose items are returned
-    in its place. Empty documents are skipped.
+    in its place. Empty documents are skipped. When a later document is not valid YAML,
+    the documents before it are still returned; the error is raised only when no
+    document could be read.
     """
     documents: list[dict[str, Any]] = []
-    for document in yaml.safe_load_all(content):
+    stream = yaml.safe_load_all(content)
+    while True:
+        try:
+            document = next(stream)
+        except StopIteration:
+            break
+        except yaml.YAMLError as e:
+            if not documents:
+                raise
+            logger.warning(f"Stopped reading runtime YAML after {len(documents)} document(s): {e}")
+            break
         if document is None:
             continue
         if isinstance(document, dict) and document.get("kind") == "List":
-            documents.extend(item for item in document.get("items") or [] if item is not None)
+            items = document.get("items") or []
+            if not isinstance(items, list):
+                logger.warning(
+                    f"Skipping a List document whose items are not a list: {type(items).__name__}"
+                )
+                continue
+            documents.extend(item for item in items if item is not None)
         else:
             documents.append(document)
     return documents

@@ -22,6 +22,7 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
+import yaml
 
 from kubeflow.test.common import FAILED, SUCCESS, TestCase
 from kubeflow.trainer.backends.container import runtime_loader
@@ -752,3 +753,37 @@ def test_remote_sources_load_multiple_runtimes(loader: str) -> None:
             runtimes = runtime_loader._load_from_github_url("myorg/myrepo/runtimes")
 
     assert [r.name for r in runtimes] == ["my-torch", "my-jax"]
+
+
+def test_load_yaml_documents_keeps_documents_before_a_syntax_error(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Documents read before a YAML syntax error are kept, and the error is logged."""
+    content = MULTI_DOCUMENT_YAML + "---\nkind: [\n"
+
+    documents = runtime_loader._load_yaml_documents(content)
+
+    assert [d["metadata"]["name"] for d in documents] == ["my-torch", "my-jax"]
+    assert "Stopped reading runtime YAML after 2 document(s)" in caplog.text
+
+
+def test_load_yaml_documents_raises_when_first_document_is_invalid() -> None:
+    """A stream with no readable document still raises the YAML error."""
+    with pytest.raises(yaml.YAMLError):
+        runtime_loader._load_yaml_documents("kind: [\n")
+
+
+def test_load_yaml_documents_skips_list_with_invalid_items(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A List whose items is not a list is skipped, and the other documents are kept."""
+    content = (
+        _runtime_document("my-torch", "torch")
+        + "---\napiVersion: v1\nkind: List\nitems: 1\n---\n"
+        + _runtime_document("my-jax", "jax")
+    )
+
+    documents = runtime_loader._load_yaml_documents(content)
+
+    assert [d["metadata"]["name"] for d in documents] == ["my-torch", "my-jax"]
+    assert "items are not a list: int" in caplog.text
