@@ -17,6 +17,7 @@
 from datetime import datetime
 import logging
 import multiprocessing
+import os
 from unittest.mock import MagicMock, Mock, patch
 
 from kubeflow_spark_api import models
@@ -885,32 +886,47 @@ def test_get_connect_url(kubernetes_backend, test_case):
     "test_case",
     [
         TestCase(
-            name="default config adds no kubectl flags",
+            name="default config leaves the kubectl command and environment unchanged",
             expected_status=SUCCESS,
             config={},
-            expected_output=[],
+            expected_output={"args": [], "kubeconfig": None},
         ),
         TestCase(
             name="context is passed to kubectl",
             expected_status=SUCCESS,
             config={"context": "staging"},
-            expected_output=["--context", "staging"],
+            expected_output={"args": ["--context", "staging"], "kubeconfig": None},
         ),
         TestCase(
             name="config_file is passed to kubectl",
             expected_status=SUCCESS,
-            config={"config_file": "/tmp/staging.yaml"},
-            expected_output=["--kubeconfig", "/tmp/staging.yaml"],
+            config={"config_file": "/configs/staging.yaml"},
+            expected_output={
+                "args": ["--context", "active"],
+                "kubeconfig": ["/configs/staging.yaml"],
+            },
         ),
         TestCase(
-            name="home directory in config_file is expanded",
+            name="every file in a config_file list is expanded",
             expected_status=SUCCESS,
-            config={"config_file": "~/staging.yaml"},
-            expected_output=["--kubeconfig", "/home/user/staging.yaml"],
+            config={"config_file": os.pathsep.join(["/configs/base.yaml", "~/staging.yaml"])},
+            expected_output={
+                "args": ["--context", "active"],
+                "kubeconfig": ["/configs/base.yaml", "/home/user/staging.yaml"],
+            },
+        ),
+        TestCase(
+            name="relative config_file is resolved when the backend is created",
+            expected_status=SUCCESS,
+            config={"config_file": "staging.yaml"},
+            expected_output={
+                "args": ["--context", "active"],
+                "kubeconfig": ["{start_dir}/staging.yaml"],
+            },
         ),
     ],
 )
-def test_get_connect_url_uses_backend_kube_config(test_case):
+def test_get_connect_url_uses_backend_kube_config(test_case, tmp_path, monkeypatch):
     """Test that port-forward targets the cluster selected in the backend config."""
     print("Executing test:", test_case.name)
     info = SparkConnectInfo(
@@ -930,6 +946,10 @@ def test_get_connect_url_uses_backend_kube_config(test_case):
             },
         ),
         patch("kubernetes.config.load_kube_config", return_value=None),
+        patch(
+            "kubernetes.config.list_kube_config_contexts",
+            return_value=([], {"name": "active"}),
+        ),
         patch("kubernetes.client.CustomObjectsApi"),
         patch("kubernetes.client.CoreV1Api"),
         patch(
@@ -939,7 +959,12 @@ def test_get_connect_url_uses_backend_kube_config(test_case):
         patch("kubeflow.spark.backends.kubernetes.backend.time.sleep"),
         patch.object(KubernetesBackend, "_wait_for_connect_port", return_value=True),
     ):
+        monkeypatch.chdir(tmp_path)
+        start_dir = os.getcwd()
         backend = KubernetesBackend(KubernetesBackendConfig(**test_case.config))
+
+        # The port-forward starts later, possibly from another working directory.
+        monkeypatch.chdir("/")
         backend.get_connect_url(info)
 
     assert mock_popen.call_args.args[0] == [
@@ -949,8 +974,18 @@ def test_get_connect_url_uses_backend_kube_config(test_case):
         "15002:15002",
         "-n",
         "default",
-        *test_case.expected_output,
+        *test_case.expected_output["args"],
     ]
+
+    env = mock_popen.call_args.kwargs.get("env")
+    if test_case.expected_output["kubeconfig"] is None:
+        assert env is None
+    else:
+        paths = [
+            path.format(start_dir=start_dir) for path in test_case.expected_output["kubeconfig"]
+        ]
+        assert env["KUBECONFIG"] == os.pathsep.join(paths)
+        assert env["HOME"] == "/home/user"
     print("test execution complete")
 
 
