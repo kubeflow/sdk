@@ -89,7 +89,8 @@ class BaseContainerClientAdapter(abc.ABC):
             volumes: Volume mounts
             working_dir: Working directory
             gpu_ids: Host GPU indices to expose to the container, or None for no GPU access.
-                If the container cannot be started, it must be removed before raising.
+                If the container cannot be started, the adapter must try to remove it before
+                raising, and log a warning if that fails.
 
         Returns:
             Container ID

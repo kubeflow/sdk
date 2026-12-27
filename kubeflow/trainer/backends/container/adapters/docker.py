@@ -20,9 +20,11 @@ BaseContainerClientAdapter interface for Docker runtime.
 """
 
 from collections.abc import Iterator
-import contextlib
+import logging
 
 from kubeflow.trainer.backends.container.adapters.base import BaseContainerClientAdapter
+
+logger = logging.getLogger(__name__)
 
 
 class DockerClientAdapter(BaseContainerClientAdapter):
@@ -119,8 +121,13 @@ class DockerClientAdapter(BaseContainerClientAdapter):
         except Exception:
             # Startup can fail after creation (e.g. no GPU runtime). Remove the container so
             # it doesn't keep the name and isn't left behind untracked.
-            with contextlib.suppress(Exception):
+            try:
                 container.remove(force=True)
+            except Exception as e:
+                logger.warning(
+                    f"Failed to remove container {name} (ID: {container.id}) after it could not "
+                    f"be started. Remove it manually: {e}"
+                )
             raise
         return container.id
 

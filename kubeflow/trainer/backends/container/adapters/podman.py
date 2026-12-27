@@ -25,9 +25,11 @@ Key differences from Docker:
 """
 
 from collections.abc import Iterator
-import contextlib
+import logging
 
 from kubeflow.trainer.backends.container.adapters.base import BaseContainerClientAdapter
+
+logger = logging.getLogger(__name__)
 
 
 class PodmanClientAdapter(BaseContainerClientAdapter):
@@ -109,11 +111,12 @@ class PodmanClientAdapter(BaseContainerClientAdapter):
             # `devices`, so only pass it when GPUs are requested (None would raise TypeError).
             if self._is_wsl2_host():
                 # On WSL2 the CDI spec only has an "all" device, so every container gets all
-                # GPUs. Limit each one to its own GPUs through CUDA instead.
+                # GPUs. Limit each one to its own GPUs through CUDA instead. This overrides a
+                # user-set value, which would be the same on every node.
                 create_kwargs["devices"] = ["nvidia.com/gpu=all"]
                 environment = {
-                    "CUDA_VISIBLE_DEVICES": ",".join(str(i) for i in gpu_ids),
                     **environment,
+                    "CUDA_VISIBLE_DEVICES": ",".join(str(i) for i in gpu_ids),
                 }
             else:
                 create_kwargs["devices"] = [f"nvidia.com/gpu={i}" for i in gpu_ids]
@@ -134,8 +137,13 @@ class PodmanClientAdapter(BaseContainerClientAdapter):
         except Exception:
             # Startup can fail after creation (e.g. missing CDI specs). Remove the container so
             # it doesn't keep the name and isn't left behind untracked.
-            with contextlib.suppress(Exception):
+            try:
                 container.remove(force=True)
+            except Exception as e:
+                logger.warning(
+                    f"Failed to remove container {name} (ID: {container.id}) after it could not "
+                    f"be started. Remove it manually: {e}"
+                )
             raise
         return container.id
 

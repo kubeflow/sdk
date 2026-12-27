@@ -169,7 +169,8 @@ Requirements:
 * **Podman**: NVIDIA CDI specs in a directory Podman reads. Generate them on the host that runs
   the Podman service with ``sudo nvidia-ctk cdi generate --output=/etc/cdi/nvidia.yaml``.
   On WSL2 the CDI spec only offers all GPUs at once, so the backend passes them all and sets
-  ``CUDA_VISIBLE_DEVICES`` to limit each node to its own GPUs.
+  ``CUDA_VISIBLE_DEVICES`` to limit each node to its own GPUs. This overrides any value you set
+  in the trainer's ``env``.
 
 To check that GPUs reach containers, run
 ``docker run --rm --gpus all <your-training-image> nvidia-smi``.

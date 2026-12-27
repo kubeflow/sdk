@@ -81,14 +81,14 @@ def _adapter(adapter_cls, create_side_effect, kernel=""):
             expected_output=["nvidia.com/gpu=all"],
         ),
         TestCase(
-            name="podman on WSL2 keeps a user-set CUDA_VISIBLE_DEVICES",
+            name="podman on WSL2 overrides a user-set CUDA_VISIBLE_DEVICES",
             expected_status=SUCCESS,
             config={
                 "adapter": "podman",
-                "gpu_ids": [0],
+                "gpu_ids": [1],
                 "kernel": WSL2_KERNEL,
-                "environment": {"CUDA_VISIBLE_DEVICES": "1"},
-                "expected_environment": {"CUDA_VISIBLE_DEVICES": "1"},
+                "environment": {"CUDA_VISIBLE_DEVICES": "0", "OTHER": "kept"},
+                "expected_environment": {"CUDA_VISIBLE_DEVICES": "1", "OTHER": "kept"},
             },
             expected_output=["nvidia.com/gpu=all"],
         ),
@@ -122,9 +122,31 @@ def _adapter(adapter_cls, create_side_effect, kernel=""):
             config={"adapter": "podman", "gpu_ids": [0], "start_error": True},
             expected_error=RuntimeError,
         ),
+        TestCase(
+            name="docker warns when the failed container cannot be removed",
+            expected_status=FAILED,
+            config={
+                "adapter": "docker",
+                "gpu_ids": [0],
+                "start_error": True,
+                "remove_error": True,
+            },
+            expected_error=RuntimeError,
+        ),
+        TestCase(
+            name="podman warns when the failed container cannot be removed",
+            expected_status=FAILED,
+            config={
+                "adapter": "podman",
+                "gpu_ids": [0],
+                "start_error": True,
+                "remove_error": True,
+            },
+            expected_error=RuntimeError,
+        ),
     ],
 )
-def test_create_and_start_container(test_case):
+def test_create_and_start_container(test_case, caplog):
     print("Executing test:", test_case.name)
     is_podman = test_case.config["adapter"] == "podman"
     if is_podman:
@@ -137,7 +159,10 @@ def test_create_and_start_container(test_case):
 
     if test_case.config.get("start_error"):
         started = MagicMock()
+        started.id = "leftover-id"
         started.start.side_effect = RuntimeError("could not select device driver")
+        if test_case.config.get("remove_error"):
+            started.remove.side_effect = OSError("removal failed")
         adapter.client.containers.create.side_effect = None
         adapter.client.containers.create.return_value = started
 
@@ -165,5 +190,8 @@ def test_create_and_start_container(test_case):
         assert test_case.expected_status == FAILED
         assert type(e) is test_case.expected_error
         started.remove.assert_called_once_with(force=True)
+        # The start error is raised either way; a leftover container must be reported.
+        assert "could not select device driver" in str(e)
+        assert ("leftover-id" in caplog.text) == test_case.config.get("remove_error", False)
 
     print("test execution complete")
