@@ -1989,3 +1989,42 @@ def test_get_job_events(kubernetes_backend, test_case):
     except Exception as e:
         assert type(e) is test_case.expected_error
     print("test execution complete")
+
+
+@pytest.mark.parametrize(
+    "available_tools, expected_tool",
+    [
+        ({"pip", "nvidia-smi"}, "nvidia-smi"),
+        ({"pip", "rocm-smi"}, "rocm-smi"),
+        ({"pip", "nvidia-smi", "rocm-smi"}, "nvidia-smi"),
+        ({"pip"}, None),
+    ],
+    ids=["nvidia", "amd", "both", "cpu"],
+)
+def test_get_runtime_packages_prints_gpu_info(
+    kubernetes_backend, available_tools, expected_tool, capsys
+):
+    """The package inspection prints GPU info with nvidia-smi or, on AMD nodes, rocm-smi."""
+    runtime = create_runtime_type(name=TORCH_RUNTIME)
+    with patch.object(kubernetes_backend, "train", return_value="job") as train:
+        kubernetes_backend.get_runtime_packages(runtime)
+    print_packages = train.call_args.kwargs["trainer"].func
+    capsys.readouterr()
+
+    def run(cmd, **kwargs):
+        return Mock(stdout=f"{cmd[0]} output")
+
+    with (
+        patch("shutil.which", side_effect=lambda tool: tool if tool in available_tools else None),
+        patch("subprocess.run", side_effect=run) as subprocess_run,
+    ):
+        print_packages()
+
+    out = capsys.readouterr().out
+    called = [c.args[0][0] for c in subprocess_run.call_args_list]
+    if expected_tool is None:
+        assert called == ["pip"]
+        assert "Available GPUs" not in out
+    else:
+        assert called == ["pip", expected_tool]
+        assert f"{expected_tool} output" in out
