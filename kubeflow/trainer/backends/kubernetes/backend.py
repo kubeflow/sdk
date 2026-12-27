@@ -545,12 +545,14 @@ class KubernetesBackend(RuntimeBackend):
         # Get all pod names related to this TrainJob
         trainjob = self.get_job(name)
 
-        # Create set of all TrainJob-related resource names
-        trainjob_resources = {name}
+        # Match resources by (kind, name) so unrelated objects sharing a name don't match.
+        trainjob_resources = {
+            (constants.TRAINJOB_KIND, name),
+            ("JobSet", name),
+        }
         for step in trainjob.steps:
-            trainjob_resources.add(step.name)
             if step.pod_name:
-                trainjob_resources.add(step.pod_name)
+                trainjob_resources.add(("Pod", step.pod_name))
 
         events = []
         try:
@@ -568,10 +570,7 @@ class KubernetesBackend(RuntimeBackend):
                 involved_object = event.involved_object
 
                 # Check if event is related to TrainJob resources
-                if (
-                    involved_object.kind in {constants.TRAINJOB_KIND, "JobSet", "Job", "Pod"}
-                    and involved_object.name in trainjob_resources
-                ):
+                if (involved_object.kind, involved_object.name) in trainjob_resources:
                     events.append(
                         types.Event(
                             involved_object_kind=involved_object.kind,
