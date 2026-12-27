@@ -151,11 +151,12 @@ def get_namespaced_custom_object_response(*args, **kwargs):
         experiment = create_experiment_cr(name=args[4])
         mock_thread.get.return_value = normalize_model(experiment, models.V1beta1Experiment)
     elif args[3] == constants.TRIAL_PLURAL:
-        experiment_name = (
-            BASIC_OPTIMIZATION_JOB_NAME
-            if args[4] in (BASIC_TRIAL_NAME, BASIC_TRIAL_NAME_2)
-            else "other-job"
-        )
+        if args[4] in (BASIC_TRIAL_NAME, BASIC_TRIAL_NAME_2):
+            experiment_name = BASIC_OPTIMIZATION_JOB_NAME
+        elif args[4] == "deleted-job-trial":
+            experiment_name = "deleted-job"
+        else:
+            experiment_name = "other-job"
         trial = create_trial_cr(name=args[4], experiment_name=experiment_name)
         mock_thread.get.return_value = normalize_model(trial, models.V1beta1Trial)
     return mock_thread
@@ -730,7 +731,7 @@ def test_list_jobs(optimizer_backend, test_case):
         TestCase(
             name="deleted job with orphaned trial raises RuntimeError",
             expected_status=FAILED,
-            config={"name": "deleted-job", "trial_name": BASIC_TRIAL_NAME},
+            config={"name": "deleted-job", "trial_name": "deleted-job-trial"},
             expected_error=RuntimeError,
         ),
         TestCase(
