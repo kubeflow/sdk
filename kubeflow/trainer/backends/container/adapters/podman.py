@@ -26,7 +26,10 @@ Key differences from Docker:
 
 from collections.abc import Iterator
 
-from kubeflow.trainer.backends.container.adapters.base import BaseContainerClientAdapter
+from kubeflow.trainer.backends.container.adapters.base import (
+    BaseContainerClientAdapter,
+    decode_log_stream,
+)
 
 
 class PodmanClientAdapter(BaseContainerClientAdapter):
@@ -117,11 +120,7 @@ class PodmanClientAdapter(BaseContainerClientAdapter):
         container = self.get_container(container_id)
         logs = container.logs(stream=bool(follow), follow=bool(follow))
         if follow:
-            for chunk in logs:
-                if isinstance(chunk, bytes):
-                    yield chunk.decode("utf-8", errors="ignore")
-                else:
-                    yield str(chunk)
+            yield from decode_log_stream(logs)
         else:
             if isinstance(logs, bytes):
                 yield logs.decode("utf-8", errors="ignore")
