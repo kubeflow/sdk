@@ -82,7 +82,9 @@ def _load_yaml_documents(content: str) -> list[dict[str, Any]]:
         if document is None:
             continue
         if isinstance(document, dict) and document.get("kind") == "List":
-            items = document.get("items") or []
+            items = document.get("items")
+            if items is None:
+                items = []
             if not isinstance(items, list):
                 logger.warning(
                     f"Skipping a List document whose items are not a list: {type(items).__name__}"
@@ -410,8 +412,8 @@ def _parse_runtime_yaml(data: dict[str, Any], source: str = "unknown") -> base_t
         )
 
     name = data["metadata"].get("name")
-    if not name:
-        raise ValueError(f"Runtime YAML from {source} missing metadata.name")
+    if not name or not isinstance(name, str):
+        raise ValueError(f"Runtime YAML from {source} must set metadata.name to a non-empty string")
 
     labels = data["metadata"].get("labels", {})
     framework = labels.get("trainer.kubeflow.org/framework")

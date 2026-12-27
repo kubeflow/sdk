@@ -787,3 +787,34 @@ def test_load_yaml_documents_skips_list_with_invalid_items(
 
     assert [d["metadata"]["name"] for d in documents] == ["my-torch", "my-jax"]
     assert "items are not a list: int" in caplog.text
+
+
+@pytest.mark.parametrize("items", ["false", "0", '""', "{}"])
+def test_load_yaml_documents_warns_for_falsy_non_list_items(
+    items: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A List whose items is a falsy non-list value is also reported."""
+    content = f"apiVersion: v1\nkind: List\nitems: {items}\n"
+
+    assert runtime_loader._load_yaml_documents(content) == []
+    assert "items are not a list" in caplog.text
+
+
+def test_load_from_filesystem_skips_document_with_non_string_name(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A runtime whose metadata.name is not a string is skipped, and later runtimes still load."""
+    bad = _runtime_document("bad", "torch").replace("name: bad", "name: [bad]")
+    runtime_file = tmp_path / "runtimes.yaml"
+    runtime_file.write_text(
+        _runtime_document("my-torch", "torch")
+        + "---\n"
+        + bad
+        + "---\n"
+        + _runtime_document("my-jax", "jax")
+    )
+
+    runtimes = runtime_loader._load_from_filesystem(str(runtime_file))
+
+    assert [r.name for r in runtimes] == ["my-torch", "my-jax"]
+    assert "(document 2)" in caplog.text
