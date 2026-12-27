@@ -22,6 +22,8 @@ from kubeflow.test.common import FAILED, SUCCESS, TestCase
 from kubeflow.trainer.backends.container.adapters.docker import DockerClientAdapter
 from kubeflow.trainer.backends.container.adapters.podman import PodmanClientAdapter
 
+WSL2_KERNEL = "6.6.87.2-microsoft-standard-WSL2"
+
 CONTAINER_ARGS = {
     "image": "pytorch/pytorch:latest",
     "command": ["python", "train.py"],
@@ -43,11 +45,12 @@ def _podman_create(**kwargs):
     return container
 
 
-def _adapter(adapter_cls, create_side_effect):
+def _adapter(adapter_cls, create_side_effect, kernel=""):
     # Skip __init__ so the tests don't need a running daemon or the podman package.
     adapter = adapter_cls.__new__(adapter_cls)
     adapter.client = MagicMock()
     adapter.client.containers.create.side_effect = create_side_effect
+    adapter.client.info.return_value = {"host": {"kernel": kernel}}
     return adapter
 
 
@@ -65,6 +68,35 @@ def _adapter(adapter_cls, create_side_effect):
             expected_status=SUCCESS,
             config={"adapter": "podman", "gpu_ids": [2, 3]},
             expected_output=["nvidia.com/gpu=2", "nvidia.com/gpu=3"],
+        ),
+        TestCase(
+            name="podman on WSL2 passes the all device and limits CUDA to the node's GPUs",
+            expected_status=SUCCESS,
+            config={
+                "adapter": "podman",
+                "gpu_ids": [2, 3],
+                "kernel": WSL2_KERNEL,
+                "expected_environment": {"CUDA_VISIBLE_DEVICES": "2,3"},
+            },
+            expected_output=["nvidia.com/gpu=all"],
+        ),
+        TestCase(
+            name="podman on WSL2 keeps a user-set CUDA_VISIBLE_DEVICES",
+            expected_status=SUCCESS,
+            config={
+                "adapter": "podman",
+                "gpu_ids": [0],
+                "kernel": WSL2_KERNEL,
+                "environment": {"CUDA_VISIBLE_DEVICES": "1"},
+                "expected_environment": {"CUDA_VISIBLE_DEVICES": "1"},
+            },
+            expected_output=["nvidia.com/gpu=all"],
+        ),
+        TestCase(
+            name="podman on WSL2 without GPUs does not pass devices",
+            expected_status=SUCCESS,
+            config={"adapter": "podman", "gpu_ids": None, "kernel": WSL2_KERNEL},
+            expected_output=None,
         ),
         TestCase(
             name="docker without GPUs does not pass device_requests",
@@ -96,7 +128,8 @@ def test_create_and_start_container(test_case):
     print("Executing test:", test_case.name)
     is_podman = test_case.config["adapter"] == "podman"
     if is_podman:
-        adapter = _adapter(PodmanClientAdapter, _podman_create)
+        kernel = test_case.config.get("kernel", "6.8.0-49-generic")
+        adapter = _adapter(PodmanClientAdapter, _podman_create, kernel)
     else:
         container = MagicMock()
         container.id = "docker-id"
@@ -110,7 +143,8 @@ def test_create_and_start_container(test_case):
 
     try:
         container_id = adapter.create_and_start_container(
-            **CONTAINER_ARGS, gpu_ids=test_case.config["gpu_ids"]
+            **{**CONTAINER_ARGS, "environment": test_case.config.get("environment", {})},
+            gpu_ids=test_case.config["gpu_ids"],
         )
 
         assert test_case.expected_status == SUCCESS
@@ -118,6 +152,7 @@ def test_create_and_start_container(test_case):
         kwargs = adapter.client.containers.create.call_args.kwargs
         if is_podman:
             assert kwargs.get("devices") == test_case.expected_output
+            assert kwargs["environment"] == test_case.config.get("expected_environment", {})
         elif test_case.expected_output is None:
             assert "device_requests" not in kwargs
         else:

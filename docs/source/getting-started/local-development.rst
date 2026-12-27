@@ -168,6 +168,8 @@ Requirements:
 * **Docker Desktop on Windows**: the WSL2 backend with a recent NVIDIA driver.
 * **Podman**: NVIDIA CDI specs in a directory Podman reads. Generate them on the host that runs
   the Podman service with ``sudo nvidia-ctk cdi generate --output=/etc/cdi/nvidia.yaml``.
+  On WSL2 the CDI spec only offers all GPUs at once, so the backend passes them all and sets
+  ``CUDA_VISIBLE_DEVICES`` to limit each node to its own GPUs.
 
 To check that GPUs reach containers, run
 ``docker run --rm --gpus all <your-training-image> nvidia-smi``.

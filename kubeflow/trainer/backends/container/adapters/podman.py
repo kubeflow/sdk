@@ -83,6 +83,12 @@ class PodmanClientAdapter(BaseContainerClientAdapter):
         except Exception:
             pass
 
+    def _is_wsl2_host(self) -> bool:
+        """Return True if the Podman service runs on a WSL2 kernel."""
+        # Ask the service, not the local OS: `container_host` can point at another machine.
+        kernel = self.client.info().get("host", {}).get("kernel", "")
+        return "microsoft" in kernel.lower()
+
     def create_and_start_container(
         self,
         image: str,
@@ -101,7 +107,16 @@ class PodmanClientAdapter(BaseContainerClientAdapter):
         if gpu_ids:
             # Requires NVIDIA CDI specs (nvidia-ctk cdi generate). podman-py iterates over
             # `devices`, so only pass it when GPUs are requested (None would raise TypeError).
-            create_kwargs["devices"] = [f"nvidia.com/gpu={i}" for i in gpu_ids]
+            if self._is_wsl2_host():
+                # On WSL2 the CDI spec only has an "all" device, so every container gets all
+                # GPUs. Limit each one to its own GPUs through CUDA instead.
+                create_kwargs["devices"] = ["nvidia.com/gpu=all"]
+                environment = {
+                    "CUDA_VISIBLE_DEVICES": ",".join(str(i) for i in gpu_ids),
+                    **environment,
+                }
+            else:
+                create_kwargs["devices"] = [f"nvidia.com/gpu={i}" for i in gpu_ids]
 
         container = self.client.containers.create(
             image=image,
