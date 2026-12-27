@@ -975,6 +975,9 @@ class KubernetesBackend(RuntimeBackend):
         resources_per_executor: dict[str, str] | None = None,
         options: list | None = None,
         spark_conf: dict[str, str] | None = None,
+        *,
+        driver: Driver | None = None,
+        executor: Executor | None = None,
     ) -> SparkJob:
         """Submit a SparkApplication for batch execution.
 
@@ -992,6 +995,12 @@ class KubernetesBackend(RuntimeBackend):
                 List of additional Spark configuration options.
             spark_conf:
                 Spark configuration properties to set on the SparkApplication.
+
+            driver:
+                Driver configuration.
+
+            executor:
+                Executor configuration.
 
         Returns:
             SparkJob information object.
@@ -1021,6 +1030,8 @@ class KubernetesBackend(RuntimeBackend):
                 options=options,
                 backend=self,
                 spark_conf=spark_conf,
+                driver=driver,
+                executor=executor,
             )
 
         else:
@@ -1034,6 +1045,8 @@ class KubernetesBackend(RuntimeBackend):
                 options=options,
                 backend=self,
                 spark_conf=spark_conf,
+                driver=driver,
+                executor=executor,
             )
 
         # The Name option may override the auto-generated name.

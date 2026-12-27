@@ -22,6 +22,8 @@ from kubeflow.common.types import KubernetesBackendConfig
 from kubeflow.spark.api.spark_client import SparkClient
 from kubeflow.spark.options import Labels
 from kubeflow.spark.types.types import (
+    Driver,
+    Executor,
     FileJob,
     FuncJob,
     SparkJob,
@@ -191,23 +193,50 @@ def test_submit_job_validation(
 
 
 @pytest.mark.parametrize(
-    "job,options",
+    "job,options,driver,executor",
     [
         (
             FileJob(file_source="s3://bucket/job.py"),
+            None,
+            None,
             None,
         ),
         (
             FileJob(file_source="s3://bucket/job.py"),
             [Labels({"team": "ml"})],
+            None,
+            None,
+        ),
+        (
+            FileJob(file_source="s3://bucket/job.py"),
+            None,
+            Driver(
+                image="custom-spark:v1",
+                resources={"cpu": "2", "memory": "4Gi"},
+                java_options="-Xmx3g",
+                service_account="spark-driver-sa",
+            ),
+            Executor(
+                num_instances=4,
+                resources_per_executor={"cpu": "2", "memory": "8Gi"},
+                java_options="-Xmx6g",
+            ),
         ),
         (
             FuncJob(func=lambda: None),
             None,
+            None,
+            None,
+        ),
+        (
+            FuncJob(func=lambda: None),
+            None,
+            Driver(image="custom-spark:v1", service_account="spark-driver-sa"),
+            Executor(num_instances=2, java_options="-XX:+UseG1GC"),
         ),
     ],
 )
-def test_submit_job_success(job, options):
+def test_submit_job_success(job, options, driver, executor):
     """Test successful submit_job."""
 
     with patch("kubeflow.spark.api.spark_client.KubernetesBackend") as mock_backend:
@@ -220,7 +249,12 @@ def test_submit_job_success(job, options):
 
         client = SparkClient()
 
-        name = client.submit_job(job=job, options=options)
+        name = client.submit_job(
+            job=job,
+            options=options,
+            driver=driver,
+            executor=executor,
+        )
 
         assert name == "spark-job-123"
 
@@ -230,4 +264,6 @@ def test_submit_job_success(job, options):
             resources_per_executor=None,
             spark_conf=None,
             options=options,
+            driver=driver,
+            executor=executor,
         )

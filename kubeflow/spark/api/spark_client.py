@@ -182,6 +182,9 @@ class SparkClient:
         resources_per_executor: dict | None = None,
         spark_conf: dict[str, str] | None = None,
         options: list | None = None,
+        *,
+        driver: Driver | None = None,
+        executor: Executor | None = None,
     ) -> str:
         """Submit a batch Spark job.
 
@@ -209,6 +212,12 @@ class SparkClient:
             options:
                 List of additional Spark configuration options.
 
+            driver:
+                Driver configuration object.
+
+            executor:
+                Executor configuration object.
+
         Raises:
             ValueError:
                 If unsupported Phase 1 features are requested or the job definition is invalid.
@@ -226,6 +235,8 @@ class SparkClient:
             resources_per_executor=resources_per_executor,
             options=options,
             spark_conf=spark_conf,
+            driver=driver,
+            executor=executor,
         ).name
 
     def get_job(self, name: str) -> SparkJob:

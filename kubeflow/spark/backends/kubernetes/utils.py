@@ -579,6 +579,8 @@ def build_spark_connect_cr(
     - Executor resources: executor.resources_per_executor > resources_per_executor
     - Driver resources: driver.resources (only source)
     - Image: driver.image > default
+    - Java options: spark_conf["spark.{driver,executor}.extraJavaOptions"] >
+      driver.java_options / executor.java_options
 
     Args:
         name: Session name.
@@ -620,6 +622,11 @@ def build_spark_connect_cr(
     base_conf: dict[str, str] = {
         "spark.connect.grpc.binding.address": "0.0.0.0",
     }
+
+    if driver and driver.java_options:
+        base_conf["spark.driver.extraJavaOptions"] = driver.java_options
+    if executor and executor.java_options:
+        base_conf["spark.executor.extraJavaOptions"] = executor.java_options
 
     if spark_conf:
         base_conf.update(spark_conf)
@@ -712,6 +719,9 @@ def get_spark_job_driver_spec(
 ) -> models.SparkV1beta2DriverSpec:
     """Build DriverSpec for SparkApplication.
 
+    Args:
+        driver: Driver configuration.
+
     Returns:
         SparkApplication DriverSpec model.
 
@@ -725,18 +735,27 @@ def get_spark_job_driver_spec(
         core_request=cpu,
         core_limit=cpu,
         memory=memory,
+        java_options=(driver.java_options or None) if driver else None,
+        service_account=(driver.service_account or None) if driver else None,
     )
 
 
 def get_spark_job_executor_spec(
     num_executors: int | None = None,
     resources_per_executor: dict | None = None,
+    *,
+    executor: Executor | None = None,
 ) -> models.SparkV1beta2ExecutorSpec:
     """Build ExecutorSpec for SparkApplication.
+
+    Precedence rules:
+    - Instances: executor.num_instances > num_executors > default
+    - Resources: executor.resources_per_executor > resources_per_executor
 
     Args:
         num_executors: Number of executor instances.
         resources_per_executor: Resource requirements for each executor.
+        executor: Executor configuration.
 
     Returns:
         SparkApplication ExecutorSpec model.
@@ -746,6 +765,7 @@ def get_spark_job_executor_spec(
             If the configured executor resources are invalid.
     """
     instances, cpu, memory = _resolve_executor_resources(
+        executor=executor,
         num_executors=num_executors,
         resources_per_executor=resources_per_executor,
     )
@@ -756,11 +776,14 @@ def get_spark_job_executor_spec(
         core_request=cpu,
         core_limit=cpu,
         memory=memory,
+        java_options=(executor.java_options or None) if executor else None,
     )
 
 
 def get_func_job_init_container(
     command: list[str],
+    *,
+    image: str = constants.DEFAULT_SPARK_IMAGE,
 ) -> models.IoK8sApiCoreV1Container:
     """Build the initContainer for a function-based Spark job.
 
@@ -771,13 +794,15 @@ def get_func_job_init_container(
     Args:
         command:
             Container command that generates the Spark application script.
+        image:
+            Container image for the initContainer.
 
     Returns:
         Kubernetes initContainer specification.
     """
     return models.IoK8sApiCoreV1Container(
         name=constants.FUNC_JOB_INIT_CONTAINER_NAME,
-        image=constants.DEFAULT_SPARK_IMAGE,
+        image=image,
         command=command,
         volume_mounts=[
             models.IoK8sApiCoreV1VolumeMount(
@@ -850,6 +875,9 @@ def get_spark_application_cr_from_file_job(
     options: list | None = None,
     backend: Any | None = None,
     spark_conf: dict[str, str] | None = None,
+    *,
+    driver: Driver | None = None,
+    executor: Executor | None = None,
 ) -> models.SparkV1beta2SparkApplication:
     """Build a SparkApplication custom resource for a file-based Spark job.
 
@@ -863,14 +891,20 @@ def get_spark_application_cr_from_file_job(
         options: List of configuration options.
         backend: Backend instance used for option validation.
         spark_conf: Spark configuration properties.
+        driver: Driver configuration.
+        executor: Executor configuration.
 
     Returns:
         SparkApplication custom resource model.
 
     Raises:
         ValueError:
-            If the executor resource configuration is invalid.
+            If ``spark_conf`` or the driver or executor resource configuration is invalid.
     """
+    _validate_spark_conf(spark_conf)
+
+    image = driver.image if driver and driver.image else constants.DEFAULT_SPARK_IMAGE
+
     spark_application = models.SparkV1beta2SparkApplication(
         api_version=f"{constants.SPARK_APPLICATION_GROUP}/{constants.SPARK_APPLICATION_VERSION}",
         kind=constants.SPARK_APPLICATION_KIND,
@@ -882,13 +916,14 @@ def get_spark_application_cr_from_file_job(
             spark_version=constants.DEFAULT_SPARK_VERSION,
             type="Python",
             mode="cluster",
-            image=constants.DEFAULT_SPARK_IMAGE,
+            image=image,
             main_application_file=main_file,
             arguments=arguments or None,
-            driver=get_spark_job_driver_spec(),
+            driver=get_spark_job_driver_spec(driver),
             executor=get_spark_job_executor_spec(
                 num_executors=num_executors,
                 resources_per_executor=resources_per_executor,
+                executor=executor,
             ),
             spark_conf=spark_conf or None,
         ),
@@ -913,6 +948,9 @@ def get_spark_application_cr_from_func_job(
     options: list | None = None,
     backend: Any | None = None,
     spark_conf: dict[str, str] | None = None,
+    *,
+    driver: Driver | None = None,
+    executor: Executor | None = None,
 ) -> models.SparkV1beta2SparkApplication:
     """Build a SparkApplication custom resource for a function-based Spark job.
 
@@ -926,16 +964,20 @@ def get_spark_application_cr_from_func_job(
         options: List of configuration options.
         backend: Backend instance used for option validation.
         spark_conf: Spark configuration properties.
+        driver: Driver configuration.
+        executor: Executor configuration.
 
     Returns:
         SparkApplication custom resource model.
 
     Raises:
         ValueError:
-            If the provided function is invalid or the executor resource
+            If the provided function is invalid or the driver or executor resource
             configuration is invalid.
     """
     _validate_spark_conf(spark_conf)
+
+    image = driver.image if driver and driver.image else constants.DEFAULT_SPARK_IMAGE
 
     command = get_command_using_spark_func(
         func=func,
@@ -953,12 +995,13 @@ def get_spark_application_cr_from_func_job(
             spark_version=constants.DEFAULT_SPARK_VERSION,
             type="Python",
             mode="cluster",
-            image=constants.DEFAULT_SPARK_IMAGE,
+            image=image,
             main_application_file=constants.FUNC_JOB_MAIN_FILE,
-            driver=get_spark_job_driver_spec(),
+            driver=get_spark_job_driver_spec(driver),
             executor=get_spark_job_executor_spec(
                 num_executors=num_executors,
                 resources_per_executor=resources_per_executor,
+                executor=executor,
             ),
             spark_conf=spark_conf or None,
         ),
@@ -972,7 +1015,7 @@ def get_spark_application_cr_from_func_job(
     ]
 
     spark_application.spec.driver.init_containers = [
-        get_func_job_init_container(command),
+        get_func_job_init_container(command, image=image),
     ]
 
     spark_application.spec.driver.volume_mounts = [
