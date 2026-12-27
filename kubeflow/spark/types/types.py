@@ -84,8 +84,11 @@ class Driver:
         )
 
     Note:
-        The resources dict is extensible - any valid Kubernetes resource name is supported.
-        This design allows future resource types without API changes.
+        Supported keys in ``resources`` are ``"cpu"``, ``"memory"``, and at most one
+        ``"<vendor>/gpu"`` resource (for example, ``"nvidia.com/gpu"`` or
+        ``"amd.com/gpu"``). The GPU quantity must be a positive integer (``int`` or
+        integer ``str``). Unsupported keys, multiple GPU keys, or invalid GPU
+        quantities raise ``ValueError``.
     """
 
     image: str | None = None
@@ -120,8 +123,11 @@ class Executor:
         )
 
     Note:
-        The resources_per_executor dict is extensible - any valid Kubernetes resource
-        name is supported. This design allows future resource types without API changes.
+        Supported keys in ``resources_per_executor`` are ``"cpu"``, ``"memory"``, and at
+        most one ``"<vendor>/gpu"`` resource (for example, ``"nvidia.com/gpu"`` or
+        ``"amd.com/gpu"``). The GPU quantity must be a positive integer (``int`` or
+        integer ``str``). Unsupported keys, multiple GPU keys, or invalid GPU
+        quantities raise ``ValueError``.
     """
 
     num_instances: int | None = None
