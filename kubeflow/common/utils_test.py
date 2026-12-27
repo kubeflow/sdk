@@ -173,6 +173,7 @@ def _set_fake_trace_context_propagator(monkeypatch, propagator_class):
 def test_merge_trace_context_env_without_opentelemetry(monkeypatch):
     """Test env is unchanged when OpenTelemetry is unavailable."""
     monkeypatch.setitem(sys.modules, "opentelemetry", None)
+    monkeypatch.setitem(sys.modules, "opentelemetry.trace.propagation.tracecontext", None)
 
     assert utils.merge_trace_context_env({"TEST_ENV": "value"}) == {"TEST_ENV": "value"}
     assert utils.merge_trace_context_env(None) == {}
@@ -250,4 +251,5 @@ def test_merge_trace_context_env_replaces_trace_context_pair(monkeypatch):
     assert utils.merge_trace_context_env({"TEST_ENV": "value", "TRACESTATE": "vendor=old"}) == {
         "TEST_ENV": "value",
         "TRACEPARENT": "00-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-bbbbbbbbbbbbbbbb-01",
+        "TRACESTATE": "",
     }

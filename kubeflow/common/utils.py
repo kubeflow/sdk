@@ -100,11 +100,10 @@ def merge_trace_context_env(env: dict[str, str] | None) -> dict[str, str]:
         return merged_env
 
     # Replace the pair together so a stale tracestate never survives a
-    # traceparent it does not belong to.
-    merged_env.pop("TRACESTATE", None)
+    # traceparent it does not belong to. An explicit empty TRACESTATE also
+    # overrides any value inherited from a container image.
     merged_env["TRACEPARENT"] = carrier["traceparent"]
-    if carrier.get("tracestate"):
-        merged_env["TRACESTATE"] = carrier["tracestate"]
+    merged_env["TRACESTATE"] = carrier.get("tracestate", "")
     return merged_env
 
 
