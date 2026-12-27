@@ -118,7 +118,11 @@ class LocalJob(threading.Thread):
             self._status = (
                 constants.TRAINJOB_COMPLETE if self._success else (constants.TRAINJOB_FAILED)
             )
-            self._stdout += msg
+            with self._lock:
+                if self._stdout and not self._stdout.endswith("\n"):
+                    self._stdout += "\n"
+                self._stdout += msg
+                self._output_updated.set()
             logger.debug("Job output: ", self._stdout)
 
         except Exception as e:
