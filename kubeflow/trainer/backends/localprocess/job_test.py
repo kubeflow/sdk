@@ -16,20 +16,22 @@ import sys
 
 from kubeflow.trainer.backends.localprocess.job import LocalJob
 
-# A child process started by LocalJob prints two environment variables: one that
-# exists only in the parent process, and one supplied through ``env``.
-_PRINT_ENV_SCRIPT = (
-    "import os; "
-    "print(os.environ.get('KUBEFLOW_SDK_TEST_PARENT_VAR', '<missing>')); "
-    "print(os.environ.get('KUBEFLOW_SDK_TEST_CUSTOM_VAR', '<missing>'))"
-)
+# Environment variable the child process reports back, so the tests can assert
+# on the environment the subprocess actually ran with (rather than LocalJob
+# internals).
+_VAR = "KUBEFLOW_SDK_TEST_VAR"
 
 
-def _run_env_job(env: dict[str, str] | None) -> str:
+def _print_var_script(var: str) -> str:
+    """Build a Python one-liner that prints ``<var>=[<value or MISSING>]``."""
+    return f"import os; print('{var}=[' + os.environ.get('{var}', '<MISSING>') + ']')"
+
+
+def _run(command_env: dict[str, str] | None, var: str = _VAR) -> str:
     job = LocalJob(
         name="env-test",
-        command=[sys.executable, "-c", _PRINT_ENV_SCRIPT],
-        env=env,
+        command=[sys.executable, "-c", _print_var_script(var)],
+        env=command_env,
     )
     job.start()
     job.join(timeout=30)
@@ -38,21 +40,59 @@ def _run_env_job(env: dict[str, str] | None) -> str:
 
 
 def test_localjob_inherits_parent_environment(monkeypatch):
-    """User-provided env vars are layered on top of the inherited environment."""
-    monkeypatch.setenv("KUBEFLOW_SDK_TEST_PARENT_VAR", "from-parent")
+    """A parent-only variable is inherited by the subprocess."""
+    monkeypatch.setenv(_VAR, "from-parent")
 
-    out = _run_env_job({"KUBEFLOW_SDK_TEST_CUSTOM_VAR": "from-user"})
+    out = _run({"KUBEFLOW_SDK_TEST_OTHER": "from-user"})
 
-    # The parent variable is inherited (not wiped out by the user-provided env),
-    # and the user-provided variable is present too.
-    assert "from-parent" in out
-    assert "from-user" in out
+    assert f"{_VAR}=[from-parent]" in out
 
 
 def test_localjob_inherits_parent_environment_when_env_is_none(monkeypatch):
-    """With no env override, the subprocess still inherits the parent environment."""
-    monkeypatch.setenv("KUBEFLOW_SDK_TEST_PARENT_VAR", "from-parent")
+    """With no env override, the subprocess still inherits the parent env."""
+    monkeypatch.setenv(_VAR, "from-parent")
 
-    out = _run_env_job(None)
+    out = _run(None)
 
-    assert "from-parent" in out
+    assert f"{_VAR}=[from-parent]" in out
+
+
+def test_localjob_user_env_overrides_parent(monkeypatch):
+    """When the same key is set in both, the user-provided value wins."""
+    monkeypatch.setenv(_VAR, "from-parent")
+
+    out = _run({_VAR: "from-user"})
+
+    assert f"{_VAR}=[from-user]" in out
+    assert "from-parent" not in out
+
+
+def test_localjob_empty_user_value_overrides_parent(monkeypatch):
+    """An explicit empty user value overrides the parent (it does not fall back).
+
+    This pins the current contract: `env={"VAR": ""}` clears the variable for the
+    child rather than inheriting the parent's value.
+    """
+    monkeypatch.setenv(_VAR, "from-parent")
+
+    out = _run({_VAR: ""})
+
+    assert f"{_VAR}=[]" in out
+
+
+def test_localjob_reads_environment_at_start(monkeypatch):
+    """os.environ is read at start() time, so a variable set after the job is
+    constructed but before it starts is still inherited by the subprocess."""
+    job = LocalJob(
+        name="env-test",
+        command=[sys.executable, "-c", _print_var_script(_VAR)],
+        env=None,
+    )
+    # Set the variable only after the job object exists.
+    monkeypatch.setenv(_VAR, "set-after-construction")
+
+    job.start()
+    job.join(timeout=30)
+
+    assert job.success, f"job did not succeed: {job.stdout!r}"
+    assert f"{_VAR}=[set-after-construction]" in job.stdout

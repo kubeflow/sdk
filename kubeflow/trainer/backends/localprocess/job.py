@@ -55,11 +55,9 @@ class LocalJob(threading.Thread):
         self._cancel_requested = threading.Event()
         self._start_time = None
         self._end_time = None
-        # Extend the current process environment rather than replacing it, so
-        # the training subprocess keeps PATH, HOME and other inherited variables
-        # and user-provided vars are added on top (matching the Kubernetes
-        # backend, where container env is layered over the image environment).
-        self.env = {**os.environ, **(env or {})}
+        # User-provided environment variables, layered on top of the inherited
+        # process environment at start() time (see run()).
+        self.env = env or {}
         self.dependencies = dependencies or []
         self.execution_dir = execution_dir or os.getcwd()
 
@@ -80,6 +78,14 @@ class LocalJob(threading.Thread):
             # change working directory to venv before executing script
             os.chdir(self.execution_dir)
 
+            # Extend the current process environment rather than replacing it, so
+            # the training subprocess keeps PATH, HOME and other inherited
+            # variables, with user-provided vars layered on top (matching the
+            # Kubernetes backend, where container env is layered over the image
+            # environment). os.environ is read here, at launch time, so variables
+            # set between constructing the job and starting it are still inherited.
+            env = {**os.environ, **self.env}
+
             self._process = subprocess.Popen(
                 self.command,
                 stdout=subprocess.PIPE,
@@ -87,7 +93,7 @@ class LocalJob(threading.Thread):
                 text=True,
                 encoding="utf-8",
                 bufsize=1,
-                env=self.env,
+                env=env,
             )
             # set job status
             self._status = constants.TRAINJOB_RUNNING
