@@ -777,7 +777,7 @@ def update_trainjob_status(
         True if the update was accepted for sending, False if not running inside
         a Kubeflow TrainJob. Failures to send are logged, not returned.
     """
-    global _pending_status, _status_worker
+    global _pending_status, _status_worker, _exit_send_used
 
     try:
         if not os.environ.get(_ENV_SERVER_URL):
@@ -808,7 +808,12 @@ def update_trainjob_status(
         main_thread = threading.main_thread()
         if not main_thread.is_alive() and threading.get_ident() == main_thread.ident:
             # Called from an atexit handler, when Python no longer waits for new threads.
-            return _send_status(trainer_status)
+            wait = _MIN_UPDATE_INTERVAL_SECONDS - (time.monotonic() - _last_update_time)
+            if _exit_send_used and wait > 0:
+                time.sleep(wait)
+            _exit_send_used = True
+            _send_status(trainer_status)
+            return True
 
         with _status_cond:
             _pending_status = trainer_status
