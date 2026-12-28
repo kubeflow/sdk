@@ -81,8 +81,13 @@ def read_pod_logs(
 
             resp = thread.get(common_constants.DEFAULT_TIMEOUT)
 
-            for line in resp.stream():
-                yield line.decode("utf-8").rstrip("\n")
+            try:
+                for line in resp.stream():
+                    yield line.decode("utf-8").rstrip("\n")
+            finally:
+                # Discard any unread log data before returning the connection to the pool.
+                resp.close()
+                resp.release_conn()
         else:
             thread = core_api.read_namespaced_pod_log(
                 name=pod_name,
