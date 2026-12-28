@@ -88,6 +88,7 @@ def _enable_spark_debug_logging() -> None:
 
 
 _port_forwards: list[subprocess.Popen] = []
+_port_forwards_lock = threading.Lock()
 
 
 @atexit.register
@@ -579,7 +580,8 @@ class KubernetesBackend(RuntimeBackend):
                     port,
                     info.namespace,
                 )
-                _port_forwards[:] = [p for p in _port_forwards if p.poll() is None] + [proc]
+                with _port_forwards_lock:
+                    _port_forwards[:] = [p for p in _port_forwards if p.poll() is None] + [proc]
                 return (url, proc)
             proc.terminate()
             proc.wait(timeout=5)
