@@ -380,19 +380,26 @@ def _parse_runtime_yaml(data: dict[str, Any], source: str = "unknown") -> base_t
             f"metadata.labels['trainer.kubeflow.org/framework']"
         )
 
-    spec = data.get("spec")
+    spec = data.get("spec", {})
     if not isinstance(spec, dict):
-        spec = {}
-    ml_policy = spec.get("mlPolicy")
+        raise ValueError(f"Runtime {name} from {source} has invalid spec: expected a mapping")
+    ml_policy = spec.get("mlPolicy", {})
     if not isinstance(ml_policy, dict):
-        ml_policy = {}
-    raw_num_nodes = ml_policy.get("numNodes", 1)
+        raise ValueError(
+            f"Runtime {name} from {source} has invalid spec.mlPolicy: expected a mapping"
+        )
+    raw_num_nodes = ml_policy.get("numNodes")
     if raw_num_nodes is None:
+        # A missing key and an explicit null both mean "unset", so default to one node.
         num_nodes = 1
     else:
         try:
+            if isinstance(raw_num_nodes, bool):
+                raise TypeError("numNodes must not be a boolean")
+            if isinstance(raw_num_nodes, float) and not raw_num_nodes.is_integer():
+                raise ValueError("numNodes must be an integer")
             num_nodes = int(raw_num_nodes)
-        except (TypeError, ValueError) as e:
+        except (TypeError, ValueError, OverflowError) as e:
             raise ValueError(
                 f"Runtime {name} from {source} has invalid spec.mlPolicy.numNodes: {raw_num_nodes!r}"
             ) from e

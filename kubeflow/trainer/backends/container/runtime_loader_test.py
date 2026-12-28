@@ -18,6 +18,8 @@ Unit tests for runtime_loader module.
 Tests runtime loading from various sources including GitHub, HTTP, and filesystem.
 """
 
+import copy
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -642,58 +644,99 @@ def test_parse_runtime_yaml_extracts_image(test_case):
     print("test execution complete")
 
 
+def _runtime_yaml_with(path: list[Any], value: Any = None, delete: bool = False) -> Any:
+    """Return a deep copy of the valid SAMPLE_RUNTIME_YAML with one field changed.
+
+    Only the field at `path` differs from the valid document, so a failure can
+    only come from that field.
+    """
+    data = copy.deepcopy(SAMPLE_RUNTIME_YAML)
+    target: Any = data
+    for key in path[:-1]:
+        target = target[key]
+    if delete:
+        target.pop(path[-1], None)
+    else:
+        target[path[-1]] = value
+    return data
+
+
+_NODE_JOB = ["spec", "template", "spec", "replicatedJobs", 0]
+_CONTAINERS = _NODE_JOB + ["template", "spec", "template", "spec", "containers"]
+
+
 @pytest.mark.parametrize(
-    "data",
+    "data, match",
     [
-        None,
-        ["not", "a", "mapping"],
-        {"kind": "ClusterTrainingRuntime", "metadata": "not-a-dict"},
-        {"kind": "ClusterTrainingRuntime", "metadata": {"name": "rt", "labels": None}},
-        {
-            "kind": "ClusterTrainingRuntime",
-            "metadata": {"name": "rt", "labels": {"trainer.kubeflow.org/framework": "torch"}},
-            "spec": None,
-        },
-        {
-            "kind": "ClusterTrainingRuntime",
-            "metadata": {"name": "rt", "labels": {"trainer.kubeflow.org/framework": "torch"}},
-            "spec": {"mlPolicy": None},
-        },
-        {
-            "kind": "ClusterTrainingRuntime",
-            "metadata": {"name": "rt", "labels": {"trainer.kubeflow.org/framework": "torch"}},
-            "spec": {"mlPolicy": {"numNodes": None}},
-        },
-        {
-            "kind": "ClusterTrainingRuntime",
-            "metadata": {"name": "rt", "labels": {"trainer.kubeflow.org/framework": "torch"}},
-            "spec": {"template": {"spec": {"replicatedJobs": None}}},
-        },
-        {
-            "kind": "ClusterTrainingRuntime",
-            "metadata": {"name": "rt", "labels": {"trainer.kubeflow.org/framework": "torch"}},
-            "spec": {
-                "template": {
-                    "spec": {
-                        "replicatedJobs": [
-                            {
-                                "name": "node",
-                                "template": {
-                                    "spec": {
-                                        "template": {
-                                            "spec": {"containers": None}
-                                        }
-                                    }
-                                },
-                            }
-                        ]
-                    }
-                }
-            },
-        },
+        (None, "must be a ClusterTrainingRuntime CRD-shaped document"),
+        (["not", "a", "mapping"], "must be a ClusterTrainingRuntime CRD-shaped document"),
+        (
+            {"kind": "ClusterTrainingRuntime", "metadata": "not-a-dict"},
+            "must be a ClusterTrainingRuntime CRD-shaped document",
+        ),
+        (
+            _runtime_yaml_with(["metadata", "labels"], None),
+            "must set metadata.labels",
+        ),
+        (_runtime_yaml_with(["spec"], None), "has invalid spec: expected a mapping"),
+        (_runtime_yaml_with(["spec"], []), "has invalid spec: expected a mapping"),
+        (
+            _runtime_yaml_with(["spec", "mlPolicy"], None),
+            "has invalid spec.mlPolicy: expected a mapping",
+        ),
+        (
+            _runtime_yaml_with(["spec", "mlPolicy"], []),
+            "has invalid spec.mlPolicy: expected a mapping",
+        ),
+        (
+            _runtime_yaml_with(["spec", "mlPolicy", "numNodes"], "not-a-number"),
+            "has invalid spec.mlPolicy.numNodes: 'not-a-number'",
+        ),
+        (
+            _runtime_yaml_with(["spec", "mlPolicy", "numNodes"], True),
+            "has invalid spec.mlPolicy.numNodes: True",
+        ),
+        (
+            _runtime_yaml_with(["spec", "mlPolicy", "numNodes"], 1.5),
+            "has invalid spec.mlPolicy.numNodes: 1.5",
+        ),
+        (
+            _runtime_yaml_with(["spec", "mlPolicy", "numNodes"], float("inf")),
+            "has invalid spec.mlPolicy.numNodes: inf",
+        ),
+        (
+            _runtime_yaml_with(["spec"], {}, delete=True),
+            "must define replicatedJobs with a 'node' entry",
+        ),
+        (
+            _runtime_yaml_with(["spec", "template", "spec", "replicatedJobs"], None),
+            "must define replicatedJobs with a 'node' entry",
+        ),
+        (
+            _runtime_yaml_with(_CONTAINERS, None),
+            "'node' must specify at least one container",
+        ),
     ],
 )
-def test_parse_runtime_yaml_malformed_fields_raise_value_error(data):
+def test_parse_runtime_yaml_malformed_fields_raise_value_error(data: Any, match: str) -> None:
     """Malformed or null YAML sections should raise ValueError, not AttributeError/TypeError."""
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match=match):
         runtime_loader._parse_runtime_yaml(data, source="malformed.yaml")
+
+
+@pytest.mark.parametrize(
+    "data, expected_num_nodes",
+    [
+        (copy.deepcopy(SAMPLE_RUNTIME_YAML), 1),
+        (_runtime_yaml_with(["spec", "mlPolicy"], {}, delete=True), 1),
+        (_runtime_yaml_with(["spec", "mlPolicy", "numNodes"], None, delete=True), 1),
+        # An explicit null numNodes is treated as unset and defaults to one node.
+        (_runtime_yaml_with(["spec", "mlPolicy", "numNodes"], None), 1),
+        (_runtime_yaml_with(["spec", "mlPolicy", "numNodes"], 3), 3),
+        (_runtime_yaml_with(["spec", "mlPolicy", "numNodes"], "2"), 2),
+    ],
+)
+def test_parse_runtime_yaml_defaults_unset_num_nodes(data: Any, expected_num_nodes: int) -> None:
+    """Missing mlPolicy or numNodes, and an explicit null numNodes, default to one node."""
+    runtime = runtime_loader._parse_runtime_yaml(data, source="defaults.yaml")
+    assert runtime.trainer.num_nodes == expected_num_nodes
