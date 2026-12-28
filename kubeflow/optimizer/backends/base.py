@@ -17,7 +17,7 @@ from collections.abc import Callable, Iterator
 from typing import Any
 
 from kubeflow.optimizer.constants import constants
-from kubeflow.optimizer.types.algorithm_types import RandomSearch
+from kubeflow.optimizer.types.algorithm_types import BaseAlgorithm
 from kubeflow.optimizer.types.optimization_types import (
     Objective,
     OptimizationJob,
@@ -36,7 +36,7 @@ class RuntimeBackend(abc.ABC):
         search_space: dict[str, Any],
         trial_config: TrialConfig | None = None,
         objectives: list[Objective] | None = None,
-        algorithm: RandomSearch | None = None,
+        algorithm: BaseAlgorithm | None = None,
     ) -> str:
         raise NotImplementedError()
 
