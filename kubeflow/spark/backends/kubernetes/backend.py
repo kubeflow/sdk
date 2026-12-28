@@ -14,6 +14,7 @@
 
 """Kubernetes backend for Spark operations."""
 
+import atexit
 from collections.abc import Iterator
 import contextlib
 import inspect
@@ -565,6 +566,9 @@ class KubernetesBackend(RuntimeBackend):
                     port,
                     info.namespace,
                 )
+                # Child processes outlive the parent by default, which would leave the local
+                # port in use after the script ends.
+                atexit.register(proc.terminate)
                 return (url, proc)
             proc.terminate()
             proc.wait(timeout=5)

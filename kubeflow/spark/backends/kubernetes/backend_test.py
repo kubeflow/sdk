@@ -857,6 +857,7 @@ def test_get_connect_url(kubernetes_backend, test_case):
             ),
             patch("kubeflow.spark.backends.kubernetes.backend.time.sleep"),
             patch.object(kubernetes_backend, "_wait_for_connect_port", return_value=True),
+            patch("atexit.register") as mock_atexit_register,
         ):
             if test_case.expected_status == FAILED:
                 with pytest.raises(
@@ -867,6 +868,9 @@ def test_get_connect_url(kubernetes_backend, test_case):
                 print("test execution complete")
                 return
             url, proc = kubernetes_backend.get_connect_url(info)
+
+        # The port-forward must not outlive the Python process.
+        mock_atexit_register.assert_called_once_with(proc.terminate)
 
     if "url_contains" in test_case.expected_output:
         assert test_case.expected_output["url_contains"] in url
