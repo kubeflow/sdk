@@ -1658,6 +1658,50 @@ def test_train(kubernetes_backend, test_case):
     print("test execution complete")
 
 
+def test_train_injects_trace_context_env(kubernetes_backend):
+    """Test train merges active trace context into the trainer env, not annotations."""
+    runtime = kubernetes_backend.get_runtime(TORCH_RUNTIME)
+    trainer_env = {
+        "TEST_ENV": "test_value",
+        "TRACEPARENT": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
+        "TRACESTATE": "vendor=value",
+    }
+
+    with patch(
+        "kubeflow.trainer.backends.kubernetes.utils.merge_trace_context_env",
+        return_value=trainer_env,
+    ) as mock_merge:
+        train_job_name = kubernetes_backend.train(
+            runtime=runtime,
+            trainer=types.CustomTrainerContainer(
+                image="example.com/my-image",
+                env={"TEST_ENV": "test_value"},
+            ),
+            options=[Annotations({"created-by": "sdk"})],
+        )
+
+    mock_merge.assert_called_once_with({"TEST_ENV": "test_value"})
+    expected_output = get_train_job(
+        runtime_name=TORCH_RUNTIME,
+        train_job_name=train_job_name,
+        train_job_trainer=models.TrainerV1alpha1Trainer(
+            image="example.com/my-image",
+            env=[
+                models.IoK8sApiCoreV1EnvVar(name=key, value=value)
+                for key, value in trainer_env.items()
+            ],
+        ),
+        annotations={"created-by": "sdk"},
+    )
+    kubernetes_backend.custom_api.create_namespaced_custom_object.assert_called_with(
+        constants.GROUP,
+        constants.VERSION,
+        DEFAULT_NAMESPACE,
+        constants.TRAINJOB_PLURAL,
+        expected_output.to_dict(),
+    )
+
+
 @pytest.mark.parametrize(
     "test_case",
     [

@@ -23,7 +23,7 @@ from pathlib import Path
 import shlex
 
 from kubeflow.common.constants import UNKNOWN
-from kubeflow.common.utils import validate_python_function
+from kubeflow.common.utils import merge_trace_context_env, validate_python_function
 from kubeflow.trainer.constants import constants
 from kubeflow.trainer.types import types
 
@@ -83,9 +83,10 @@ def build_environment(trainer: types.CustomTrainer) -> dict[str, str]:
         trainer: CustomTrainer configuration.
 
     Returns:
-        Dictionary of environment variables.
+        Dictionary of environment variables, including the active W3C trace
+        context as TRACEPARENT/TRACESTATE when available.
     """
-    return dict(trainer.env or {})
+    return merge_trace_context_env(trainer.env)
 
 
 def build_pip_install_cmd(trainer: types.CustomTrainer) -> str:
