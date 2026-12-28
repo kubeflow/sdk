@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 @dataclass
@@ -75,9 +75,16 @@ class S3UploadParams(BaseModel):
     access_key_id: str | None = Field(default=None, repr=False)
     secret_access_key: str | None = Field(default=None, repr=False)
     region: str | None = None
-    multipart_threshold: int = 1024 * 1024
-    multipart_chunksize: int = 1024 * 1024
-    max_pool_connections: int = 10
+    multipart_threshold: int = Field(default=1024 * 1024, gt=0)
+    multipart_chunksize: int = Field(default=1024 * 1024, gt=0)
+    max_pool_connections: int = Field(default=10, gt=0)
+
+    @field_validator("bucket_name")
+    @classmethod
+    def _validate_bucket_name(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("bucket_name must not be empty")
+        return value
 
 
 class OCIUploadParams(BaseModel):

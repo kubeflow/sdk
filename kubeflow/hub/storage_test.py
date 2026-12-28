@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+from typing import Any
 from unittest.mock import Mock
 
 from pydantic import ValidationError
@@ -91,3 +92,35 @@ def test_oci_upload_params_requires_base_image_and_oci_ref():
     """Test OCIUploadParams validates required fields."""
     with pytest.raises(ValidationError):
         OCIUploadParams()  # ty: ignore[missing-argument]
+
+
+@pytest.mark.parametrize("bucket_name", ["", "   "])
+def test_s3_upload_params_rejects_empty_bucket_name(bucket_name: str) -> None:
+    """Test S3UploadParams rejects empty or whitespace-only bucket_name without leaking secrets."""
+    with pytest.raises(ValidationError, match="bucket_name must not be empty") as exc_info:
+        S3UploadParams(
+            bucket_name=bucket_name,
+            s3_prefix="prefix",
+            access_key_id="id_secret",
+            secret_access_key="key_secret",
+        )
+
+    assert "id_secret" not in str(exc_info.value)
+    assert "key_secret" not in str(exc_info.value)
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"multipart_threshold": 0},
+        {"multipart_threshold": -1024},
+        {"multipart_chunksize": 0},
+        {"multipart_chunksize": -512},
+        {"max_pool_connections": 0},
+        {"max_pool_connections": -1},
+    ],
+)
+def test_s3_upload_params_requires_positive_transfer_settings(kwargs: dict[str, Any]) -> None:
+    """Test S3UploadParams rejects non-positive transfer thresholds and connection limits."""
+    with pytest.raises(ValidationError):
+        S3UploadParams(bucket_name="bucket", s3_prefix="prefix", **kwargs)
