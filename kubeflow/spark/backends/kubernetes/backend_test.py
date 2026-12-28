@@ -107,7 +107,7 @@ def kubernetes_backend():
         ),
     ],
 )
-def test_backend_config_loading(test_case):
+def test_backend_config_loading(test_case: TestCase) -> None:
     """Test KubernetesBackend loads its client config through the common loader."""
     print("Executing test:", test_case.name)
 
@@ -132,6 +132,26 @@ def test_backend_config_loading(test_case):
     assert backend.core_api.api_client is backend.custom_api.api_client
 
     print("test execution complete")
+
+
+def test_get_connect_url_failure_mentions_kubectl_cluster(
+    monkeypatch: pytest.MonkeyPatch, kubernetes_backend: KubernetesBackend
+) -> None:
+    """Test a failed port-forward tells the user to check kubectl's cluster."""
+    monkeypatch.delenv("KUBERNETES_SERVICE_HOST", raising=False)
+    info = SparkConnectInfo(
+        name=SPARK_CONNECT_READY,
+        namespace=DEFAULT_NAMESPACE,
+        state=SparkConnectState.READY,
+        driver_pod_name="ready-0",
+    )
+    proc = Mock(returncode=1, stderr=Mock(read=Mock(return_value=b"pods not found")))
+    with (
+        patch("subprocess.Popen", return_value=proc),
+        patch("time.sleep"),
+        pytest.raises(RuntimeError, match="kubectl points to the same cluster"),
+    ):
+        kubernetes_backend.get_connect_url(info)
 
 
 # --------------------------

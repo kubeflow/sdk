@@ -562,7 +562,10 @@ class KubernetesBackend(RuntimeBackend):
             proc.terminate()
             proc.wait(timeout=5)
             logger.warning("Port %s did not become reachable in time for %s", port, key)
-        raise RuntimeError(f"Port-forward failed for all candidates in {info.namespace}")
+        raise RuntimeError(
+            f"Port-forward failed for all candidates in {info.namespace}. "
+            "Check that kubectl points to the same cluster as this client."
+        )
 
     def connect(
         self,

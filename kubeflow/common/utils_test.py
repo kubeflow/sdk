@@ -231,7 +231,7 @@ def test_validate_wait_for_job_status(test_case):
         ),
     ],
 )
-def test_load_kube_config(test_case):
+def test_load_kube_config(test_case: TestCase) -> None:
     """Test load_kube_config picks one config source per KubernetesBackendConfig."""
     print("Executing test:", test_case.name)
 
