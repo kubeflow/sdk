@@ -26,7 +26,7 @@ import pytest
 
 from kubeflow.common import constants as common_constants
 from kubeflow.common.types import KubernetesBackendConfig
-from kubeflow.spark.backends.kubernetes import constants
+from kubeflow.spark.backends.kubernetes import backend as backend_module, constants
 from kubeflow.spark.backends.kubernetes.backend import KubernetesBackend
 from kubeflow.spark.backends.kubernetes.utils import (
     validate_spark_connect_url,
@@ -845,6 +845,8 @@ def test_get_connect_url(kubernetes_backend, test_case):
     else:
         mock_popen = Mock()
         mock_popen.poll.return_value = None
+        exited_proc = Mock()
+        exited_proc.poll.return_value = 1
         with (
             patch.dict(
                 "os.environ",
@@ -857,7 +859,7 @@ def test_get_connect_url(kubernetes_backend, test_case):
             ),
             patch("kubeflow.spark.backends.kubernetes.backend.time.sleep"),
             patch.object(kubernetes_backend, "_wait_for_connect_port", return_value=True),
-            patch("atexit.register") as mock_atexit_register,
+            patch.object(backend_module, "_port_forwards", [exited_proc]),
         ):
             if test_case.expected_status == FAILED:
                 with pytest.raises(
@@ -869,8 +871,12 @@ def test_get_connect_url(kubernetes_backend, test_case):
                 return
             url, proc = kubernetes_backend.get_connect_url(info)
 
-        # The port-forward must not outlive the Python process.
-        mock_atexit_register.assert_called_once_with(proc.terminate)
+            # Exited port-forwards are dropped, so their pipes can be closed.
+            assert backend_module._port_forwards == [proc]
+            # The port-forward must not outlive the Python process.
+            backend_module._stop_port_forwards()
+            proc.terminate.assert_called_once_with()
+            proc.wait.assert_called_once()
 
     if "url_contains" in test_case.expected_output:
         assert test_case.expected_output["url_contains"] in url

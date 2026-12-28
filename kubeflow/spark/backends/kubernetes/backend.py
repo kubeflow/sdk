@@ -87,6 +87,19 @@ def _enable_spark_debug_logging() -> None:
         root.addHandler(h)
 
 
+_port_forwards: list[subprocess.Popen] = []
+
+
+@atexit.register
+def _stop_port_forwards() -> None:
+    """Stop running port-forwards, which would otherwise outlive Python and hold their port."""
+    for proc in _port_forwards:
+        proc.terminate()
+    for proc in _port_forwards:
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            proc.wait(timeout=5)
+
+
 class KubernetesBackend(RuntimeBackend):
     """Kubernetes backend for managing SparkConnect sessions and Spark batch jobs."""
 
@@ -566,9 +579,7 @@ class KubernetesBackend(RuntimeBackend):
                     port,
                     info.namespace,
                 )
-                # Child processes outlive the parent by default, which would leave the local
-                # port in use after the script ends.
-                atexit.register(proc.terminate)
+                _port_forwards[:] = [p for p in _port_forwards if p.poll() is None] + [proc]
                 return (url, proc)
             proc.terminate()
             proc.wait(timeout=5)
