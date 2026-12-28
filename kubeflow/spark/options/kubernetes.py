@@ -21,12 +21,18 @@ This follows the same callable pattern as kubeflow.trainer.options for SDK consi
 """
 
 from dataclasses import dataclass
+import re
 
 from kubeflow_spark_api import models
 
 from kubeflow.spark.backends.base import RuntimeBackend
 
 SparkResource = models.SparkV1alpha1SparkConnect | models.SparkV1beta2SparkApplication
+
+_DNS1123_SUBDOMAIN_MAX_LENGTH = 253
+_DNS1123_SUBDOMAIN_RE = re.compile(
+    r"[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*"
+)
 
 
 @dataclass
@@ -464,6 +470,11 @@ class Name:
     Args:
         name: Custom name for the session. Must be a valid Kubernetes resource name.
 
+    Raises:
+        TypeError: If ``name`` is not a string.
+        ValueError: If ``name`` is empty, exceeds 253 characters, or violates
+            DNS-1123 subdomain rules.
+
     Example::
 
         from kubeflow.spark import SparkClient
@@ -479,6 +490,26 @@ class Name:
     """
 
     name: str
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.name, str):
+            raise TypeError(f"name must be a string, got {type(self.name).__name__}")
+
+        if not self.name:
+            raise ValueError("name cannot be empty")
+
+        if len(self.name) > _DNS1123_SUBDOMAIN_MAX_LENGTH:
+            raise ValueError(
+                f"name '{self.name}' exceeds maximum length of "
+                f"{_DNS1123_SUBDOMAIN_MAX_LENGTH} characters (got {len(self.name)})"
+            )
+
+        if _DNS1123_SUBDOMAIN_RE.fullmatch(self.name) is None:
+            raise ValueError(
+                f"Invalid name '{self.name}': must follow DNS-1123 subdomain rules "
+                "(lowercase alphanumeric characters, '-' or '.', starting and ending "
+                "with an alphanumeric character)"
+            )
 
     def __call__(self, resource: SparkResource, backend: RuntimeBackend) -> None:
         """Apply custom name to the Spark resource metadata.

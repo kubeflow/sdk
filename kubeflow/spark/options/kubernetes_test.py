@@ -944,12 +944,124 @@ def test_dynamic_allocation_incompatible_backend(
                 "name": "my-custom-session",
             },
         ),
+        TestCase(
+            name="single alphanumeric character",
+            expected_status=SUCCESS,
+            config={
+                "name": "a",
+            },
+        ),
+        TestCase(
+            name="subdomain with dots and hyphens",
+            expected_status=SUCCESS,
+            config={
+                "name": "daily.etl-2026-06-18",
+            },
+        ),
+        TestCase(
+            name="max length 253 characters",
+            expected_status=SUCCESS,
+            config={
+                "name": "a" * 253,
+            },
+        ),
+        TestCase(
+            name="non-string name raises TypeError",
+            expected_status=FAILED,
+            expected_error=TypeError,
+            expected_output="name must be a string",
+            config={
+                "name": 123,
+            },
+        ),
+        TestCase(
+            name="empty name raises ValueError",
+            expected_status=FAILED,
+            expected_error=ValueError,
+            expected_output="name cannot be empty",
+            config={
+                "name": "",
+            },
+        ),
+        TestCase(
+            name="exceeds 253 characters raises ValueError",
+            expected_status=FAILED,
+            expected_error=ValueError,
+            expected_output="exceeds maximum length of 253 characters",
+            config={
+                "name": "a" * 254,
+            },
+        ),
+        TestCase(
+            name="uppercase characters raise ValueError",
+            expected_status=FAILED,
+            expected_error=ValueError,
+            expected_output="DNS-1123 subdomain rules",
+            config={
+                "name": "My-Session",
+            },
+        ),
+        TestCase(
+            name="underscore raises ValueError",
+            expected_status=FAILED,
+            expected_error=ValueError,
+            expected_output="DNS-1123 subdomain rules",
+            config={
+                "name": "my_session",
+            },
+        ),
+        TestCase(
+            name="leading hyphen raises ValueError",
+            expected_status=FAILED,
+            expected_error=ValueError,
+            expected_output="DNS-1123 subdomain rules",
+            config={
+                "name": "-my-session",
+            },
+        ),
+        TestCase(
+            name="trailing dot raises ValueError",
+            expected_status=FAILED,
+            expected_error=ValueError,
+            expected_output="DNS-1123 subdomain rules",
+            config={
+                "name": "my-session.",
+            },
+        ),
+        TestCase(
+            name="consecutive dots raise ValueError",
+            expected_status=FAILED,
+            expected_error=ValueError,
+            expected_output="DNS-1123 subdomain rules",
+            config={
+                "name": "my..session",
+            },
+        ),
+        TestCase(
+            name="trailing newline raises ValueError",
+            expected_status=FAILED,
+            expected_error=ValueError,
+            expected_output="DNS-1123 subdomain rules",
+            config={
+                "name": "my-session\n",
+            },
+        ),
     ],
 )
 def test_name_option_basic(test_case: TestCase):
-    """Test Name option creation."""
+    """Test Name option creation and DNS-1123 subdomain validation."""
 
     print("Executing test:", test_case.name)
+
+    if test_case.expected_status == FAILED:
+        with pytest.raises(
+            test_case.expected_error,
+            match=test_case.expected_output,
+        ):
+            Name(test_case.config["name"])
+
+        print("test execution complete")
+        return
 
     option = Name(test_case.config["name"])
 
