@@ -274,8 +274,5 @@ class PodmanClientAdapter(BaseContainerClientAdapter):
             # Podman wait() returns exit code directly
             return int(result)
         except Exception as e:
-            if "timeout" in str(e).lower():
-                raise TimeoutError(
-                    f"Container {container_id} did not exit within {timeout} seconds"
-                ) from e
+            self._raise_if_wait_timeout(e, container_id, timeout)
             raise
