@@ -1175,8 +1175,8 @@ def test_get_job_events(optimizer_backend, test_case):
     print("test execution complete")
 
 
-@pytest.mark.parametrize("name", ["", "   ", ".", ".."])
-def test_delete_job_rejects_invalid_names(optimizer_backend, name: str) -> None:
+@pytest.mark.parametrize("name", [None, "", "   ", ".", "..", " . ", " .. "])
+def test_delete_job_rejects_invalid_names(optimizer_backend, name: str | None) -> None:
     with pytest.raises(ValueError, match="Job name must not be"):
         optimizer_backend.delete_job(name)
 

@@ -324,9 +324,9 @@ class KubernetesBackend(RuntimeBackend):
     def delete_job(self, name: str):
         """Delete the OptimizationJob"""
 
-        if isinstance(name, str) and not name.strip():
+        if not isinstance(name, str) or not name.strip():
             raise ValueError("Job name must not be empty.")
-        if name in (".", ".."):
+        if name.strip() in (".", ".."):
             raise ValueError("Job name must not be a dot segment.")
 
         try:
