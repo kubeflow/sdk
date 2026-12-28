@@ -408,6 +408,21 @@ def test_list_jobs(local_backend, test_case):
     assert isinstance(jobs, list)
 
 
+def test_list_jobs_without_filter_keeps_runtime(local_backend, mock_train_environment):
+    """Unfiltered list_jobs() must report each job's own runtime (#793)."""
+    runtime = local_backend.get_runtime(TORCH_RUNTIME)
+    job_name = local_backend.train(
+        runtime=runtime,
+        trainer=types.CustomTrainer(func=dummy_training_function),
+    )
+
+    jobs = local_backend.list_jobs()
+
+    assert [job.name for job in jobs] == [job_name]
+    assert jobs[0].runtime is not None
+    assert jobs[0].runtime.name == TORCH_RUNTIME
+
+
 @pytest.mark.parametrize(
     "test_case",
     [
