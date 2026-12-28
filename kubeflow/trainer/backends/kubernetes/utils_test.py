@@ -14,6 +14,7 @@
 
 import inspect
 import os
+from pathlib import Path
 import subprocess
 import tempfile
 import time
@@ -591,7 +592,7 @@ def test_get_command_using_train_func(test_case: TestCase):
         assert type(e) is test_case.expected_error
 
 
-def test_get_command_using_train_func_writes_source_unchanged(tmp_path):
+def test_get_command_using_train_func_writes_source_unchanged(tmp_path: Path) -> None:
     """The exec script must write the training function to the file without shell expansion."""
     runtime = _build_runtime()
     runtime.trainer.set_command(
