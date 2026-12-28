@@ -1263,6 +1263,7 @@ def _wait_for(condition, timeout: float = 5.0) -> None:
 
 def _stop_status_worker() -> None:
     """Make the worker send what it holds and exit, as it does when the main thread ends."""
+    utils._exit_send_used = False
     worker = utils._status_worker
     if worker is None:
         return
@@ -1272,6 +1273,7 @@ def _stop_status_worker() -> None:
             utils._status_cond.notify()
         worker.join(timeout=10)
     assert not worker.is_alive()
+    utils._exit_send_used = False
 
 
 @pytest.mark.parametrize(
@@ -1537,13 +1539,10 @@ def test_update_trainjob_status(test_case: TestCase):
                 session_fn.return_value.post.return_value = mock_resp
 
             if config.get("pre_send_fails"):
-                mock_resp.status_code = 500
-                mock_resp.text = "error"
-                session_fn.return_value.post.return_value = mock_resp
+                failed = MagicMock(status_code=500, text="error")
+                session_fn.return_value.post.side_effect = [failed, mock_resp]
                 utils.update_trainjob_status(progress_percent=10)
-                _stop_status_worker()
-                mock_resp.status_code = 200
-                mock_resp.text = ""
+                _wait_for(lambda: session_fn.return_value.post.call_count == 1)
 
             result = utils.update_trainjob_status(
                 progress_percent=config.get("progress_percent"),
@@ -1551,6 +1550,10 @@ def test_update_trainjob_status(test_case: TestCase):
                 metrics=config.get("metrics"),
             )
             assert result is expected["result"]
+            if config.get("pre_send_fails"):
+                # Sent while the main thread is alive, so the throttle window applies.
+                _wait_for(lambda: session_fn.return_value.post.call_count == 2, timeout=3)
+                assert session_fn.return_value.post.call_count == 2
             _stop_status_worker()
 
             if expected.get("post_called") and not config.get("mock_exception"):
@@ -1623,6 +1626,12 @@ def test_update_trainjob_status(test_case: TestCase):
             config={"updates": [100], "main_thread_exits": True},
             expected_output={"post_count": 2, "progress": 100},
         ),
+        TestCase(
+            name="only one update skips the throttle window after the main thread exits",
+            expected_status=SUCCESS,
+            config={"updates": [80], "late_update": 90},
+            expected_output={"post_count": 2, "progress": 80},
+        ),
     ],
 )
 def test_update_trainjob_status_throttle(test_case: TestCase):
@@ -1653,7 +1662,7 @@ def test_update_trainjob_status_throttle(test_case: TestCase):
             try:
                 # The first update is sent at once and opens the throttle window.
                 utils.update_trainjob_status(progress_percent=50)
-                _wait_for(lambda: post.call_count == 1)
+                _wait_for(lambda: post.call_count == 1 and utils._last_update_time > 0.0)
 
                 for progress in config["updates"]:
                     assert utils.update_trainjob_status(progress_percent=progress) is True
@@ -1663,6 +1672,13 @@ def test_update_trainjob_status_throttle(test_case: TestCase):
                     _wait_for(lambda: post.call_count == 2)
                 elif config.get("main_thread_exits"):
                     _stop_status_worker()
+                elif config.get("late_update"):
+                    with patch.object(utils.threading, "main_thread") as main_thread:
+                        main_thread.return_value.is_alive.return_value = False
+                        _wait_for(lambda: post.call_count == 2)
+                        utils.update_trainjob_status(progress_percent=config["late_update"])
+                        time.sleep(0.2)
+                        utils._pending_status = None
                 else:
                     time.sleep(0.2)
 
@@ -1675,6 +1691,34 @@ def test_update_trainjob_status_throttle(test_case: TestCase):
     finally:
         os.unlink(token_path)
     print("test execution complete")
+
+
+def test_update_trainjob_status_from_atexit():
+    """An update made from an atexit handler is sent before the call returns."""
+    _stop_status_worker()
+    token_path = _make_token_file()
+    env = {
+        "KUBEFLOW_TRAINER_SERVER_URL": "https://trainer.example.com/status",
+        "KUBEFLOW_TRAINER_SERVER_TOKEN": token_path,
+    }
+    try:
+        with (
+            patch.dict(os.environ, env, clear=True),
+            patch.object(utils, "_cached_token", None),
+            patch.object(utils, "_get_status_session") as session_fn,
+            patch.object(utils.threading, "main_thread") as main_thread,
+            patch.object(utils.threading, "Thread") as thread_cls,
+        ):
+            session_fn.return_value.post.return_value = MagicMock(status_code=200, text="")
+            main_thread.return_value.is_alive.return_value = False
+            main_thread.return_value.ident = threading.get_ident()
+
+            assert utils.update_trainjob_status(progress_percent=100) is True
+
+            thread_cls.assert_not_called()
+            session_fn.return_value.post.assert_called_once()
+    finally:
+        os.unlink(token_path)
 
 
 @pytest.mark.skipif(not hasattr(os, "fork"), reason="requires os.fork")

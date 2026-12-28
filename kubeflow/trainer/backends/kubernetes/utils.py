@@ -702,6 +702,7 @@ _http_session: Session | None = None
 _status_cond = threading.Condition()
 _pending_status: dict | None = None
 _status_worker: threading.Thread | None = None
+_exit_send_used: bool = False
 
 _MIN_UPDATE_INTERVAL_SECONDS = 5.0
 _STATUS_POLL_SECONDS = 0.5
@@ -758,7 +759,8 @@ def update_trainjob_status(
     the controller: an update made sooner than that is held, replaced by any
     newer one, and sent when the 5 seconds are over or when the main thread
     exits, whichever comes first. The last update before a normal exit is
-    therefore always sent. It is lost if the process is killed.
+    therefore always attempted. It is lost if the process is killed or the
+    request fails.
 
     Environment variables (injected by controller when TrainJobStatus feature gate is enabled):
         - KUBEFLOW_TRAINER_SERVER_URL: HTTPS endpoint URL for status updates
@@ -803,6 +805,11 @@ def update_trainjob_status(
                 {"name": str(k), "value": str(v)} for k, v in metrics.items()
             ]
 
+        main_thread = threading.main_thread()
+        if not main_thread.is_alive() and threading.get_ident() == main_thread.ident:
+            # Called from an atexit handler, when Python no longer waits for new threads.
+            return _send_status(trainer_status)
+
         with _status_cond:
             _pending_status = trainer_status
             if _status_worker is None or not _status_worker.is_alive():
@@ -821,14 +828,17 @@ def update_trainjob_status(
 
 def _run_status_worker() -> None:
     """Send the pending update, at most one per throttle window, until the main thread exits."""
-    global _pending_status, _status_worker
+    global _pending_status, _status_worker, _exit_send_used
 
     while True:
         with _status_cond:
             exiting = not threading.main_thread().is_alive()
             wait = _MIN_UPDATE_INTERVAL_SECONDS - (time.monotonic() - _last_update_time)
-            if _pending_status is None or (wait > 0 and not exiting):
-                if exiting:
+            # One update may skip the throttle window at exit. Other threads can still report
+            # after the main thread has exited, so later ones are throttled as usual.
+            skip_wait = exiting and not _exit_send_used
+            if _pending_status is None or (wait > 0 and not skip_wait):
+                if exiting and _pending_status is None:
                     _status_worker = None
                     return
                 # Wake up on a short cadence to notice that the main thread has exited.
@@ -839,6 +849,7 @@ def _run_status_worker() -> None:
                 )
                 continue
             trainer_status, _pending_status = _pending_status, None
+            _exit_send_used = exiting
         _send_status(trainer_status)
 
 
@@ -891,7 +902,7 @@ def _send_status(trainer_status: dict) -> bool:
 
         if response.status_code == 200:
             _update_last_time()
-            _logger.debug("Status update sent: %s", trainer_status)
+            _logger.debug("Status update sent: %s%%", trainer_status.get("progressPercentage"))
             return True
         else:
             _logger.warning("Status update failed: HTTP %s", response.status_code)
