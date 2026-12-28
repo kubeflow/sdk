@@ -524,6 +524,8 @@ class KubernetesBackend(RuntimeBackend):
     def delete_job(self, name: str):
         if isinstance(name, str) and not name.strip():
             raise ValueError("Job name must not be empty.")
+        if name in (".", ".."):
+            raise ValueError("Job name must not be a dot segment.")
 
         try:
             self.custom_api.delete_namespaced_custom_object(
