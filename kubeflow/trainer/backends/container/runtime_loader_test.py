@@ -640,3 +640,60 @@ def test_parse_runtime_yaml_extracts_image(test_case):
     except Exception as e:
         assert type(e) is test_case.expected_error
     print("test execution complete")
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        None,
+        ["not", "a", "mapping"],
+        {"kind": "ClusterTrainingRuntime", "metadata": "not-a-dict"},
+        {"kind": "ClusterTrainingRuntime", "metadata": {"name": "rt", "labels": None}},
+        {
+            "kind": "ClusterTrainingRuntime",
+            "metadata": {"name": "rt", "labels": {"trainer.kubeflow.org/framework": "torch"}},
+            "spec": None,
+        },
+        {
+            "kind": "ClusterTrainingRuntime",
+            "metadata": {"name": "rt", "labels": {"trainer.kubeflow.org/framework": "torch"}},
+            "spec": {"mlPolicy": None},
+        },
+        {
+            "kind": "ClusterTrainingRuntime",
+            "metadata": {"name": "rt", "labels": {"trainer.kubeflow.org/framework": "torch"}},
+            "spec": {"mlPolicy": {"numNodes": None}},
+        },
+        {
+            "kind": "ClusterTrainingRuntime",
+            "metadata": {"name": "rt", "labels": {"trainer.kubeflow.org/framework": "torch"}},
+            "spec": {"template": {"spec": {"replicatedJobs": None}}},
+        },
+        {
+            "kind": "ClusterTrainingRuntime",
+            "metadata": {"name": "rt", "labels": {"trainer.kubeflow.org/framework": "torch"}},
+            "spec": {
+                "template": {
+                    "spec": {
+                        "replicatedJobs": [
+                            {
+                                "name": "node",
+                                "template": {
+                                    "spec": {
+                                        "template": {
+                                            "spec": {"containers": None}
+                                        }
+                                    }
+                                },
+                            }
+                        ]
+                    }
+                }
+            },
+        },
+    ],
+)
+def test_parse_runtime_yaml_malformed_fields_raise_value_error(data):
+    """Malformed or null YAML sections should raise ValueError, not AttributeError/TypeError."""
+    with pytest.raises(ValueError):
+        runtime_loader._parse_runtime_yaml(data, source="malformed.yaml")

@@ -353,53 +353,79 @@ def _parse_runtime_yaml(data: dict[str, Any], source: str = "unknown") -> base_t
     """
     # Require CRD-like schema strictly. Accept both ClusterTrainingRuntime
     # and TrainingRuntime kinds.
+    if not isinstance(data, dict):
+        raise ValueError(
+            f"Runtime YAML from {source} must be a ClusterTrainingRuntime CRD-shaped document"
+        )
+
+    metadata = data.get("metadata")
     if not (
-        data.get("kind") in {"ClusterTrainingRuntime", "TrainingRuntime"} and data.get("metadata")
+        data.get("kind") in {"ClusterTrainingRuntime", "TrainingRuntime"}
+        and isinstance(metadata, dict)
+        and metadata
     ):
         raise ValueError(
             f"Runtime YAML from {source} must be a ClusterTrainingRuntime CRD-shaped document"
         )
 
-    name = data["metadata"].get("name")
+    name = metadata.get("name")
     if not name:
         raise ValueError(f"Runtime YAML from {source} missing metadata.name")
 
-    labels = data["metadata"].get("labels", {})
-    framework = labels.get("trainer.kubeflow.org/framework")
+    labels = metadata.get("labels")
+    framework = labels.get("trainer.kubeflow.org/framework") if isinstance(labels, dict) else None
     if not framework:
         raise ValueError(
             f"Runtime {name} from {source} must set "
             f"metadata.labels['trainer.kubeflow.org/framework']"
         )
 
-    spec = data.get("spec", {})
-    ml_policy = spec.get("mlPolicy", {})
-    num_nodes = int(ml_policy.get("numNodes", 1))
+    spec = data.get("spec")
+    if not isinstance(spec, dict):
+        spec = {}
+    ml_policy = spec.get("mlPolicy")
+    if not isinstance(ml_policy, dict):
+        ml_policy = {}
+    raw_num_nodes = ml_policy.get("numNodes", 1)
+    if raw_num_nodes is None:
+        num_nodes = 1
+    else:
+        try:
+            num_nodes = int(raw_num_nodes)
+        except (TypeError, ValueError) as e:
+            raise ValueError(
+                f"Runtime {name} from {source} has invalid spec.mlPolicy.numNodes: {raw_num_nodes!r}"
+            ) from e
 
     # Validate presence of a 'node' replicated job with a container image
-    templ = spec.get("template", {}).get("spec", {})
-    replicated = templ.get("replicatedJobs", [])
-    node_jobs = [j for j in replicated if j.get("name") == "node"]
+    spec_template = spec.get("template")
+    templ = spec_template.get("spec") if isinstance(spec_template, dict) else None
+    replicated = templ.get("replicatedJobs") if isinstance(templ, dict) else None
+    if not isinstance(replicated, list):
+        replicated = []
+    node_jobs = [j for j in replicated if isinstance(j, dict) and j.get("name") == "node"]
     if not node_jobs:
         raise ValueError(
             f"Runtime {name} from {source} must define replicatedJobs with a 'node' entry"
         )
-    node_spec = node_jobs[0].get("template", {}).get("spec", {}).get("template", {}).get("spec", {})
-    containers = node_spec.get("containers", [])
-    if not containers:
+    node_spec: Any = node_jobs[0]
+    for key in ("template", "spec", "template", "spec"):
+        node_spec = node_spec.get(key) if isinstance(node_spec, dict) else None
+    containers = node_spec.get("containers") if isinstance(node_spec, dict) else None
+    if not isinstance(containers, list) or not containers:
         raise ValueError(f"Runtime {name} from {source} 'node' must specify at least one container")
 
     # Extract the container image from the container named 'node', or fallback to first container
     image = None
     for container in containers:
-        if container.get("name") == "node" and container.get("image"):
+        if isinstance(container, dict) and container.get("name") == "node" and container.get("image"):
             image = container.get("image")
             break
 
     # Fallback to first container with an image if no 'node' container found
     if not image:
         for container in containers:
-            if container.get("image"):
+            if isinstance(container, dict) and container.get("image"):
                 image = container.get("image")
                 break
 
