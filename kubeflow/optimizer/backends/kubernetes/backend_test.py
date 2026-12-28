@@ -1003,6 +1003,16 @@ def test_get_best_results(optimizer_backend, test_case):
             expected_error=ValueError,
         ),
         TestCase(
+            name="zero timeout raises ValueError",
+            expected_status=FAILED,
+            config={
+                "name": BASIC_OPTIMIZATION_JOB_NAME,
+                "timeout": 0,
+                "polling_interval": 1,
+            },
+            expected_error=ValueError,
+        ),
+        TestCase(
             name="job failed when not expected",
             expected_status=FAILED,
             config={
@@ -1067,8 +1077,19 @@ def test_wait_for_job_status(optimizer_backend, test_case):
     if test_case.config.get("_has_callback"):
         wait_kwargs["callbacks"] = [mock_callback]
 
+    clock = [0.0]
+
+    def fake_monotonic() -> float:
+        return clock[0]
+
+    def fake_sleep(seconds: float) -> None:
+        clock[0] += seconds
+
     try:
-        with patch("time.sleep", return_value=None):
+        with (
+            patch("time.monotonic", side_effect=fake_monotonic),
+            patch("time.sleep", side_effect=fake_sleep),
+        ):
             job = optimizer_backend.wait_for_job_status(**wait_kwargs)
 
         assert test_case.expected_status == SUCCESS
@@ -1086,6 +1107,68 @@ def test_wait_for_job_status(optimizer_backend, test_case):
         assert type(e) is test_case.expected_error
 
     print("test execution complete")
+
+
+def test_wait_for_job_status_monotonic_deadline(optimizer_backend):
+    """Verify wait_for_job_status honors the full timeout without round() truncation."""
+    running_job = get_optimization_job_data_type(
+        name=BASIC_OPTIMIZATION_JOB_NAME,
+        status=constants.OPTIMIZATION_JOB_RUNNING,
+    )
+    complete_job = get_optimization_job_data_type(
+        name=BASIC_OPTIMIZATION_JOB_NAME,
+        status=constants.OPTIMIZATION_JOB_COMPLETE,
+    )
+
+    # timeout=5, polling_interval=2: round(5 / 2) == 2 previously raised TimeoutError on poll 2.
+    # Succeeding on the 3rd poll (t=4s < 5s) must return the completed job.
+    clock = [0.0]
+    sleep_durations: list[float] = []
+
+    def fake_monotonic() -> float:
+        return clock[0]
+
+    def fake_sleep(seconds: float) -> None:
+        sleep_durations.append(seconds)
+        clock[0] += seconds
+
+    with (
+        patch.object(
+            optimizer_backend,
+            "get_job",
+            side_effect=[running_job, running_job, complete_job],
+        ) as mock_get_job,
+        patch("time.monotonic", side_effect=fake_monotonic),
+        patch("time.sleep", side_effect=fake_sleep),
+    ):
+        result = optimizer_backend.wait_for_job_status(
+            name=BASIC_OPTIMIZATION_JOB_NAME,
+            timeout=5,
+            polling_interval=2,
+        )
+
+    assert result.status == constants.OPTIMIZATION_JOB_COMPLETE
+    assert mock_get_job.call_count == 3
+    assert sleep_durations == [2, 2]
+
+    # When the job never finishes, the final sleep is capped at remaining time so total is 5s.
+    clock[0] = 0.0
+    sleep_durations.clear()
+
+    with (
+        patch.object(optimizer_backend, "get_job", return_value=running_job) as mock_get_job,
+        patch("time.monotonic", side_effect=fake_monotonic),
+        patch("time.sleep", side_effect=fake_sleep),
+        pytest.raises(TimeoutError),
+    ):
+        optimizer_backend.wait_for_job_status(
+            name=BASIC_OPTIMIZATION_JOB_NAME,
+            timeout=5,
+            polling_interval=2,
+        )
+
+    assert mock_get_job.call_count == 4
+    assert sleep_durations == [2, 2, 1]
 
 
 @pytest.mark.parametrize(
