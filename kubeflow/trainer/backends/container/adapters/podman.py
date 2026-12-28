@@ -153,19 +153,15 @@ class PodmanClientAdapter(BaseContainerClientAdapter):
     def run_oneoff_container(self, image: str, command: list[str]) -> str:
         """Run a short-lived Podman container and return output."""
         try:
-            container = self.client.containers.create(
-                image=image,
-                command=command,
-                detach=False,
-                remove=True,
-            )
-            container.start()
-            container.wait()
-            logs = container.logs()
-
-            if isinstance(logs, (bytes, bytearray)):
-                return logs.decode("utf-8", errors="ignore")
-            return str(logs)
+            # podman-py ignores remove=True in create(), so remove the container explicitly.
+            container = self.client.containers.create(image=image, command=command)
+            try:
+                container.start()
+                container.wait()
+                # podman-py returns an iterator of frames, not bytes.
+                return b"".join(container.logs()).decode("utf-8", errors="ignore")
+            finally:
+                container.remove(force=True)
         except Exception as e:
             raise RuntimeError(f"One-off container failed to run: {e}") from e
 
