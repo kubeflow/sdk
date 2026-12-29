@@ -66,7 +66,7 @@ class LocalProcessBackend(RuntimeBackend):
         if not local_runtime:
             raise ValueError(f"Runtime '{runtime.name}' not found.")
 
-        return local_runtime.trainer.packages
+        return local_runtime.trainer.packages.copy()
 
     def train(
         self,

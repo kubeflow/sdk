@@ -191,6 +191,23 @@ def test_get_runtime_packages(local_backend, test_case):
         assert isinstance(packages, list)
 
 
+def test_get_runtime_packages_returns_independent_list(local_backend: LocalProcessBackend) -> None:
+    """Editing retrieved packages must not change the defaults for any local backend."""
+    runtime = local_backend.get_runtime(TORCH_RUNTIME)
+    packages = local_backend.get_runtime_packages(runtime)
+    original = packages.copy()
+
+    try:
+        packages.append("test-only-package")
+        other_backend = LocalProcessBackend(LocalProcessBackendConfig())
+        other_runtime = other_backend.get_runtime(TORCH_RUNTIME)
+
+        assert other_backend.get_runtime_packages(other_runtime) == original
+        assert local_backend.get_runtime_packages(runtime) == original
+    finally:
+        packages[:] = original
+
+
 @pytest.mark.parametrize(
     "test_case",
     [
