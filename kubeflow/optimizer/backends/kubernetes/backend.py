@@ -503,7 +503,13 @@ class KubernetesBackend(RuntimeBackend):
         if optimization_job_cr.status and optimization_job_cr.status.conditions:
             for c in optimization_job_cr.status.conditions:
                 if c.type == constants.EXPERIMENT_SUCCEEDED and c.status == "True":
-                    optimization_job.status = constants.OPTIMIZATION_JOB_COMPLETE
+                    if optimization_job.trials and all(
+                        trial.trainjob.status == trainer_constants.TRAINJOB_FAILED
+                        for trial in optimization_job.trials
+                    ):
+                        optimization_job.status = constants.OPTIMIZATION_JOB_FAILED
+                    else:
+                        optimization_job.status = constants.OPTIMIZATION_JOB_COMPLETE
                 elif c.type == constants.OPTIMIZATION_JOB_FAILED and c.status == "True":
                     optimization_job.status = constants.OPTIMIZATION_JOB_FAILED
                 else:

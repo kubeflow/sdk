@@ -39,6 +39,7 @@ from kubeflow.trainer.options.kubernetes import (
     TrainerCommand,
     TrainingRuntimeSpecPatch,
 )
+from kubeflow.trainer.options.localprocess import WorkingDirectory
 
 __all__ = [
     # Common options (all backends)
@@ -59,4 +60,6 @@ __all__ = [
     "TrainerArgs",
     "TrainerCommand",
     "TrainingRuntimeSpecPatch",
+    # LocalProcess options
+    "WorkingDirectory",
 ]

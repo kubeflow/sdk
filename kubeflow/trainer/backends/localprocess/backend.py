@@ -85,6 +85,7 @@ class LocalProcessBackend(RuntimeBackend):
 
         # Process options to extract configuration
         name = None
+        working_directory = None
         if options:
             job_spec = {}
             for option in options:
@@ -92,7 +93,8 @@ class LocalProcessBackend(RuntimeBackend):
 
             metadata_section = job_spec.get("metadata", {})
             name = metadata_section.get("name")
-
+            localprocess_section = job_spec.get("localprocess", {})
+            working_directory = localprocess_section.get("working_directory")
         # Generate train job name if not provided via options
         trainjob_name = name or (
             random.choice(string.ascii_lowercase)
@@ -130,7 +132,7 @@ class LocalProcessBackend(RuntimeBackend):
         train_job = LocalJob(
             name=f"{trainjob_name}-train",
             command=training_command,
-            execution_dir=venv_dir,
+            execution_dir=working_directory or venv_dir,
             env=trainer.env,
             dependencies=[],
         )
