@@ -45,7 +45,7 @@ jobs:
               return;
             }
             const headRepo = run.head_repository;
-            if (!headRepo?.owner?.login || !run.head_branch || !run.head_sha) {
+            if (!headRepo?.owner?.login || !run.head_branch) {
               core.notice('Workflow run has incomplete PR head metadata; skipping.');
               return;
             }
@@ -54,12 +54,11 @@ jobs:
               owner: context.repo.owner,
               repo: context.repo.repo,
               state: 'open',
+              base: 'main',
               head: `${headRepo.owner.login}:${run.head_branch}`,
               per_page: 100,
             });
-            const matches = candidates.filter(pr =>
-              pr.head.sha === run.head_sha &&
-              pr.head.repo?.id === headRepo.id);
+            const matches = candidates.filter(pr => pr.head.repo?.id === headRepo.id);
             if (matches.length !== 1) {
               core.notice(`Expected one open PR for workflow head; found ${matches.length}. Skipping.`);
               return;
@@ -81,7 +80,7 @@ jobs:
       pull-requests: write
     steps:
       - name: Run PR admission gate
-        uses: kubeflow/testing/.github/actions/pr-gate@ea376c30b96f5d5f469f608b85076f6e8d2e658d
+        uses: kubeflow/testing/.github/actions/pr-gate@4cdb54398fbb75d8b862f89c6337437f6c66d5cf
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           pull-request-number: ${{ needs.resolve-pr.outputs.number }}

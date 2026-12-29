@@ -76,9 +76,14 @@ Examples:
 
 ### Opening a Pull Request
 
-PRs from contributors not listed in an `OWNERS` file must link an issue labeled `ready-for-pr`.
-Otherwise, the PR is closed automatically. Please check
-[these guidelines](https://www.kubeflow.org/docs/about/contributing/#when-creating-a-pull-request)
+PRs from contributors not listed in an `OWNERS` file must close an issue in this repository that is
+labeled `ready-for-pr`. Otherwise, the PR is closed automatically.
+
+- Before opening a PR, ask a maintainer listed in an `OWNERS` file to comment `/ready-for-pr` on the issue.
+- Link the issue in the PR description with a closing keyword, e.g. `Fixes #123`. Other mentions, e.g.
+  `Related: #123`, do not count.
+
+Please check [these guidelines](https://www.kubeflow.org/docs/about/contributing/#when-creating-a-pull-request)
 before opening a PR.
 
 ### Requesting Pull Request Reviews
