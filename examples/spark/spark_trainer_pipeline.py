@@ -16,6 +16,9 @@
 
 from kubeflow.pipelines import compiler, dsl
 
+# Choose a trusted service before compiling so a run cannot redirect the Spark pod.
+SPARK_URL = "sc://spark-connect.team-a.svc:15002"
+
 
 @dsl.component(base_image="python:3.11", packages_to_install=["kubeflow[spark]==0.6.0"])
 def summarize_trips(spark_url: str) -> list:
@@ -64,10 +67,24 @@ def train_duration_model(samples: list) -> str:
         The completed TrainJob name for log inspection and cleanup.
 
     Raises:
+        ValueError: If the samples are not 2 to 20 pairs of finite numbers.
         RuntimeError: If training fails.
         TimeoutError: If the job does not finish within ten minutes.
     """
+    from math import isfinite
+
     from kubeflow.trainer import CustomTrainer, TrainerClient
+
+    # Trainer builds the training command from func_args before fit runs.
+    if not isinstance(samples, list) or not 2 <= len(samples) <= 20:
+        raise ValueError("Expected 2 to 20 samples from Spark")
+    for pair in samples:
+        if (
+            not isinstance(pair, list)
+            or len(pair) != 2
+            or not all(type(value) in (int, float) and isfinite(value) for value in pair)
+        ):
+            raise ValueError("Expected samples to be pairs of finite numbers")
 
     def fit(samples: list) -> None:
         # Trainer runs this function in a separate pod.
@@ -90,16 +107,13 @@ def train_duration_model(samples: list) -> str:
 
 
 @dsl.pipeline(name="spark-trainer-pipeline")
-def spark_trainer_pipeline(spark_url: str) -> str:
+def spark_trainer_pipeline() -> str:
     """Train a trip duration model using Spark aggregates.
-
-    Args:
-        spark_url: Spark Connect endpoint reachable from the pipeline pod.
 
     Returns:
         The name of the completed TrainJob.
     """
-    trips = summarize_trips(spark_url=spark_url)
+    trips = summarize_trips(spark_url=SPARK_URL)
     # Each run should launch a new job even when the sample data is unchanged.
     training = train_duration_model(samples=trips.output).set_caching_options(False)
     return training.output

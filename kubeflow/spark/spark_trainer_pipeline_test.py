@@ -20,6 +20,15 @@ from unittest.mock import patch
 from examples.spark import spark_trainer_pipeline as example
 import pytest
 
+from kubeflow.test.common import FAILED, TestCase
+
+
+def test_spark_endpoint_is_fixed_at_compile_time() -> None:
+    root = example.spark_trainer_pipeline.pipeline_spec.root
+    assert "spark_url" not in root.input_definitions.parameters
+    endpoint = root.dag.tasks["summarize-trips"].inputs.parameters["spark_url"]
+    assert endpoint.runtime_value.constant.string_value == example.SPARK_URL
+
 
 def test_pipeline_wires_spark_output_to_uncached_training() -> None:
     dag = example.spark_trainer_pipeline.pipeline_spec.root.dag
@@ -54,6 +63,30 @@ def test_spark_to_trainer(capsys: pytest.CaptureFixture[str]) -> None:
         trainer = client.train.call_args.kwargs["trainer"]
         trainer.func(**trainer.func_args)
         assert "4.00 + 3.00 * km" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "test_case",
+    [
+        TestCase(name=name, expected_status=FAILED, config={"samples": samples})
+        for name, samples in [
+            ("one row", [[1, 7]]),
+            ("too many rows", [[i, 7] for i in range(1, 22)]),
+            ("short row", [[1, 7], [2]]),
+            ("extra column", [[1, 7], [2, 9, 10]]),
+            ("text", [[1, 7], [2, "9"]]),
+            ("boolean", [[True, 7], [2, 9]]),
+            ("infinity", [[1, 7], [2, float("inf")]]),
+            ("NaN", [[1, float("nan")], [2, 9]]),
+        ]
+    ],
+    ids=lambda case: case.name,
+)
+def test_invalid_samples_never_reach_trainer(test_case: TestCase) -> None:
+    with patch("kubeflow.trainer.TrainerClient") as trainer_client:
+        with pytest.raises(ValueError, match="samples"):
+            example.train_duration_model.python_func(**test_case.config)
+        trainer_client.assert_not_called()
 
 
 def test_spark_failure_closes_session() -> None:
