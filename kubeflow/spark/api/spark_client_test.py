@@ -124,10 +124,10 @@ def test_create_and_connect(test_case: TestCase):
             expected_error=ValueError,
         ),
         TestCase(
-            name="empty token connects without adding token parameter",
-            expected_status=SUCCESS,
+            name="empty token raises ValueError",
+            expected_status=FAILED,
             config={"base_url": "sc://server:15002", "token": ""},
-            expected_output="sc://server:15002",
+            expected_error=ValueError,
         ),
         TestCase(
             name="whitespace-only token raises ValueError",
