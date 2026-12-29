@@ -47,6 +47,10 @@ from kubeflow.trainer.types.types import Event, TrainJobTemplate
 logger = logging.getLogger(__name__)
 
 
+class UnsupportedTrialKindError(ValueError):
+    """The Experiment's Trials aren't TrainJobs, so the SDK can't represent it."""
+
+
 class KubernetesBackend(RuntimeBackend):
     def __init__(self, cfg: KubernetesBackendConfig):
         if cfg.namespace is None:
@@ -180,7 +184,10 @@ class KubernetesBackend(RuntimeBackend):
         return optimization_job_name
 
     def list_jobs(self) -> list[OptimizationJob]:
-        """List of the created OptimizationJobs"""
+        """List of the created OptimizationJobs.
+
+        Experiments the SDK can't represent are skipped with a warning.
+        """
         result = []
 
         try:
@@ -200,7 +207,20 @@ class KubernetesBackend(RuntimeBackend):
                 return result
 
             for optimization_job in optimization_job_list.items:
-                result.append(self.__get_optimization_job_from_cr(optimization_job))
+                # Experiments created outside the SDK (Katib UI, YAML, Katib SDK) can use
+                # algorithms, parameter types or trial templates the SDK can't represent.
+                # Skip them so they don't hide the OptimizationJobs the SDK can read.
+                try:
+                    result.append(self.__get_optimization_job_from_cr(optimization_job))
+                except ValueError as e:
+                    logger.warning(
+                        "Skipping %s %s: %s",
+                        constants.EXPERIMENT_KIND,
+                        optimization_job.metadata.name
+                        if optimization_job.metadata
+                        else "<unknown>",
+                        e,
+                    )
 
         except multiprocessing.TimeoutError as e:
             raise TimeoutError(
@@ -478,8 +498,18 @@ class KubernetesBackend(RuntimeBackend):
             and optimization_job_cr.spec.parallel_trial_count
             and optimization_job_cr.metadata.creation_timestamp
         ):
-            raise Exception(
+            raise ValueError(
                 f"{constants.OPTIMIZATION_JOB_KIND} CR is invalid: {optimization_job_cr}"
+            )
+
+        # Trials are read back as TrainJobs, so other trial templates (e.g. batch Jobs)
+        # can't be represented. Check before listing the Trials. A template stored in a
+        # ConfigMap isn't part of the CR, so its kind is checked on the Trials instead.
+        trial_template = optimization_job_cr.spec.trial_template
+        if not (trial_template and trial_template.config_map):
+            self.__check_trial_kind(
+                optimization_job_cr.metadata.name,
+                trial_template.trial_spec if trial_template else None,
             )
 
         optimization_job = OptimizationJob(
@@ -513,6 +543,16 @@ class KubernetesBackend(RuntimeBackend):
 
         return optimization_job
 
+    def __check_trial_kind(
+        self, optimization_job_name: str, trial_resource: dict[str, Any] | None
+    ) -> None:
+        trial_kind = trial_resource.get("kind") if trial_resource else None
+        if trial_kind != trainer_constants.TRAINJOB_KIND:
+            raise UnsupportedTrialKindError(
+                f"{constants.EXPERIMENT_KIND} {optimization_job_name} must use "
+                f"{trainer_constants.TRAINJOB_KIND} trials, got: {trial_kind}"
+            )
+
     def __get_trials_from_job(self, optimization_job_name: str) -> list[Trial]:
         result = []
         try:
@@ -535,6 +575,9 @@ class KubernetesBackend(RuntimeBackend):
             for t in trial_list.items:
                 if not (t.metadata and t.metadata.name and t.spec and t.spec.parameter_assignments):
                     raise ValueError(f"{constants.TRIAL_KIND} CR is invalid: {t}")
+
+                if t.spec.run_spec:
+                    self.__check_trial_kind(optimization_job_name, t.spec.run_spec)
 
                 # Trial name is equal to the TrainJob name.
                 trial = Trial(
@@ -562,6 +605,8 @@ class KubernetesBackend(RuntimeBackend):
             raise TimeoutError(
                 f"Timeout to list {constants.TRIAL_KIND}s in namespace: {self.namespace}"
             ) from e
+        except UnsupportedTrialKindError:
+            raise
         except Exception as e:
             raise RuntimeError(
                 f"Failed to list {constants.TRIAL_KIND}s in namespace: {self.namespace}"
