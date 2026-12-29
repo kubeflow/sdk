@@ -146,8 +146,19 @@ def get_namespaced_custom_object_response(*args, **kwargs):
     if args[4] == RUNTIME:
         raise RuntimeError()
     if args[3] == constants.EXPERIMENT_PLURAL:
+        if args[4] == "deleted-job":
+            raise RuntimeError("experiment not found")
         experiment = create_experiment_cr(name=args[4])
         mock_thread.get.return_value = normalize_model(experiment, models.V1beta1Experiment)
+    elif args[3] == constants.TRIAL_PLURAL:
+        if args[4] in (BASIC_TRIAL_NAME, BASIC_TRIAL_NAME_2):
+            experiment_name = BASIC_OPTIMIZATION_JOB_NAME
+        elif args[4] == "deleted-job-trial":
+            experiment_name = "deleted-job"
+        else:
+            experiment_name = "other-job"
+        trial = create_trial_cr(name=args[4], experiment_name=experiment_name)
+        mock_thread.get.return_value = normalize_model(trial, models.V1beta1Trial)
     return mock_thread
 
 
@@ -308,6 +319,7 @@ def create_experiment_cr(
 def create_trial_cr(
     name: str = BASIC_TRIAL_NAME,
     namespace: str = DEFAULT_NAMESPACE,
+    experiment_name: str = BASIC_OPTIMIZATION_JOB_NAME,
 ) -> models.V1beta1Trial:
     """Create a mock Trial CR."""
     return models.V1beta1Trial(
@@ -316,6 +328,7 @@ def create_trial_cr(
         metadata=models.IoK8sApimachineryPkgApisMetaV1ObjectMeta(
             name=name,
             namespace=namespace,
+            labels={constants.EXPERIMENT_LABEL: experiment_name},
         ),
         spec=models.V1beta1TrialSpec(
             parameterAssignments=[
@@ -708,6 +721,18 @@ def test_list_jobs(optimizer_backend, test_case):
             expected_status=SUCCESS,
             config={"name": BASIC_OPTIMIZATION_JOB_NAME, "trial_name": BASIC_TRIAL_NAME},
             expected_output=["test log content"],
+        ),
+        TestCase(
+            name="trial_name from another job raises ValueError",
+            expected_status=FAILED,
+            config={"name": BASIC_OPTIMIZATION_JOB_NAME, "trial_name": "other-job-trial"},
+            expected_error=ValueError,
+        ),
+        TestCase(
+            name="deleted job with orphaned trial raises RuntimeError",
+            expected_status=FAILED,
+            config={"name": "deleted-job", "trial_name": "deleted-job-trial"},
+            expected_error=RuntimeError,
         ),
         TestCase(
             name="follow=True passed through to read_pod_logs",
