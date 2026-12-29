@@ -230,9 +230,8 @@ def get_command_using_train_func(
     else:
         func_code = f"{func_code}\n{train_func.__name__}(**{train_func_parameters})\n"
 
-    with open(func_file, "w") as f:
+    with open(func_file, "w", encoding="utf-8") as f:
         f.write(func_code)
-    f.close()
 
     t = Template(local_exec_constants.LOCAL_EXEC_ENTRYPOINT)
     mapping = {

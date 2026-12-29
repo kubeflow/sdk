@@ -12,7 +12,9 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import builtins
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -43,6 +45,14 @@ def train_with_kwargs(lr: float, num_epochs: int) -> None:
 
 def train_with_no_args() -> None:
     print("Training with no arguments")
+
+
+def train_with_cp1252_text() -> None:
+    print("modèle prêt")
+
+
+def train_with_non_cp1252_text() -> None:
+    print("loss → 0.1 ✅")
 
 
 @pytest.mark.parametrize(
@@ -88,3 +98,47 @@ def test_get_command_using_train_func(test_case: TestCase, tmp_path: Path) -> No
     # than as a single positional dict.
     namespace: dict = {}
     exec(generated_code, namespace)
+
+
+@pytest.mark.parametrize(
+    "test_case",
+    [
+        TestCase(
+            name="cp1252 representable non-ASCII text is written as UTF-8",
+            expected_status=SUCCESS,
+            config={"train_func": train_with_cp1252_text},
+            expected_output="modèle prêt",
+        ),
+        TestCase(
+            name="non-cp1252 text is written as UTF-8",
+            expected_status=SUCCESS,
+            config={"train_func": train_with_non_cp1252_text},
+            expected_output="loss → 0.1 ✅",
+        ),
+    ],
+)
+def test_get_command_using_train_func_writes_utf8(
+    test_case: TestCase, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real_open = builtins.open
+
+    def cp1252_default_open(file: Any, mode: str = "r", *args: Any, **kwargs: Any) -> Any:
+        if "b" not in mode and "w" in mode and kwargs.get("encoding") is None:
+            kwargs["encoding"] = "cp1252"
+        return real_open(file, mode, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "open", cp1252_default_open)
+
+    utils.get_command_using_train_func(
+        runtime=_build_runtime(),
+        train_func=test_case.config["train_func"],
+        train_func_parameters=None,
+        venv_dir=str(tmp_path),
+        train_job_name="test-job",
+    )
+
+    func_file = tmp_path / "train_test-job.py"
+    generated_code = func_file.read_text(encoding="utf-8")
+
+    assert test_case.expected_output in generated_code
+    compile(generated_code, str(func_file), "exec")
