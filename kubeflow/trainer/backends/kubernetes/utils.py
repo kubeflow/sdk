@@ -55,6 +55,9 @@ def get_container_devices(
     if constants.GPU_LABEL in resources.limits:
         device = constants.GPU_LABEL.split("/")[1]
         device_count = resources.limits[constants.GPU_LABEL].actual_instance
+    elif constants.AMD_GPU_LABEL in resources.limits:
+        device = constants.AMD_GPU_LABEL.split("/")[1]
+        device_count = resources.limits[constants.AMD_GPU_LABEL].actual_instance
     elif constants.TPU_LABEL in resources.limits:
         device = constants.TPU_LABEL.split("/")[1]
         device_count = resources.limits[constants.TPU_LABEL].actual_instance

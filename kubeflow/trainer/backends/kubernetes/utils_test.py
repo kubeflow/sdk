@@ -101,6 +101,31 @@ def sample_train_func_kwargs(a: int, b: str, c: float) -> str:
             },
             expected_output=("npu", "2.0"),
         ),
+        TestCase(
+            name="AMD GPU limit returns gpu device and count",
+            expected_status=SUCCESS,
+            config={
+                "resources": models.IoK8sApiCoreV1ResourceRequirements(
+                    limits={
+                        constants.AMD_GPU_LABEL: models.IoK8sApimachineryPkgApiResourceQuantity(2),
+                    }
+                )
+            },
+            expected_output=("gpu", "2.0"),
+        ),
+        TestCase(
+            name="AMD GPU limit takes precedence over cpu",
+            expected_status=SUCCESS,
+            config={
+                "resources": models.IoK8sApiCoreV1ResourceRequirements(
+                    limits={
+                        constants.AMD_GPU_LABEL: models.IoK8sApimachineryPkgApiResourceQuantity(1),
+                        constants.CPU_LABEL: models.IoK8sApimachineryPkgApiResourceQuantity(4),
+                    }
+                )
+            },
+            expected_output=("gpu", "1.0"),
+        ),
     ],
 )
 def test_get_container_devices(test_case: TestCase):

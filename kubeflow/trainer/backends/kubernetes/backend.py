@@ -261,11 +261,13 @@ class KubernetesBackend(RuntimeBackend):
             else:
                 print("Unable to get installed packages: pip command not found")
 
-            # Print nvidia-smi if GPUs are available.
-            if shutil.which("nvidia-smi"):
-                print("Available GPUs on the single training node")
-                nvidia_smi = subprocess.run(["nvidia-smi"], capture_output=True, text=True)
-                print(nvidia_smi.stdout)
+            # Print the GPUs with the vendor tool that is available (NVIDIA or AMD).
+            for gpu_tool in ("nvidia-smi", "rocm-smi"):
+                if shutil.which(gpu_tool):
+                    print("Available GPUs on the single training node")
+                    gpu_info = subprocess.run([gpu_tool], capture_output=True, text=True)
+                    print(gpu_info.stdout)
+                    break
 
         # Create the TrainJob and wait until it completes.
         # If Runtime trainer has GPU resources use them, otherwise run TrainJob with 1 CPU.
