@@ -32,6 +32,7 @@ from kubeflow_trainer_api import models
 from kubernetes import client
 import pytest
 
+import kubeflow.common.constants as common_constants
 from kubeflow.common.types import KubernetesBackendConfig
 from kubeflow.test.common import (
     DEFAULT_NAMESPACE,
@@ -47,6 +48,7 @@ from kubeflow.trainer.constants import constants
 from kubeflow.trainer.options import (
     ActiveDeadlineSeconds,
     Annotations,
+    ContainerPatch,
     JobSetSpecPatch,
     JobSetTemplatePatch,
     JobSpecPatch,
@@ -900,21 +902,42 @@ def _run_verify_backend_with_core_api(core_api: Mock) -> tuple[list[str], int]:
                 ],
             },
         ),
+        TestCase(
+            name="uses KUBEFLOW_SYSTEM_NAMESPACE when set",
+            expected_status=SUCCESS,
+            config={
+                "core_api": _build_core_api_mock({"kubeflow_trainer_version": "1.0.0"}),
+                "env_vars": {
+                    common_constants.KUBEFLOW_SYSTEM_NAMESPACE_ENV_VAR: "custom-system-ns",
+                },
+                "expected_namespace": "custom-system-ns",
+            },
+        ),
     ],
 )
-def test_verify_backend(test_case):
+def test_verify_backend(test_case, monkeypatch):
     """Test KubernetesBackend.verify_backend across version metadata scenarios."""
 
     print("Executing test:", test_case.name)
 
+    for key, value in test_case.config.get("env_vars", {}).items():
+        monkeypatch.setenv(key, value)
+
     core_api: Mock = test_case.config["core_api"]
     expect_warning: bool = test_case.config.get("expect_warning", False)
     must_contain: list[str] = test_case.config.get("must_contain", [])
+    expected_namespace: str | None = test_case.config.get("expected_namespace")
 
     warnings, call_count = _run_verify_backend_with_core_api(core_api)
     combined = "\n".join(warnings)
 
     assert call_count >= 1
+
+    if expected_namespace:
+        core_api.read_namespaced_config_map.assert_called_with(
+            name="kubeflow-trainer-public",
+            namespace=expected_namespace,
+        )
 
     if expect_warning:
         assert warnings, "Expected warning logs but found none"
@@ -1422,6 +1445,98 @@ def test_get_runtime_packages(kubernetes_backend, test_case):
                                                     template=models.TrainerV1alpha1PodTemplatePatch(
                                                         spec=models.TrainerV1alpha1PodSpecPatch(
                                                             node_selector={"node-type": "gpu-a100"},
+                                                        ),
+                                                    ),
+                                                ),
+                                            ),
+                                        ),
+                                    ],
+                                ),
+                            ),
+                        ),
+                    ),
+                ],
+            ),
+        ),
+        TestCase(
+            name="train with scheduler_name and resource_claims in runtime patch",
+            expected_status=SUCCESS,
+            config={
+                "runtime": TORCH_RUNTIME,
+                "options": [
+                    RuntimePatch(
+                        training_runtime_spec=TrainingRuntimeSpecPatch(
+                            template=JobSetTemplatePatch(
+                                spec=JobSetSpecPatch(
+                                    replicated_jobs=[
+                                        ReplicatedJobPatch(
+                                            name="node",
+                                            template=JobTemplatePatch(
+                                                spec=JobSpecPatch(
+                                                    template=PodTemplatePatch(
+                                                        spec=PodSpecPatch(
+                                                            scheduler_name="volcano",
+                                                            resource_claims=[
+                                                                {
+                                                                    "name": "gpu",
+                                                                    "resourceClaimTemplateName": "gpu-template",
+                                                                }
+                                                            ],
+                                                            containers=[
+                                                                ContainerPatch(
+                                                                    name="node",
+                                                                    resources={
+                                                                        "claims": [{"name": "gpu"}]
+                                                                    },
+                                                                )
+                                                            ],
+                                                        ),
+                                                    ),
+                                                ),
+                                            ),
+                                        ),
+                                    ],
+                                ),
+                            ),
+                        ),
+                    ),
+                ],
+            },
+            expected_output=get_train_job(
+                runtime_name=TORCH_RUNTIME,
+                train_job_name=BASIC_TRAIN_JOB_NAME,
+                runtime_patches=[
+                    models.TrainerV1alpha1RuntimePatch(
+                        manager="trainer.kubeflow.org/kubeflow-sdk",
+                        training_runtime_spec=models.TrainerV1alpha1TrainingRuntimeSpecPatch(
+                            template=models.TrainerV1alpha1JobSetTemplatePatch(
+                                spec=models.TrainerV1alpha1JobSetSpecPatch(
+                                    replicated_jobs=[
+                                        models.TrainerV1alpha1ReplicatedJobPatch(
+                                            name="node",
+                                            template=models.TrainerV1alpha1JobTemplatePatch(
+                                                spec=models.TrainerV1alpha1JobSpecPatch(
+                                                    template=models.TrainerV1alpha1PodTemplatePatch(
+                                                        spec=models.TrainerV1alpha1PodSpecPatch(
+                                                            scheduler_name="volcano",
+                                                            resource_claims=[
+                                                                models.IoK8sApiCoreV1PodResourceClaim(
+                                                                    name="gpu",
+                                                                    resource_claim_template_name="gpu-template",
+                                                                )
+                                                            ],
+                                                            containers=[
+                                                                models.TrainerV1alpha1ContainerPatch(
+                                                                    name="node",
+                                                                    resources=models.IoK8sApiCoreV1ResourceRequirements(
+                                                                        claims=[
+                                                                            models.IoK8sApiCoreV1ResourceClaim(
+                                                                                name="gpu"
+                                                                            )
+                                                                        ]
+                                                                    ),
+                                                                )
+                                                            ],
                                                         ),
                                                     ),
                                                 ),
