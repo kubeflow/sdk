@@ -1728,13 +1728,13 @@ def test_get_job(kubernetes_backend, test_case):
         TestCase(
             name="timeout error when listing jobs",
             expected_status=FAILED,
-            config={"namespace": TIMEOUT},
+            config={"namespace": TIMEOUT, "name": BASIC_TRAIN_JOB_NAME},
             expected_error=TimeoutError,
         ),
         TestCase(
             name="runtime error when listing jobs",
             expected_status=FAILED,
-            config={"namespace": RUNTIME},
+            config={"namespace": RUNTIME, "name": BASIC_TRAIN_JOB_NAME},
             expected_error=RuntimeError,
         ),
     ],
@@ -1912,13 +1912,13 @@ def test_wait_for_job_status(kubernetes_backend, test_case):
         TestCase(
             name="timeout error when deleting job",
             expected_status=FAILED,
-            config={"namespace": TIMEOUT},
+            config={"namespace": TIMEOUT, "name": BASIC_TRAIN_JOB_NAME},
             expected_error=TimeoutError,
         ),
         TestCase(
             name="runtime error when deleting job",
             expected_status=FAILED,
-            config={"namespace": RUNTIME},
+            config={"namespace": RUNTIME, "name": BASIC_TRAIN_JOB_NAME},
             expected_error=RuntimeError,
         ),
     ],
@@ -1989,3 +1989,11 @@ def test_get_job_events(kubernetes_backend, test_case):
     except Exception as e:
         assert type(e) is test_case.expected_error
     print("test execution complete")
+
+
+@pytest.mark.parametrize("name", [None, "", "   ", ".", "..", " . ", " .. "])
+def test_delete_job_rejects_invalid_names(kubernetes_backend, name: str | None) -> None:
+    with pytest.raises(ValueError, match="Job name must not be"):
+        kubernetes_backend.delete_job(name)
+
+    kubernetes_backend.custom_api.delete_namespaced_custom_object.assert_not_called()

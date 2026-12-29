@@ -522,6 +522,11 @@ class KubernetesBackend(RuntimeBackend):
         raise TimeoutError(f"Timeout waiting for TrainJob {name} to reach status: {status} status")
 
     def delete_job(self, name: str):
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError("Job name must not be empty.")
+        if name.strip() in (".", ".."):
+            raise ValueError("Job name must not be a dot segment.")
+
         try:
             self.custom_api.delete_namespaced_custom_object(
                 constants.GROUP,
