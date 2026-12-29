@@ -11,6 +11,8 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
+from collections import OrderedDict, defaultdict
+from pathlib import Path
 import warnings
 
 import pytest
@@ -232,3 +234,159 @@ def test_get_component_namespace(test_case, monkeypatch):
             assert len(recorded_warnings) == 0
 
     assert ns == expected_ns
+
+
+@pytest.mark.parametrize(
+    "func_args, expected",
+    [
+        (None, "train()"),
+        ({}, "train(**{})"),
+        (
+            {"lr": 0.01, "epochs": 2, "name": "run", "flag": True, "none": None},
+            "train(**{'lr': 0.01, 'epochs': 2, 'name': 'run', 'flag': True, 'none': None})",
+        ),
+        (
+            {"layers": [1, 2], "shape": (3, 4), "opts": {"a": 1}, "tags": {"x"}, "raw": b"b"},
+            "train(**{'layers': [1, 2], 'shape': (3, 4), 'opts': {'a': 1}, 'tags': {'x'}, "
+            "'raw': b'b'})",
+        ),
+        # Optimizer placeholders are plain strings.
+        ({"lr": "${trialParameters.lr}"}, "train(**{'lr': '${trialParameters.lr}'})"),
+        # dict subclasses are written as plain dicts, since the script does not import them.
+        (OrderedDict(lr=0.01), "train(**{'lr': 0.01})"),
+        (defaultdict(int, {"epochs": 2}), "train(**{'epochs': 2})"),
+    ],
+)
+def test_get_func_call(func_args: dict | None, expected: str) -> None:
+    """get_func_call renders a call whose arguments read back as the same values."""
+    call = utils.get_func_call("train", func_args)
+    assert call == expected
+
+    captured = {}
+
+    def train(**kwargs: object) -> None:
+        captured.update(kwargs)
+
+    exec(call, {"train": train})
+    assert captured == (func_args or {})
+
+
+class _BadRepr:
+    def __repr__(self) -> str:
+        raise RuntimeError("no repr")
+
+
+class _Truthless:
+    def __bool__(self) -> bool:
+        raise RuntimeError("no truth value")
+
+
+class _BadEq:
+    def __repr__(self) -> str:
+        return "1"
+
+    def __eq__(self, other: object) -> _Truthless:  # type: ignore[override]
+        return _Truthless()
+
+
+def _nested(depth: int) -> list:
+    value: list = []
+    for _ in range(depth):
+        value = [value]
+    return value
+
+
+@pytest.mark.parametrize(
+    "func_args, match",
+    [
+        ({"out": Path("/tmp/out")}, r"func_args\['out'\] = .*Path"),
+        ({"lr": float("inf")}, r"func_args\['lr'\] = inf \(float\)"),
+        ({"lr": float("nan")}, r"func_args\['lr'\] = nan \(float\)"),
+        ({"layers": [1, Path("/tmp")]}, r"func_args\['layers'\]"),
+        ({"opts": {"x": object()}}, r"func_args\['opts'\]"),
+        ({1: "a"}, "func_args keys must be strings, got 1"),
+        ({"x": _BadRepr()}, r"func_args\['x'\] = <unrepresentable> \(_BadRepr\)"),
+        ({"x": _BadEq()}, r"func_args\['x'\] = 1 \(_BadEq\)"),
+        ({"x": _nested(100_000)}, r"func_args\['x'\] = <unrepresentable> \(list\)"),
+    ],
+)
+def test_get_func_call_rejects_non_literal_values(func_args: dict, match: str) -> None:
+    """Values whose repr is not a literal would raise NameError in the generated script."""
+    with pytest.raises(ValueError, match=match):
+        utils.get_func_call("train", func_args)
+
+
+class _ItemsLie(dict):
+    """A dict whose items() reports a literal while the stored value is not one."""
+
+    def items(self):  # type: ignore[override]
+        return [("lr", 1)]
+
+
+class _ChangingRepr:
+    """A value whose repr is a literal the first time and an undefined name afterwards."""
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def __repr__(self) -> str:
+        self.calls += 1
+        return "1" if self.calls == 1 else "undefined_name"
+
+    def __eq__(self, other: object) -> bool:
+        return other == 1
+
+    __hash__ = None  # type: ignore[assignment]
+
+
+class _BadReprKey:
+    def __repr__(self) -> str:
+        raise RuntimeError("no repr")
+
+
+class _BadReprStrKey(str):
+    def __repr__(self) -> str:
+        raise RuntimeError("no repr")
+
+
+def test_get_func_call_validates_what_it_renders() -> None:
+    """The rendered call uses the same snapshot and repr that passed validation."""
+    with pytest.raises(ValueError, match="cannot be passed"):
+        utils.get_func_call("train", _ItemsLie(lr=object()))
+
+    call = utils.get_func_call("train", {"lr": _ChangingRepr()})
+    assert call == "train(**{'lr': 1})"
+
+
+def test_get_func_call_error_survives_bad_key_repr() -> None:
+    """A key whose __repr__ raises still produces the ValueError."""
+    with pytest.raises(ValueError, match="keys must be strings"):
+        utils.get_func_call("train", {_BadReprKey(): 1})
+    with pytest.raises(ValueError, match="func_args\\['lr'\\]"):
+        utils.get_func_call("train", {_BadReprStrKey("lr"): object()})
+    assert utils.get_func_call("train", {_BadReprStrKey("lr"): 1}) == "train(**{'lr': 1})"
+
+
+class _CommentRepr(str):
+    def __repr__(self) -> str:
+        return "'hello' # comment"
+
+
+class _FormatsDifferently(str):
+    def __format__(self, spec: str) -> str:
+        return "1}); import os  #"
+
+
+class _FormatReprInt(int):
+    def __repr__(self) -> str:
+        return _FormatsDifferently("1")
+
+
+def test_get_func_call_renders_the_literal_read_back() -> None:
+    """The call holds the literal literal_eval read, not text a __repr__ added around it."""
+    call = utils.get_func_call("train", {"msg": _CommentRepr("hello")})
+    assert call == "train(**{'msg': 'hello'})"
+    compile(call, "<func_call>", "eval")
+
+    call = utils.get_func_call("train", {"lr": _FormatReprInt(1)})
+    assert call == "train(**{'lr': 1})"

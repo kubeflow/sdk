@@ -22,7 +22,7 @@ from string import Template
 import textwrap
 from typing import Any
 
-from kubeflow.common.utils import validate_python_function
+from kubeflow.common.utils import get_func_call, validate_python_function
 from kubeflow.trainer.backends.localprocess import constants as local_exec_constants
 from kubeflow.trainer.backends.localprocess.types import LocalRuntimeTrainer
 from kubeflow.trainer.constants import constants
@@ -225,10 +225,7 @@ def get_command_using_train_func(
     # def train(lr, epochs):
     #     print('Start Training...')
     # train(**{'lr': 0.01, 'epochs': 5})
-    if train_func_parameters is None:
-        func_code = f"{func_code}\n{train_func.__name__}()\n"
-    else:
-        func_code = f"{func_code}\n{train_func.__name__}(**{train_func_parameters})\n"
+    func_code = f"{func_code}\n{get_func_call(train_func.__name__, train_func_parameters)}\n"
 
     with open(func_file, "w") as f:
         f.write(func_code)

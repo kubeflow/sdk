@@ -23,7 +23,7 @@ from pathlib import Path
 import shlex
 
 from kubeflow.common.constants import UNKNOWN
-from kubeflow.common.utils import validate_python_function
+from kubeflow.common.utils import get_func_call, validate_python_function
 from kubeflow.trainer.constants import constants
 from kubeflow.trainer.types import types
 
@@ -68,10 +68,7 @@ def get_training_script_code(trainer: types.CustomTrainer) -> str:
     validate_python_function(trainer.func)
     code = inspect.getsource(trainer.func)
     code = textwrap.dedent(code)
-    if trainer.func_args is None:
-        code += f"\n{trainer.func.__name__}()\n"
-    else:
-        code += f"\n{trainer.func.__name__}(**{trainer.func_args})\n"
+    code += f"\n{get_func_call(trainer.func.__name__, trainer.func_args)}\n"
     return code
 
 

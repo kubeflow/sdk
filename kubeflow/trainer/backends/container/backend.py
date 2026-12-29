@@ -287,6 +287,11 @@ class ContainerBackend(RuntimeBackend):
             + uuid.uuid4().hex[: constants.JOB_NAME_UUID_LENGTH]
         )
 
+        # Generate training script code (inline, not written to disk) before any resource
+        # is created, so that invalid func_args fail without leaving anything behind.
+        training_script_code = container_utils.get_training_script_code(trainer)
+        logger.debug("Generated training script code")
+
         logger.debug(f"Starting training job: {trainjob_name}")
         # Track created resources so a failure at any setup step can clean them up.
         workdir: str | None = None
@@ -316,10 +321,6 @@ class ContainerBackend(RuntimeBackend):
                 logger.debug("Running initializers")
                 self._run_initializers(trainjob_name, initializer, workdir, network_id)
                 logger.debug("Initializers completed successfully")
-
-            # Generate training script code (inline, not written to disk)
-            training_script_code = container_utils.get_training_script_code(trainer)
-            logger.debug("Generated training script code")
 
             # Get the image from the trainer or runtime.
             image = trainer.image if trainer.image else runtime.trainer.image

@@ -30,7 +30,7 @@ from urllib.parse import urlparse
 from kubeflow_trainer_api import models
 import requests
 
-from kubeflow.common.utils import validate_python_function
+from kubeflow.common.utils import get_func_call, validate_python_function
 from kubeflow.trainer.constants import constants
 from kubeflow.trainer.types import types
 
@@ -370,11 +370,8 @@ def get_command_using_train_func(
     # def train(parameters):
     #   print('Start Training...')
     # train({'lr': 0.01})
-    if train_func_parameters is None:
-        func_call = f"{train_func.__name__}()"
-    else:
-        # Always unpack kwargs for training function calls.
-        func_call = f"{train_func.__name__}(**{train_func_parameters})"
+    # Always unpack kwargs for training function calls.
+    func_call = get_func_call(train_func.__name__, train_func_parameters)
 
     # Combine everything into the final code string.
     func_code = f"{func_code}\n{func_call}\n"

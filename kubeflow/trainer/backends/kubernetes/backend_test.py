@@ -1989,3 +1989,15 @@ def test_get_job_events(kubernetes_backend, test_case):
     except Exception as e:
         assert type(e) is test_case.expected_error
     print("test execution complete")
+
+
+def test_train_rejects_non_literal_func_args(kubernetes_backend: KubernetesBackend) -> None:
+    """Invalid func_args fail before the TrainJob is created."""
+    trainer = types.CustomTrainer(func=sample_train_func, func_args={"lr": float("nan")})
+
+    with pytest.raises(ValueError, match=r"func_args\['lr'\] = nan"):
+        kubernetes_backend.train(
+            runtime=kubernetes_backend.get_runtime(TORCH_RUNTIME), trainer=trainer
+        )
+
+    kubernetes_backend.custom_api.create_namespaced_custom_object.assert_not_called()

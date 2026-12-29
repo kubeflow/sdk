@@ -16,6 +16,7 @@ from collections.abc import Callable
 import inspect
 import os
 import textwrap
+from typing import Any
 
 from kubernetes import config
 
@@ -65,6 +66,67 @@ def validate_wait_for_job_status(polling_interval: int, timeout: int) -> None:
             "Polling interval must be strictly less than timeout. "
             f"Received polling_interval={polling_interval}, timeout={timeout}"
         )
+
+
+def get_func_call(func_name: str, func_args: dict[str, Any] | None) -> str:
+    """Get the Python source that calls a function with the given keyword arguments.
+
+    The arguments are written into the generated training script with ``repr``, so each
+    value must be a Python literal that ``ast.literal_eval`` reads back as the same value:
+    a str, bytes, int, float, complex, bool or None, or a list, tuple, dict or set of them.
+
+    Args:
+        func_name: The name of the function to call.
+        func_args: The keyword arguments for the call, or None for a call without arguments.
+
+    Returns:
+        The call, for example ``train(**{'lr': 0.01})``.
+
+    Raises:
+        ValueError: If a key is not a string, or a value cannot be written as a literal.
+    """
+    if func_args is None:
+        return f"{func_name}()"
+
+    # Validate and render one plain-dict snapshot, so a mapping cannot show one thing to the
+    # check and another to the script. The script gets the repr of the literal that
+    # literal_eval read back, not the value's own repr: that one can carry text after the
+    # literal (such as a comment) or be a str subclass that formats differently.
+    rendered: list[str] = []
+    for key, value in dict(func_args).items():
+        if not isinstance(key, str):
+            raise ValueError(f"func_args keys must be strings, got {_safe_repr(key)}.")
+        key = str.__str__(key)
+        value_repr = None
+        canonical = None
+        try:
+            value_repr = repr(value)
+            literal = ast.literal_eval(str.__str__(value_repr))
+            round_trips = bool(literal == value)
+            if round_trips:
+                canonical = repr(literal)
+        except Exception:
+            # repr, literal_eval, == or bool() of the comparison can raise for arbitrary objects.
+            round_trips = False
+        if not round_trips or canonical is None:
+            shown = value_repr if value_repr is not None else "<unrepresentable>"
+            raise ValueError(
+                f"func_args[{key!r}] = {shown} ({type(value).__name__}) cannot be passed to "
+                "the training function: values must be Python literals (str, bytes, numbers, "
+                "bool, None, or lists, tuples, dicts and sets of them). Convert it first, for "
+                "example with str() or float()."
+            )
+        rendered.append(f"{key!r}: {canonical}")
+
+    return f"{func_name}(**{{{', '.join(rendered)}}})"
+
+
+def _safe_repr(value: Any) -> str:
+    """Return repr(value), or a placeholder when its __repr__ raises."""
+    try:
+        return repr(value)
+    except Exception:
+        return "<unrepresentable>"
 
 
 def validate_python_function(func: Callable) -> None:
