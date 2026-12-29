@@ -101,6 +101,16 @@ def _stop_port_forwards() -> None:
             proc.wait(timeout=5)
 
 
+def _reset_port_forwards_lock() -> None:
+    """Replace the lock in a forked child, where a thread that held it no longer exists."""
+    global _port_forwards_lock
+    _port_forwards_lock = threading.Lock()
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_reset_port_forwards_lock)
+
+
 class KubernetesBackend(RuntimeBackend):
     """Kubernetes backend for managing SparkConnect sessions and Spark batch jobs."""
 

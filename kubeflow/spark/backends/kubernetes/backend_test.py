@@ -17,6 +17,7 @@
 from datetime import datetime
 import logging
 import multiprocessing
+import os
 from unittest.mock import MagicMock, Mock, patch
 
 from kubeflow_spark_api import models
@@ -888,6 +889,19 @@ def test_get_connect_url(kubernetes_backend, test_case):
     else:
         assert proc is mock_popen
 
+    print("test execution complete")
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="requires os.fork")
+def test_port_forwards_lock_after_fork():
+    """A forked child can connect even if the lock was held during the fork."""
+    print("Executing test: the port-forward lock is usable in a forked child")
+    with backend_module._port_forwards_lock:
+        pid = os.fork()
+        if pid == 0:
+            os._exit(0 if backend_module._port_forwards_lock.acquire(timeout=1) else 1)
+    _, status = os.waitpid(pid, 0)
+    assert status == 0
     print("test execution complete")
 
 
