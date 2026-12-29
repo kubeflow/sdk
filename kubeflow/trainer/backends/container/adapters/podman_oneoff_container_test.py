@@ -49,3 +49,26 @@ def test_run_oneoff_container_removes_container_on_failure(adapter):
         adapter.run_oneoff_container("img", ["echo"])
     container.remove.assert_called_once_with(force=True)
     print("test execution complete")
+
+
+def test_run_oneoff_container_cleanup_failure_keeps_run_error(adapter):
+    """A failed cleanup does not hide why the run failed."""
+    print("Executing test: the run error is reported when cleanup also fails")
+    container = adapter.client.containers.create.return_value
+    container.start.side_effect = Exception("start failed")
+    container.remove.side_effect = Exception("remove failed")
+
+    with pytest.raises(RuntimeError, match="start failed"):
+        adapter.run_oneoff_container("img", ["echo"])
+    print("test execution complete")
+
+
+def test_run_oneoff_container_cleanup_failure_keeps_output(adapter):
+    """A failed cleanup does not discard the output of a successful run."""
+    print("Executing test: the output is returned when cleanup fails")
+    container = adapter.client.containers.create.return_value
+    container.logs.return_value = iter([b"ok"])
+    container.remove.side_effect = Exception("remove failed")
+
+    assert adapter.run_oneoff_container("img", ["echo"]) == "ok"
+    print("test execution complete")
