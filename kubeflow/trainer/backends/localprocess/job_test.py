@@ -14,6 +14,8 @@
 
 import sys
 
+import pytest
+
 from kubeflow.trainer.backends.localprocess.job import LocalJob
 
 # Environment variable the child process reports back, so the tests can assert
@@ -39,7 +41,7 @@ def _run(command_env: dict[str, str] | None, var: str = _VAR) -> str:
     return job.stdout
 
 
-def test_localjob_inherits_parent_environment(monkeypatch):
+def test_localjob_inherits_parent_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     """The subprocess sees both parent-only and user-only variables."""
     monkeypatch.setenv(_VAR, "from-parent")
     user_env = {"KUBEFLOW_SDK_TEST_OTHER": "from-user"}
@@ -48,7 +50,9 @@ def test_localjob_inherits_parent_environment(monkeypatch):
     assert "KUBEFLOW_SDK_TEST_OTHER=[from-user]" in _run(user_env, "KUBEFLOW_SDK_TEST_OTHER")
 
 
-def test_localjob_inherits_parent_environment_when_env_is_none(monkeypatch):
+def test_localjob_inherits_parent_environment_when_env_is_none(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """With no env override, the subprocess still inherits the parent env."""
     monkeypatch.setenv(_VAR, "from-parent")
 
@@ -57,7 +61,7 @@ def test_localjob_inherits_parent_environment_when_env_is_none(monkeypatch):
     assert f"{_VAR}=[from-parent]" in out
 
 
-def test_localjob_user_env_overrides_parent(monkeypatch):
+def test_localjob_user_env_overrides_parent(monkeypatch: pytest.MonkeyPatch) -> None:
     """When the same key is set in both, the user-provided value wins."""
     monkeypatch.setenv(_VAR, "from-parent")
 
@@ -67,7 +71,7 @@ def test_localjob_user_env_overrides_parent(monkeypatch):
     assert "from-parent" not in out
 
 
-def test_localjob_empty_user_value_overrides_parent(monkeypatch):
+def test_localjob_empty_user_value_overrides_parent(monkeypatch: pytest.MonkeyPatch) -> None:
     """An explicit empty user value overrides the parent (it does not fall back).
 
     This pins the current contract: `env={"VAR": ""}` clears the variable for the
@@ -80,7 +84,7 @@ def test_localjob_empty_user_value_overrides_parent(monkeypatch):
     assert f"{_VAR}=[]" in out
 
 
-def test_localjob_reads_environment_at_start(monkeypatch):
+def test_localjob_reads_environment_at_start(monkeypatch: pytest.MonkeyPatch) -> None:
     """os.environ is read at start() time, so a variable set after the job is
     constructed but before it starts is still inherited by the subprocess."""
     job = LocalJob(
@@ -98,7 +102,7 @@ def test_localjob_reads_environment_at_start(monkeypatch):
     assert f"{_VAR}=[set-after-construction]" in job.stdout
 
 
-def test_localjob_does_not_inherit_pip_user(monkeypatch):
+def test_localjob_does_not_inherit_pip_user(monkeypatch: pytest.MonkeyPatch) -> None:
     """An inherited PIP_USER would make pip fail inside the job's venv."""
     monkeypatch.setenv("PIP_USER", "1")
 
