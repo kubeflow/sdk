@@ -684,7 +684,7 @@ def test_parse_runtime_yaml_extracts_image(test_case):
     print("test execution complete")
 
 
-def test_get_training_runtime_from_sources_loads_once_on_missing():
+def test_get_training_runtime_from_sources_loads_once_on_missing() -> None:
     """Test that get_training_runtime_from_sources does not re-fetch on missing runtime."""
     existing_runtime = base_types.Runtime(
         name=constants.DEFAULT_TRAINING_RUNTIME,
