@@ -1093,6 +1093,35 @@ def test_dependencies_apply_to_crd(
     print("test execution complete")
 
 
+def test_dependencies_preserve_existing_fields(
+    mock_k8s_backend: MagicMock,
+    spark_connect_model: models.SparkV1alpha1SparkConnect,
+    spark_application_model: models.SparkV1beta2SparkApplication,
+) -> None:
+    for resource in (spark_connect_model, spark_application_model):
+        Dependencies(
+            jars=["local:///first.jar"],
+            repositories=["https://maven.example.com/releases"],
+        )(resource, mock_k8s_backend)
+        Dependencies(packages=["org.example:library:1.0"])(resource, mock_k8s_backend)
+
+        assert resource.spec.deps.jars == ["local:///first.jar"]
+        assert resource.spec.deps.repositories == ["https://maven.example.com/releases"]
+        assert resource.spec.deps.packages == ["org.example:library:1.0"]
+
+        Dependencies()(resource, mock_k8s_backend)
+        assert resource.spec.deps.packages == ["org.example:library:1.0"]
+
+        Dependencies(jars=[])(resource, mock_k8s_backend)
+        assert resource.spec.deps.jars == []
+        assert resource.spec.deps.packages == ["org.example:library:1.0"]
+
+        replacement = ["org.example:replacement:2.0"]
+        Dependencies(packages=replacement)(resource, mock_k8s_backend)
+        replacement.append("org.example:other:1.0")
+        assert resource.spec.deps.packages == ["org.example:replacement:2.0"]
+
+
 @pytest.mark.parametrize(
     "test_case",
     [
