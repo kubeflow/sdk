@@ -91,3 +91,15 @@ def test_oci_upload_params_requires_base_image_and_oci_ref():
     """Test OCIUploadParams validates required fields."""
     with pytest.raises(ValidationError):
         OCIUploadParams()  # ty: ignore[missing-argument]
+
+
+@pytest.mark.parametrize("field", ["base_image", "oci_ref"])
+@pytest.mark.parametrize("value", ["", "  ", "\t"])
+def test_oci_upload_params_rejects_blank_references(field: str, value: str) -> None:
+    params = {"base_image": "python:3.11", "oci_ref": "registry.example.com/model:v1"}
+    params[field] = value
+
+    with pytest.raises(ValidationError) as exc_info:
+        OCIUploadParams(**params)
+
+    assert exc_info.value.errors()[0]["loc"] == (field,)

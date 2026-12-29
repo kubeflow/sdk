@@ -83,5 +83,5 @@ class S3UploadParams(BaseModel):
 class OCIUploadParams(BaseModel):
     """Parameters for uploading a model artifact to an OCI registry."""
 
-    base_image: str  # e.g. "python:3.11"
-    oci_ref: str  # e.g. "ghcr.io/my-org/models/fraud-detector:v1"
+    base_image: str = Field(pattern=r"\S")  # e.g. "python:3.11"
+    oci_ref: str = Field(pattern=r"\S")  # e.g. "ghcr.io/my-org/models/fraud-detector:v1"
