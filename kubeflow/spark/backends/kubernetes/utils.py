@@ -426,6 +426,12 @@ def validate_spark_connect_url(url: str) -> bool:
         raise ValueError("Host is required in Spark Connect URL")
     if not parsed.port:
         raise ValueError("Port is required in Spark Connect URL")
+    path_prefix, _, _ = parsed.path.partition(";")
+    if path_prefix not in ("", "/"):
+        raise ValueError(
+            f"Spark Connect URL path prefix '{path_prefix}' is not supported by PySpark. "
+            "Expected an empty path or '/' before ';' parameters."
+        )
     return True
 
 
@@ -443,15 +449,24 @@ def add_spark_connect_token(url: str, token: str) -> str:
         The URL with the token parameter, e.g. "sc://host:15002/;token=<token>".
 
     Raises:
-        ValueError: If the URL already has a token parameter.
+        ValueError: If the token is empty/whitespace or the URL already has a token parameter.
     """
+    if not token or not token.strip():
+        raise ValueError("token must be a non-empty string")
+
     parsed = urlparse(url)
-    params = [param for param in parsed.path.lstrip("/").split(";") if param]
+    path_prefix, _, param_str = parsed.path.partition(";")
+    params = [param for param in param_str.split(";") if param]
     if any(param.partition("=")[0] == "token" for param in params):
         raise ValueError("base_url already has a token parameter")
 
+    if not path_prefix:
+        path_prefix = "/"
+    elif not path_prefix.endswith("/"):
+        path_prefix = f"{path_prefix}/"
+
     params.append(f"token={quote(token, safe='')}")
-    return urlunparse(parsed._replace(path="/;" + ";".join(params)))
+    return urlunparse(parsed._replace(path=f"{path_prefix};" + ";".join(params)))
 
 
 def build_service_url(info: SparkConnectInfo) -> str:
