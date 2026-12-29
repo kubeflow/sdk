@@ -176,8 +176,12 @@ def get_dependencies_command(
         trainer_packages=trainer_packages,
     )
 
-    options = [f"--index-url {pip_index_urls[0]}"]
-    options.extend(f"--extra-index-url {extra_index_url}" for extra_index_url in pip_index_urls[1:])
+    options = []
+    if pip_index_urls:
+        options.append(f"--index-url {pip_index_urls[0]}")
+        options.extend(
+            f"--extra-index-url {extra_index_url}" for extra_index_url in pip_index_urls[1:]
+        )
 
     """
            PIP_DISABLE_PIP_VERSION_CHECK=1 pip install $QUIET $AS_USER \
@@ -230,9 +234,8 @@ def get_command_using_train_func(
     else:
         func_code = f"{func_code}\n{train_func.__name__}(**{train_func_parameters})\n"
 
-    with open(func_file, "w") as f:
+    with open(func_file, "w", encoding="utf-8") as f:
         f.write(func_code)
-    f.close()
 
     t = Template(local_exec_constants.LOCAL_EXEC_ENTRYPOINT)
     mapping = {
@@ -278,7 +281,7 @@ def get_local_train_job_script(
     if isinstance(runtime.trainer, LocalRuntimeTrainer):
         runtime_trainer: LocalRuntimeTrainer = runtime.trainer
     else:
-        raise ValueError("Invalid Runtime Trainer type: {type(runtime.trainer)}")
+        raise ValueError(f"Invalid Runtime Trainer type: {type(runtime.trainer)}")
     dependency_script = "\n"
     if trainer.packages_to_install:
         dependency_script = get_dependencies_command(
