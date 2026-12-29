@@ -90,7 +90,7 @@ def test_init_import_error(test_case, monkeypatch):
     "test_case",
     [
         TestCase(
-            name="http URL infers port=8080 and is_secure=False",
+            name="http URL leaves port and is_secure to model-registry",
             expected_status=SUCCESS,
             config={
                 "base_url": "http://localhost",
@@ -98,15 +98,15 @@ def test_init_import_error(test_case, monkeypatch):
             },
             expected_output={
                 "server_address": "http://localhost",
-                "port": 8080,
+                "port": None,
                 "author": "test",
-                "is_secure": False,
+                "is_secure": None,
                 "user_token": None,
                 "custom_ca": None,
             },
         ),
         TestCase(
-            name="https URL infers port=443 and is_secure=True",
+            name="https URL leaves port and is_secure to model-registry",
             expected_status=SUCCESS,
             config={
                 "base_url": "https://registry.example.com",
@@ -114,15 +114,15 @@ def test_init_import_error(test_case, monkeypatch):
             },
             expected_output={
                 "server_address": "https://registry.example.com",
-                "port": 443,
+                "port": None,
                 "author": "test",
-                "is_secure": True,
+                "is_secure": None,
                 "user_token": None,
                 "custom_ca": None,
             },
         ),
         TestCase(
-            name="explicit port overrides inference",
+            name="explicit port is passed through",
             expected_status=SUCCESS,
             config={
                 "base_url": "http://localhost",
@@ -133,39 +133,24 @@ def test_init_import_error(test_case, monkeypatch):
                 "server_address": "http://localhost",
                 "port": 9080,
                 "author": "test-author",
-                "is_secure": False,
+                "is_secure": None,
                 "user_token": None,
                 "custom_ca": None,
             },
         ),
         TestCase(
-            name="https URL with explicit port parses port",
+            name="explicit is_secure is passed through",
             expected_status=SUCCESS,
             config={
-                "base_url": "https://example.org:456",
+                "base_url": "http://localhost",
+                "is_secure": True,
                 "author": "test",
             },
             expected_output={
-                "server_address": "https://example.org:456",
-                "port": 443,
+                "server_address": "http://localhost",
+                "port": None,
                 "author": "test",
                 "is_secure": True,
-                "user_token": None,
-                "custom_ca": None,
-            },
-        ),
-        TestCase(
-            name="http URL with explicit port parses port",
-            expected_status=SUCCESS,
-            config={
-                "base_url": "http://example.org:456",
-                "author": "test",
-            },
-            expected_output={
-                "server_address": "http://example.org:456",
-                "port": 8080,
-                "author": "test",
-                "is_secure": False,
                 "user_token": None,
                 "custom_ca": None,
             },
@@ -173,7 +158,7 @@ def test_init_import_error(test_case, monkeypatch):
     ],
 )
 def test_init(test_case, monkeypatch):
-    """Test ModelRegistryClient initialization with different URL schemes."""
+    """Test that ModelRegistryClient passes its connection arguments to ModelRegistry."""
 
     from kubeflow.hub.api.model_registry_client import ModelRegistryClient
 
@@ -194,6 +179,59 @@ def test_init(test_case, monkeypatch):
     except Exception as e:
         assert test_case.expected_status == FAILED
         assert type(e) is test_case.expected_error
+
+
+@pytest.mark.parametrize(
+    "test_case",
+    [
+        TestCase(
+            name="http URL connects insecurely on port 8080",
+            expected_status=SUCCESS,
+            config={"base_url": "http://localhost"},
+            expected_output=("insecure_connection", 8080),
+        ),
+        TestCase(
+            name="upper-case http scheme connects insecurely",
+            expected_status=SUCCESS,
+            config={"base_url": "HTTP://localhost:9090"},
+            expected_output=("insecure_connection", 9090),
+        ),
+        TestCase(
+            name="port in an https URL is used",
+            expected_status=SUCCESS,
+            config={"base_url": "https://example.org:456", "user_token": "token"},
+            expected_output=("secure_connection", 456),
+        ),
+        TestCase(
+            name="URL without a scheme connects securely on port 443",
+            expected_status=SUCCESS,
+            config={"base_url": "registry.example.com", "user_token": "token"},
+            expected_output=("secure_connection", 443),
+        ),
+        TestCase(
+            name="explicit port and is_secure win over the URL",
+            expected_status=SUCCESS,
+            config={"base_url": "https://registry.example.com", "port": 9080, "is_secure": False},
+            expected_output=("insecure_connection", 9080),
+        ),
+    ],
+)
+def test_init_connection(test_case: TestCase, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Test the connection model-registry opens for the arguments ModelRegistryClient passes."""
+    import model_registry._client as mr_client
+
+    from kubeflow.hub.api.model_registry_client import ModelRegistryClient
+
+    api_client = MagicMock()
+    monkeypatch.setattr(mr_client, "ModelRegistryAPIClient", api_client)
+    monkeypatch.setattr(mr_client.ModelRegistry, "get_registered_models", MagicMock())
+
+    ModelRegistryClient(author="test", **test_case.config)
+
+    assert test_case.expected_output is not None
+    connect, port = test_case.expected_output
+    getattr(api_client, connect).assert_called_once()
+    assert getattr(api_client, connect).call_args.args[:2] == (test_case.config["base_url"], port)
 
 
 @pytest.mark.parametrize(
