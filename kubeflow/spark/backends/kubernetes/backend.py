@@ -101,15 +101,37 @@ class KubernetesBackend(RuntimeBackend):
         """
         self.namespace = backend_config.namespace or "default"
 
+        # kubectl doesn't see the config loaded below, so port-forward needs the same
+        # selection to reach the cluster where the session was created.
+        self._kubectl_context_args: list[str] = []
+        self._kubectl_kubeconfig: str | None = None
+
         if backend_config.config_file:
             config.load_kube_config(config_file=backend_config.config_file)
+            # config_file can list several files. kubectl merges them only from KUBECONFIG,
+            # not from --kubeconfig. Absolute paths stay valid if the working directory changes.
+            self._kubectl_kubeconfig = os.pathsep.join(
+                os.path.join(os.getcwd(), os.path.expanduser(path))
+                for path in backend_config.config_file.split(os.pathsep)
+                if path
+            )
+            # When several files set current-context, the Python client uses the last one and
+            # kubectl the first, so name the context explicitly.
+            _, active_context = config.list_kube_config_contexts(
+                config_file=backend_config.config_file
+            )
+            self._kubectl_context_args = ["--context", active_context["name"]]
         elif backend_config.context:
             config.load_kube_config(context=backend_config.context)
+            self._kubectl_context_args = ["--context", backend_config.context]
         else:
             try:
                 config.load_incluster_config()
             except config.ConfigException:
                 config.load_kube_config()
+                # The current context can change before the port-forward starts.
+                _, active_context = config.list_kube_config_contexts()
+                self._kubectl_context_args = ["--context", active_context["name"]]
 
         self.custom_api = client.CustomObjectsApi()
         self.core_api = client.CoreV1Api()
@@ -524,16 +546,21 @@ class KubernetesBackend(RuntimeBackend):
                 f"{port}:{constants.SPARK_CONNECT_PORT}",
                 "-n",
                 info.namespace,
+                *self._kubectl_context_args,
             ]
             logger.info(
                 "Port-forward command: %s (connect_url=%s)",
                 " ".join(cmd),
                 url,
             )
+            env = None
+            if self._kubectl_kubeconfig:
+                env = {**os.environ, "KUBECONFIG": self._kubectl_kubeconfig}
             proc = subprocess.Popen(
                 cmd,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.PIPE,
+                env=env,
             )
             time.sleep(3.0)  # Allow port-forward to fully establish
             if proc.poll() is not None:

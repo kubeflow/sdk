@@ -17,6 +17,7 @@
 from datetime import datetime
 import logging
 import multiprocessing
+import os
 from unittest.mock import MagicMock, Mock, patch
 
 from kubeflow_spark_api import models
@@ -63,6 +64,10 @@ def kubernetes_backend():
     """Provide KubernetesBackend with mocked K8s APIs."""
     with (
         patch("kubernetes.config.load_kube_config", return_value=None),
+        patch(
+            "kubernetes.config.list_kube_config_contexts",
+            return_value=([], {"name": "active"}),
+        ),
         patch(
             "kubernetes.client.CustomObjectsApi",
             return_value=Mock(
@@ -423,6 +428,10 @@ def _run_verify_backend_with_core_api(core_api: Mock) -> tuple[list[str], int]:
     try:
         with (
             patch("kubernetes.config.load_kube_config", return_value=None),
+            patch(
+                "kubernetes.config.list_kube_config_contexts",
+                return_value=([], {"name": "active"}),
+            ),
             patch("kubernetes.config.load_incluster_config", return_value=None),
             patch("kubernetes.client.CustomObjectsApi", return_value=Mock()),
             patch("kubernetes.client.CoreV1Api", return_value=core_api),
@@ -878,6 +887,114 @@ def test_get_connect_url(kubernetes_backend, test_case):
     else:
         assert proc is mock_popen
 
+    print("test execution complete")
+
+
+@pytest.mark.parametrize(
+    "test_case",
+    [
+        TestCase(
+            name="default config pins the context that is current at creation",
+            expected_status=SUCCESS,
+            config={},
+            expected_output={"args": ["--context", "active"], "kubeconfig": None},
+        ),
+        TestCase(
+            name="context is passed to kubectl",
+            expected_status=SUCCESS,
+            config={"context": "staging"},
+            expected_output={"args": ["--context", "staging"], "kubeconfig": None},
+        ),
+        TestCase(
+            name="config_file is passed to kubectl",
+            expected_status=SUCCESS,
+            config={"config_file": "/configs/staging.yaml"},
+            expected_output={
+                "args": ["--context", "active"],
+                "kubeconfig": ["/configs/staging.yaml"],
+            },
+        ),
+        TestCase(
+            name="every file in a config_file list is expanded",
+            expected_status=SUCCESS,
+            config={"config_file": os.pathsep.join(["/configs/base.yaml", "~/staging.yaml"])},
+            expected_output={
+                "args": ["--context", "active"],
+                "kubeconfig": ["/configs/base.yaml", "/home/user/staging.yaml"],
+            },
+        ),
+        TestCase(
+            name="relative config_file is resolved when the backend is created",
+            expected_status=SUCCESS,
+            config={"config_file": "link/../staging.yaml"},
+            expected_output={
+                "args": ["--context", "active"],
+                "kubeconfig": ["{start_dir}/link/../staging.yaml"],
+            },
+        ),
+    ],
+)
+def test_get_connect_url_uses_backend_kube_config(test_case, tmp_path, monkeypatch):
+    """Test that port-forward targets the cluster selected in the backend config."""
+    print("Executing test:", test_case.name)
+    info = SparkConnectInfo(
+        name="test-session",
+        namespace="default",
+        state=SparkConnectState.READY,
+        service_name="test-session-server",
+    )
+
+    with (
+        patch.dict(
+            "os.environ",
+            {
+                "HOME": "/home/user",
+                "KUBERNETES_SERVICE_HOST": "",
+                "SPARK_CONNECT_LOCAL_PORT": "15002",
+            },
+        ),
+        patch("kubernetes.config.load_kube_config", return_value=None),
+        patch(
+            "kubernetes.config.list_kube_config_contexts",
+            return_value=([], {"name": "active"}),
+        ),
+        patch("kubernetes.client.CustomObjectsApi"),
+        patch("kubernetes.client.CoreV1Api"),
+        patch(
+            "kubeflow.spark.backends.kubernetes.backend.subprocess.Popen",
+            return_value=Mock(poll=Mock(return_value=None)),
+        ) as mock_popen,
+        patch("kubeflow.spark.backends.kubernetes.backend.time.sleep"),
+        patch.object(KubernetesBackend, "_wait_for_connect_port", return_value=True),
+    ):
+        monkeypatch.chdir(tmp_path)
+        start_dir = os.getcwd()
+        backend = KubernetesBackend(KubernetesBackendConfig(**test_case.config))
+
+        # The port-forward starts later, when the working directory and PATH may differ.
+        monkeypatch.chdir("/")
+        monkeypatch.setenv("PATH", "/new/bin")
+        backend.get_connect_url(info)
+
+    assert mock_popen.call_args.args[0] == [
+        "kubectl",
+        "port-forward",
+        "svc/test-session-server",
+        "15002:15002",
+        "-n",
+        "default",
+        *test_case.expected_output["args"],
+    ]
+
+    env = mock_popen.call_args.kwargs.get("env")
+    if test_case.expected_output["kubeconfig"] is None:
+        assert env is None
+    else:
+        paths = [
+            path.format(start_dir=start_dir) for path in test_case.expected_output["kubeconfig"]
+        ]
+        assert env["KUBECONFIG"] == os.pathsep.join(paths)
+        assert env["PATH"] == "/new/bin"
     print("test execution complete")
 
 
