@@ -17,6 +17,7 @@
 from datetime import datetime
 import logging
 import multiprocessing
+import sys
 from unittest.mock import MagicMock, Mock, patch
 
 from kubeflow_spark_api import models
@@ -1315,6 +1316,18 @@ def test_validate_func_job_rejects_circular_args(kubernetes_backend: KubernetesB
     values = []
     values.append({"parent": values})
     job = FuncJob(func=sample_func_with_args, func_args={"name": "spark", "count": values})
+
+    with pytest.raises(ValueError, match="func_args"):
+        kubernetes_backend._validate_func_job(job)
+
+
+def test_validate_func_job_rejects_deep_cycle(kubernetes_backend: KubernetesBackend) -> None:
+    root: list = []
+    nested = root
+    for _ in range(sys.getrecursionlimit()):
+        nested = [nested]
+    root.append(nested)
+    job = FuncJob(func=sample_func_with_args, func_args={"name": "spark", "count": root})
 
     with pytest.raises(ValueError, match="func_args"):
         kubernetes_backend._validate_func_job(job)

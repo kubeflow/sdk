@@ -897,35 +897,34 @@ class KubernetesBackend(RuntimeBackend):
             if not all(isinstance(arg, str) for arg in job.args):
                 raise ValueError("All `job.args` must be strings.")
 
-    def _is_supported_func_arg(
-        self,
-        value: Any,
-        *,
-        ancestors: frozenset[int] = frozenset(),
-    ) -> bool:
+    def _is_supported_func_arg(self, value: Any) -> bool:
         """Return whether a FuncJob argument value is supported."""
+        # Keep only the current path active so siblings can share containers.
+        active: set[int] = set()
+        stack: list[tuple[int | None, Iterator[Any]]] = [(None, iter((value,)))]
+        while stack:
+            parent, children = stack[-1]
+            try:
+                item = next(children)
+            except StopIteration:
+                stack.pop()
+                if parent is not None:
+                    active.remove(parent)
+                continue
 
-        if value is None:
-            return True
+            if item is None or isinstance(item, (str, int, bool)):
+                continue
+            if isinstance(item, float) and math.isfinite(item):
+                continue
+            if not isinstance(item, (list, tuple, dict)) or id(item) in active:
+                return False
+            if isinstance(item, dict) and not all(isinstance(k, str) for k in item):
+                return False
 
-        if isinstance(value, (str, int, bool)):
-            return True
+            active.add(id(item))
+            stack.append((id(item), iter(item.values() if isinstance(item, dict) else item)))
 
-        if isinstance(value, float):
-            return math.isfinite(value)
-
-        # Track only the current path so sibling arguments can share containers.
-        if not isinstance(value, (list, tuple, dict)) or id(value) in ancestors:
-            return False
-
-        ancestors = ancestors | {id(value)}
-        if isinstance(value, dict):
-            return all(
-                isinstance(k, str) and self._is_supported_func_arg(v, ancestors=ancestors)
-                for k, v in value.items()
-            )
-
-        return all(self._is_supported_func_arg(v, ancestors=ancestors) for v in value)
+        return True
 
     def _validate_func_job(
         self,
