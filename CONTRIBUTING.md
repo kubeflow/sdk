@@ -74,6 +74,13 @@ Examples:
 - chore(ci): Remove unused scripts
 - feat(docs): Create guide for LLM Fine-Tuning
 
+### Opening a Pull Request
+
+PRs from contributors not listed in an `OWNERS` file must link an issue labeled `ready-for-pr`.
+Otherwise, the PR is closed automatically. Please check
+[these guidelines](https://www.kubeflow.org/docs/about/contributing/#when-creating-a-pull-request)
+before opening a PR.
+
 ### Requesting Pull Request Reviews
 
 Please check [these guidelines to request PR reviews](https://www.kubeflow.org/docs/about/contributing/#requesting-pull-request-reviews).
