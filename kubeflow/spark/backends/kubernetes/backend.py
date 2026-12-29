@@ -900,6 +900,7 @@ class KubernetesBackend(RuntimeBackend):
     def _is_supported_func_arg(
         self,
         value: Any,
+        *,
         ancestors: frozenset[int] = frozenset(),
     ) -> bool:
         """Return whether a FuncJob argument value is supported."""
@@ -920,11 +921,11 @@ class KubernetesBackend(RuntimeBackend):
         ancestors = ancestors | {id(value)}
         if isinstance(value, dict):
             return all(
-                isinstance(k, str) and self._is_supported_func_arg(v, ancestors)
+                isinstance(k, str) and self._is_supported_func_arg(v, ancestors=ancestors)
                 for k, v in value.items()
             )
 
-        return all(self._is_supported_func_arg(v, ancestors) for v in value)
+        return all(self._is_supported_func_arg(v, ancestors=ancestors) for v in value)
 
     def _validate_func_job(
         self,
