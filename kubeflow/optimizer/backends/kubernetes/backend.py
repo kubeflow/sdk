@@ -504,12 +504,18 @@ class KubernetesBackend(RuntimeBackend):
             for c in optimization_job_cr.status.conditions:
                 if c.type == constants.EXPERIMENT_SUCCEEDED and c.status == "True":
                     optimization_job.status = constants.OPTIMIZATION_JOB_COMPLETE
-                elif c.type == constants.OPTIMIZATION_JOB_FAILED and c.status == "True":
+                    break
+                if c.type == constants.OPTIMIZATION_JOB_FAILED and c.status == "True":
                     optimization_job.status = constants.OPTIMIZATION_JOB_FAILED
-                else:
-                    for trial in optimization_job.trials:
-                        if trial.trainjob.status == trainer_constants.TRAINJOB_RUNNING:
-                            optimization_job.status = constants.OPTIMIZATION_JOB_RUNNING
+                    break
+                if c.type == constants.OPTIMIZATION_JOB_RUNNING and c.status == "True":
+                    optimization_job.status = constants.OPTIMIZATION_JOB_RUNNING
+
+            if optimization_job.status == constants.OPTIMIZATION_JOB_CREATED and any(
+                trial.trainjob.status == trainer_constants.TRAINJOB_RUNNING
+                for trial in optimization_job.trials
+            ):
+                optimization_job.status = constants.OPTIMIZATION_JOB_RUNNING
 
         return optimization_job
 
