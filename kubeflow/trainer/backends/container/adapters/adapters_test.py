@@ -34,6 +34,8 @@ DATA = LINE.encode()
         (["already text\n"], "already text\n"),
         ([b"ok \xff\n"], "ok \n"),
         ([b"cut \xe2\x96"], "cut "),
+        ([DATA[:3], "X", DATA[3:]], "█X 50% ✓\n"),
+        ([b"\xe2\x96", "X", b"\x88\n"], "X\n"),
     ],
 )
 def test_decode_log_stream(chunks, expected):
