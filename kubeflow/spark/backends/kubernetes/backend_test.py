@@ -17,7 +17,7 @@
 from datetime import datetime
 import logging
 import multiprocessing
-from unittest.mock import MagicMock, Mock, patch
+from unittest.mock import MagicMock, Mock, call, patch
 
 from kubeflow_spark_api import models
 from kubernetes import client
@@ -80,6 +80,78 @@ def kubernetes_backend():
         ),
     ):
         yield KubernetesBackend(KubernetesBackendConfig())
+
+
+@pytest.mark.parametrize(
+    "test_case",
+    [
+        TestCase(
+            name="config_file and context are both passed to kube-config",
+            expected_status=SUCCESS,
+            config={
+                "backend_config": KubernetesBackendConfig(
+                    config_file="/tmp/kubeconfig", context="ctx"
+                ),
+            },
+            expected_output=[call(config_file="/tmp/kubeconfig", context="ctx")],
+        ),
+        TestCase(
+            name="client_configuration is used and kube-config is not loaded",
+            expected_status=SUCCESS,
+            config={
+                "backend_config": KubernetesBackendConfig(
+                    client_configuration=client.Configuration(host="https://custom-k8s:6443"),
+                ),
+            },
+            expected_output=[],
+        ),
+    ],
+)
+def test_backend_config_loading(test_case: TestCase) -> None:
+    """Test KubernetesBackend loads its client config through the common loader."""
+    print("Executing test:", test_case.name)
+
+    backend_config = test_case.config["backend_config"]
+    with (
+        patch("kubernetes.config.load_kube_config") as mock_load_kube_config,
+        patch("kubernetes.config.load_incluster_config") as mock_load_incluster_config,
+        patch.object(KubernetesBackend, "verify_backend"),
+    ):
+        backend = KubernetesBackend(backend_config)
+
+    assert test_case.expected_status == SUCCESS
+    assert mock_load_kube_config.call_args_list == test_case.expected_output
+    mock_load_incluster_config.assert_not_called()
+
+    expected_host = (
+        backend_config.client_configuration.host
+        if backend_config.client_configuration
+        else client.Configuration.get_default_copy().host
+    )
+    assert backend.custom_api.api_client.configuration.host == expected_host
+    assert backend.core_api.api_client is backend.custom_api.api_client
+
+    print("test execution complete")
+
+
+def test_get_connect_url_failure_mentions_kubectl_cluster(
+    monkeypatch: pytest.MonkeyPatch, kubernetes_backend: KubernetesBackend
+) -> None:
+    """Test a failed port-forward tells the user to check kubectl's cluster."""
+    monkeypatch.delenv("KUBERNETES_SERVICE_HOST", raising=False)
+    info = SparkConnectInfo(
+        name=SPARK_CONNECT_READY,
+        namespace=DEFAULT_NAMESPACE,
+        state=SparkConnectState.READY,
+        driver_pod_name="ready-0",
+    )
+    proc = Mock(returncode=1, stderr=Mock(read=Mock(return_value=b"pods not found")))
+    with (
+        patch("subprocess.Popen", return_value=proc),
+        patch("time.sleep"),
+        pytest.raises(RuntimeError, match="kubectl points to the same cluster"),
+    ):
+        kubernetes_backend.get_connect_url(info)
 
 
 # --------------------------

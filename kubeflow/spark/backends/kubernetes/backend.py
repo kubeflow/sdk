@@ -31,7 +31,7 @@ import time
 from typing import Any
 
 from kubeflow_spark_api import models
-from kubernetes import client, config
+from kubernetes import client
 from pyspark.sql import SparkSession
 
 from kubeflow.common import constants as common_constants, utils
@@ -101,18 +101,11 @@ class KubernetesBackend(RuntimeBackend):
         """
         self.namespace = backend_config.namespace or "default"
 
-        if backend_config.config_file:
-            config.load_kube_config(config_file=backend_config.config_file)
-        elif backend_config.context:
-            config.load_kube_config(context=backend_config.context)
-        else:
-            try:
-                config.load_incluster_config()
-            except config.ConfigException:
-                config.load_kube_config()
+        utils.load_kube_config(backend_config)
 
-        self.custom_api = client.CustomObjectsApi()
-        self.core_api = client.CoreV1Api()
+        k8s_client = client.ApiClient(backend_config.client_configuration)
+        self.custom_api = client.CustomObjectsApi(k8s_client)
+        self.core_api = client.CoreV1Api(k8s_client)
         self.verify_backend()
 
     def verify_backend(self) -> None:
@@ -569,7 +562,10 @@ class KubernetesBackend(RuntimeBackend):
             proc.terminate()
             proc.wait(timeout=5)
             logger.warning("Port %s did not become reachable in time for %s", port, key)
-        raise RuntimeError(f"Port-forward failed for all candidates in {info.namespace}")
+        raise RuntimeError(
+            f"Port-forward failed for all candidates in {info.namespace}. "
+            "Check that kubectl points to the same cluster as this client."
+        )
 
     def connect(
         self,
