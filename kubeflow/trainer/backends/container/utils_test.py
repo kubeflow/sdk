@@ -25,6 +25,16 @@ def simple_train_func():
     print("Training...")
 
 
+def create_nested_train_func():
+    """Create a training function in an indented scope."""
+
+    def nested_train_func() -> None:
+        print("""Question:
+        Answer:""")
+
+    return nested_train_func
+
+
 @pytest.mark.parametrize(
     "test_case",
     [
@@ -206,3 +216,17 @@ def test_get_training_script_code(test_case: TestCase):
             match=test_case.expected_output,
         ):
             container_utils.get_training_script_code(trainer)
+
+
+def test_get_training_script_code_nested_function():
+    """Test that multi-line strings of a nested function are unchanged in the script."""
+
+    trainer = types.CustomTrainer(func=create_nested_train_func())
+
+    assert container_utils.get_training_script_code(trainer) == (
+        "if True:\n"
+        "    def nested_train_func() -> None:\n"
+        '        print("""Question:\n'
+        '        Answer:""")\n\n'
+        "nested_train_func()\n"
+    )

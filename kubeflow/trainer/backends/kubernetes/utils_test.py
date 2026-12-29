@@ -56,6 +56,16 @@ def sample_train_func_kwargs(a: int, b: str, c: float) -> str:
     return "ok"
 
 
+def create_nested_train_func():
+    """Create a training function in an indented scope."""
+
+    def nested_train_func() -> None:
+        print("""Question:
+        Answer:""")
+
+    return nested_train_func
+
+
 # --------------------------
 # Tests
 # --------------------------
@@ -515,6 +525,30 @@ def test_get_script_for_python_packages(test_case):
                     '    """Sample training function with kwargs."""\n'
                     '    return "ok"\n\n'
                     "sample_train_func_kwargs(**{'a': 3, 'b': 'hi', 'c': 0.2})\n\n"
+                    "EOM\n"
+                    'printf "%s" "$SCRIPT" > "utils_test.py"\n'
+                    'python "utils_test.py"'
+                ),
+            ],
+        ),
+        TestCase(
+            name="nested function keeps multi-line strings unchanged",
+            expected_status=SUCCESS,
+            config={
+                "func": create_nested_train_func(),
+                "func_args": None,
+                "runtime": _build_runtime(),
+            },
+            expected_output=[
+                "bash",
+                "-c",
+                (
+                    "\nread -r -d '' SCRIPT << EOM\n\n"
+                    "if True:\n"
+                    "    def nested_train_func() -> None:\n"
+                    '        print("""Question:\n'
+                    '        Answer:""")\n\n'
+                    "nested_train_func()\n\n"
                     "EOM\n"
                     'printf "%s" "$SCRIPT" > "utils_test.py"\n'
                     'python "utils_test.py"'

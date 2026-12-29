@@ -127,6 +127,16 @@ def sample_function_with_args(name: str, age: int):
     print(name, age)
 
 
+def create_nested_function():
+    """Create a function in an indented scope."""
+
+    def nested_function() -> None:
+        print("""SELECT *
+        FROM events""")
+
+    return nested_function
+
+
 # --------------------------
 # Tests
 # --------------------------
@@ -1631,6 +1641,14 @@ def test_get_func_job_init_container(test_case: TestCase) -> None:
             },
         ),
         TestCase(
+            name="nested function keeps multi-line strings unchanged",
+            expected_status=SUCCESS,
+            config={
+                "func": create_nested_function(),
+                "func_args": None,
+            },
+        ),
+        TestCase(
             name="non callable",
             expected_status=FAILED,
             config={
@@ -1668,6 +1686,15 @@ def test_get_command_using_spark_func(test_case: TestCase) -> None:
             assert "sample_function_with_args(**" in shell_script
             assert "'name': 'Alice'" in shell_script
             assert "'age': 20" in shell_script
+
+        elif test_case.name == "nested function keeps multi-line strings unchanged":
+            assert (
+                "if True:\n"
+                "    def nested_function() -> None:\n"
+                '        print("""SELECT *\n'
+                '        FROM events""")\n\n'
+                "nested_function()\n"
+            ) in shell_script
     else:
         with pytest.raises(
             test_case.expected_error,

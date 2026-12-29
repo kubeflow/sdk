@@ -23,7 +23,7 @@ from pathlib import Path
 import shlex
 
 from kubeflow.common.constants import UNKNOWN
-from kubeflow.common.utils import validate_python_function
+from kubeflow.common.utils import get_function_source, validate_python_function
 from kubeflow.trainer.constants import constants
 from kubeflow.trainer.types import types
 
@@ -62,12 +62,8 @@ def get_training_script_code(trainer: types.CustomTrainer) -> str:
     Returns:
         Complete Python code as a string to execute.
     """
-    import inspect
-    import textwrap
-
     validate_python_function(trainer.func)
-    code = inspect.getsource(trainer.func)
-    code = textwrap.dedent(code)
+    code = get_function_source(trainer.func)
     if trainer.func_args is None:
         code += f"\n{trainer.func.__name__}()\n"
     else:

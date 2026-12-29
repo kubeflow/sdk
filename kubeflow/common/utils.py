@@ -15,7 +15,6 @@ import ast
 from collections.abc import Callable
 import inspect
 import os
-import textwrap
 
 from kubernetes import config
 
@@ -67,6 +66,23 @@ def validate_wait_for_job_status(polling_interval: int, timeout: int) -> None:
         )
 
 
+def get_function_source(func: Callable) -> str:
+    """Get the source code of a Python function to run it as a script.
+
+    Args:
+        func: The Python function.
+
+    Returns:
+        The function source. If the function is defined in an indented scope (e.g. in another
+        function), the source is placed under `if True:`. Dedenting it would also change the
+        text inside multi-line strings.
+    """
+    func_source = inspect.getsource(func)
+    if func_source.startswith((" ", "\t")):
+        func_source = f"if True:\n{func_source}"
+    return func_source
+
+
 def validate_python_function(func: Callable) -> None:
     """Validate a Python function.
 
@@ -88,7 +104,7 @@ def validate_python_function(func: Callable) -> None:
         raise ValueError("Lambda functions are not supported.")
 
     try:
-        func_source = textwrap.dedent(inspect.getsource(func))
+        func_source = get_function_source(func)
     except TypeError as e:
         raise ValueError(
             "Function must be a pure-Python function; built-in or "
@@ -106,7 +122,9 @@ def validate_python_function(func: Callable) -> None:
 
     if any(
         isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.decorator_list
-        for node in func_tree.body
+        for statement in func_tree.body
+        # The source of an indented function is placed under `if True:`.
+        for node in (statement.body if isinstance(statement, ast.If) else [statement])
     ):
         raise ValueError("Decorated functions are not supported.")
 

@@ -13,16 +13,14 @@
 # limitations under the License.
 
 from collections.abc import Callable
-import inspect
 import os
 from pathlib import Path
 import re
 import shutil
 from string import Template
-import textwrap
 from typing import Any
 
-from kubeflow.common.utils import validate_python_function
+from kubeflow.common.utils import get_function_source, validate_python_function
 from kubeflow.trainer.backends.localprocess import constants as local_exec_constants
 from kubeflow.trainer.backends.localprocess.types import LocalRuntimeTrainer
 from kubeflow.trainer.constants import constants
@@ -211,14 +209,10 @@ def get_command_using_train_func(
     validate_python_function(train_func)
 
     # Extract the function implementation.
-    func_code = inspect.getsource(train_func)
+    func_code = get_function_source(train_func)
 
     # Extract the file name where the function is defined and move it the venv directory.
     func_file = Path(venv_dir) / local_exec_constants.LOCAL_EXEC_FILENAME.format(train_job_name)
-
-    # Function might be defined in some indented scope (e.g. in another function).
-    # We need to dedent the function code.
-    func_code = textwrap.dedent(func_code)
 
     # Wrap function code to execute it from the file. For example:
     # TODO (andreyvelich): Find a better way to run users' scripts.
