@@ -554,6 +554,23 @@ class Dependencies:
     exclude_packages: list[str] | None = None
     repositories: list[str] | None = None
 
+    def __post_init__(self) -> None:
+        for field_name in ("jars", "packages", "exclude_packages", "repositories"):
+            values = getattr(self, field_name)
+            if values is None:
+                continue
+            if not isinstance(values, list) or not all(isinstance(v, str) for v in values):
+                raise TypeError(f"{field_name} must be a list of strings, got {values!r}")
+            if any(not v.strip() for v in values):
+                raise ValueError(f"{field_name} cannot contain empty entries, got {values!r}")
+
+        # Spark checks coordinates only when the driver starts (SparkSubmitUtils), so check
+        # them here: packages need groupId:artifactId:version, and exclusions groupId:artifactId.
+        for coordinate in self.packages or []:
+            _validate_maven_coordinate("packages", coordinate, "groupId:artifactId:version")
+        for coordinate in self.exclude_packages or []:
+            _validate_maven_coordinate("exclude_packages", coordinate, "groupId:artifactId")
+
     def __call__(self, resource: SparkResource, backend: RuntimeBackend) -> None:
         """Apply dependencies to the Spark resource.
 
@@ -587,3 +604,21 @@ class Dependencies:
             exclude_packages=self.exclude_packages,
             repositories=self.repositories,
         )
+
+
+def _validate_maven_coordinate(field_name: str, coordinate: str, form: str) -> None:
+    """Raise ValueError unless every comma-separated coordinate has the parts of form.
+
+    Like Spark, "/" is accepted in place of ":". A part with surrounding
+    whitespace is rejected: Spark passes it to Ivy untrimmed, so it would only
+    fail when the driver starts.
+    """
+    expected_parts = form.count(":") + 1
+    for item in coordinate.split(","):
+        parts = item.replace("/", ":").split(":")
+        if len(parts) != expected_parts or any(
+            not part.strip() or part != part.strip() for part in parts
+        ):
+            raise ValueError(
+                f"Invalid Maven coordinate {item!r} in {field_name}: expected the form '{form}'"
+            )
