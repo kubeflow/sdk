@@ -552,6 +552,9 @@ def get_spark_connect_executor_spec(
 
     quantity = models.IoK8sApimachineryPkgApiResourceQuantity(cpu)
 
+    if isinstance(instances, int) and instances < 0:
+        raise ValueError(f"SparkConnect executor instances must be at least 0, got {instances}")
+
     return models.SparkV1alpha1ExecutorSpec(
         instances=instances,
         cores=_validate_cpu_value(cpu),
@@ -749,6 +752,9 @@ def get_spark_job_executor_spec(
         num_executors=num_executors,
         resources_per_executor=resources_per_executor,
     )
+
+    if isinstance(instances, int) and instances < 1:
+        raise ValueError(f"SparkApplication executor instances must be at least 1, got {instances}")
 
     return models.SparkV1beta2ExecutorSpec(
         instances=instances,
