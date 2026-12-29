@@ -40,6 +40,7 @@ from kubeflow.spark.backends.kubernetes.utils import (
     get_spark_application_cr_from_file_job,
     get_spark_application_cr_from_func_job,
     get_spark_application_info_from_cr,
+    get_spark_connect_executor_spec,
     get_spark_connect_info_from_cr,
     get_spark_job_driver_spec,
     get_spark_job_executor_spec,
@@ -1679,6 +1680,22 @@ def test_get_command_using_spark_func(test_case: TestCase) -> None:
             )
 
     print("test execution complete")
+
+
+def test_spark_connect_executor_minimum() -> None:
+    """SparkConnect allows zero and validates the effective instance count."""
+    assert get_spark_connect_executor_spec(num_executors=0).instances == 0
+    with pytest.raises(ValueError, match="at least 0"):
+        get_spark_connect_executor_spec(num_executors=-1)
+    with pytest.raises(ValueError, match="at least 0"):
+        get_spark_connect_executor_spec(executor=Executor(num_instances=-1), num_executors=1)
+
+
+def test_spark_job_executor_minimum() -> None:
+    """SparkApplication requires at least one executor."""
+    assert get_spark_job_executor_spec(num_executors=1).instances == 1
+    with pytest.raises(ValueError, match="at least 1"):
+        get_spark_job_executor_spec(num_executors=0)
 
 
 @pytest.mark.parametrize(
