@@ -365,3 +365,28 @@ def test_get_func_call_error_survives_bad_key_repr() -> None:
     with pytest.raises(ValueError, match="func_args\\['lr'\\]"):
         utils.get_func_call("train", {_BadReprStrKey("lr"): object()})
     assert utils.get_func_call("train", {_BadReprStrKey("lr"): 1}) == "train(**{'lr': 1})"
+
+
+class _CommentRepr(str):
+    def __repr__(self) -> str:
+        return "'hello' # comment"
+
+
+class _FormatsDifferently(str):
+    def __format__(self, spec: str) -> str:
+        return "1}); import os  #"
+
+
+class _FormatReprInt(int):
+    def __repr__(self) -> str:
+        return _FormatsDifferently("1")
+
+
+def test_get_func_call_renders_the_literal_read_back() -> None:
+    """The call holds the literal literal_eval read, not text a __repr__ added around it."""
+    call = utils.get_func_call("train", {"msg": _CommentRepr("hello")})
+    assert call == "train(**{'msg': 'hello'})"
+    compile(call, "<func_call>", "eval")
+
+    call = utils.get_func_call("train", {"lr": _FormatReprInt(1)})
+    assert call == "train(**{'lr': 1})"

@@ -88,21 +88,27 @@ def get_func_call(func_name: str, func_args: dict[str, Any] | None) -> str:
     if func_args is None:
         return f"{func_name}()"
 
-    # Validate and render one plain-dict snapshot, writing the repr that passed validation,
-    # so a mapping or value cannot show one thing to the check and another to the script.
+    # Validate and render one plain-dict snapshot, so a mapping cannot show one thing to the
+    # check and another to the script. The script gets the repr of the literal that
+    # literal_eval read back, not the value's own repr: that one can carry text after the
+    # literal (such as a comment) or be a str subclass that formats differently.
     rendered: list[str] = []
     for key, value in dict(func_args).items():
         if not isinstance(key, str):
             raise ValueError(f"func_args keys must be strings, got {_safe_repr(key)}.")
         key = str.__str__(key)
         value_repr = None
+        canonical = None
         try:
             value_repr = repr(value)
-            round_trips = bool(ast.literal_eval(value_repr) == value)
+            literal = ast.literal_eval(str.__str__(value_repr))
+            round_trips = bool(literal == value)
+            if round_trips:
+                canonical = repr(literal)
         except Exception:
             # repr, literal_eval, == or bool() of the comparison can raise for arbitrary objects.
             round_trips = False
-        if not round_trips or value_repr is None:
+        if not round_trips or canonical is None:
             shown = value_repr if value_repr is not None else "<unrepresentable>"
             raise ValueError(
                 f"func_args[{key!r}] = {shown} ({type(value).__name__}) cannot be passed to "
@@ -110,7 +116,7 @@ def get_func_call(func_name: str, func_args: dict[str, Any] | None) -> str:
                 "bool, None, or lists, tuples, dicts and sets of them). Convert it first, for "
                 "example with str() or float()."
             )
-        rendered.append(f"{key!r}: {value_repr}")
+        rendered.append(f"{key!r}: {canonical}")
 
     return f"{func_name}(**{{{', '.join(rendered)}}})"
 
