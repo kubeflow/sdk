@@ -1989,3 +1989,82 @@ def test_get_job_events(kubernetes_backend, test_case):
     except Exception as e:
         assert type(e) is test_case.expected_error
     print("test execution complete")
+
+
+def test_get_job_events_filters_by_kind_and_name(kubernetes_backend: KubernetesBackend) -> None:
+    """Ensure get_job_events matches (kind, name) pairs and ignores logical step names."""
+    event_thread = mock_list_namespaced_event(namespace=DEFAULT_NAMESPACE)
+    event_thread.get.return_value.items.extend(
+        [
+            models.IoK8sApiCoreV1Event(
+                metadata=models.IoK8sApimachineryPkgApisMetaV1ObjectMeta(
+                    name="initializer-pod-event",
+                    namespace=DEFAULT_NAMESPACE,
+                ),
+                involvedObject=models.IoK8sApiCoreV1ObjectReference(
+                    kind="Pod",
+                    name="dataset-initializer-pod",
+                    namespace=DEFAULT_NAMESPACE,
+                ),
+                message="Initializer pod created",
+                reason="Created",
+                firstTimestamp=datetime.datetime(2025, 6, 1, 10, 31, 30),
+            ),
+            models.IoK8sApiCoreV1Event(
+                metadata=models.IoK8sApimachineryPkgApisMetaV1ObjectMeta(
+                    name="jobset-event",
+                    namespace=DEFAULT_NAMESPACE,
+                ),
+                involvedObject=models.IoK8sApiCoreV1ObjectReference(
+                    kind="JobSet",
+                    name=BASIC_TRAIN_JOB_NAME,
+                    namespace=DEFAULT_NAMESPACE,
+                ),
+                message="JobSet created",
+                reason="Created",
+                firstTimestamp=datetime.datetime(2025, 6, 1, 10, 32, 0),
+            ),
+        ]
+    )
+    unrelated_refs = [
+        ("Pod", BASIC_TRAIN_JOB_NAME),
+        ("Job", BASIC_TRAIN_JOB_NAME),
+        (constants.TRAINJOB_KIND, "node-0-pod"),
+        ("JobSet", "node-0-pod"),
+        ("Job", "node-0-pod"),
+        ("Pod", "node-0"),
+        ("Job", "node-0"),
+        ("JobSet", "node-0"),
+        (constants.TRAINJOB_KIND, "node-0"),
+    ]
+    for idx, (kind, obj_name) in enumerate(unrelated_refs):
+        event_thread.get.return_value.items.append(
+            models.IoK8sApiCoreV1Event(
+                metadata=models.IoK8sApimachineryPkgApisMetaV1ObjectMeta(
+                    name=f"unrelated-event-{idx}",
+                    namespace=DEFAULT_NAMESPACE,
+                ),
+                involvedObject=models.IoK8sApiCoreV1ObjectReference(
+                    kind=kind,
+                    name=obj_name,
+                    namespace=DEFAULT_NAMESPACE,
+                ),
+                message=f"Unrelated {kind} event for {obj_name}",
+                reason="Unrelated",
+                firstTimestamp=datetime.datetime(2025, 6, 1, 10, 33, idx),
+            )
+        )
+
+    with patch.object(
+        kubernetes_backend.core_api,
+        "list_namespaced_event",
+        return_value=event_thread,
+    ):
+        events = kubernetes_backend.get_job_events(BASIC_TRAIN_JOB_NAME)
+
+    assert [(e.involved_object_kind, e.involved_object_name) for e in events] == [
+        (constants.TRAINJOB_KIND, BASIC_TRAIN_JOB_NAME),
+        ("Pod", "node-0-pod"),
+        ("Pod", "dataset-initializer-pod"),
+        ("JobSet", BASIC_TRAIN_JOB_NAME),
+    ]
