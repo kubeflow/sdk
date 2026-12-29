@@ -275,7 +275,7 @@ def get_dataset_initializer(dataset: types.BaseInitializer, config) -> Container
     Get container initializer configuration for dataset initialization.
 
     Args:
-        dataset: Dataset initializer configuration (HuggingFace or S3).
+        dataset: Dataset initializer configuration (HuggingFace, S3 or Kaggle).
         config: ContainerBackendConfig with initializer image settings.
 
     Returns:
@@ -284,10 +284,18 @@ def get_dataset_initializer(dataset: types.BaseInitializer, config) -> Container
     Raises:
         ValueError: If the dataset initializer type is not supported.
     """
-    if not isinstance(dataset, (types.HuggingFaceDatasetInitializer, types.S3DatasetInitializer)):
+    if not isinstance(
+        dataset,
+        (
+            types.HuggingFaceDatasetInitializer,
+            types.S3DatasetInitializer,
+            types.KaggleDatasetInitializer,
+        ),
+    ):
         raise ValueError(
             f"Unsupported dataset initializer type: {type(dataset).__name__}. "
-            "Supported types: HuggingFaceDatasetInitializer, S3DatasetInitializer"
+            "Supported types: HuggingFaceDatasetInitializer, S3DatasetInitializer, "
+            "KaggleDatasetInitializer"
         )
 
     env = {
@@ -309,7 +317,7 @@ def get_model_initializer(model: types.BaseInitializer, config) -> ContainerInit
     Get container initializer configuration for model initialization.
 
     Args:
-        model: Model initializer configuration (HuggingFace or S3).
+        model: Model initializer configuration (HuggingFace, S3 or Kaggle).
         config: ContainerBackendConfig with initializer image settings.
 
     Returns:
@@ -318,10 +326,14 @@ def get_model_initializer(model: types.BaseInitializer, config) -> ContainerInit
     Raises:
         ValueError: If the model initializer type is not supported.
     """
-    if not isinstance(model, (types.HuggingFaceModelInitializer, types.S3ModelInitializer)):
+    if not isinstance(
+        model,
+        (types.HuggingFaceModelInitializer, types.S3ModelInitializer, types.KaggleModelInitializer),
+    ):
         raise ValueError(
             f"Unsupported model initializer type: {type(model).__name__}. "
-            "Supported types: HuggingFaceModelInitializer, S3ModelInitializer"
+            "Supported types: HuggingFaceModelInitializer, S3ModelInitializer, "
+            "KaggleModelInitializer"
         )
 
     env = {

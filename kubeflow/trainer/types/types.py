@@ -17,6 +17,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
+from urllib.parse import urlparse
 
 import kubeflow.common.constants as common_constants
 from kubeflow.trainer.constants import constants
@@ -371,6 +372,38 @@ class S3DatasetInitializer(BaseInitializer):
 
 
 @dataclass
+class KaggleDatasetInitializer(BaseInitializer):
+    """Configuration for downloading datasets or competition files from Kaggle.
+
+    Args:
+        storage_uri (`str`): The Kaggle URI in the format
+            'kaggle://datasets/<username>/<dataset>' or 'kaggle://competitions/<competition>'.
+        access_token (`Optional[str]`): Kaggle API token for private datasets and competitions.
+    """
+
+    access_token: str | None = None
+
+    def __post_init__(self) -> None:
+        """Validate KaggleDatasetInitializer parameters."""
+
+        # Same checks as the Trainer dataset initializer (kubeflow/trainer#4644), so a bad URI
+        # fails here, not in the Pod. A trailing slash is dropped, since Trainer releases
+        # without #4644 pass it on to kagglehub.
+        self.storage_uri = self.storage_uri.rstrip("/")
+        uri = urlparse(self.storage_uri)
+        path = uri.path.removeprefix("/")
+        segments = path.split("/") if path else []
+        if uri.scheme != "kaggle" or not (
+            (uri.netloc == "datasets" and len(segments) >= 2 and all(segments))
+            or (uri.netloc == "competitions" and len(segments) == 1 and segments[0])
+        ):
+            raise ValueError(
+                "storage_uri must be in format 'kaggle://datasets/<username>/<dataset>' or "
+                f"'kaggle://competitions/<competition>', got {self.storage_uri}"
+            )
+
+
+@dataclass
 class DataCacheInitializer(BaseInitializer):
     """Configuration for distributed data caching system for training workloads.
 
@@ -464,20 +497,59 @@ class S3ModelInitializer(BaseInitializer):
 
 
 @dataclass
+class KaggleModelInitializer(BaseInitializer):
+    """Configuration for downloading models from Kaggle.
+
+    Args:
+        storage_uri (`str`): The Kaggle URI for the model in the format
+            'kaggle://models/<username>/<model>/<framework>/<variation>', optionally
+            followed by '/<version>'.
+        access_token (`Optional[str]`): Kaggle API token for private models.
+    """
+
+    access_token: str | None = None
+
+    def __post_init__(self) -> None:
+        """Validate KaggleModelInitializer parameters."""
+
+        # Same checks as the Trainer model initializer (kubeflow/trainer#4644), so a bad URI
+        # fails here, not in the Pod. A trailing slash is dropped, since Trainer releases
+        # without #4644 pass it on to kagglehub.
+        self.storage_uri = self.storage_uri.rstrip("/")
+        uri = urlparse(self.storage_uri)
+        path = uri.path.removeprefix("/")
+        segments = path.split("/") if path else []
+        if (
+            uri.scheme != "kaggle"
+            or uri.netloc != "models"
+            or len(segments) < 4
+            or not all(segments)
+        ):
+            raise ValueError(
+                "storage_uri must be in format "
+                f"'kaggle://models/<username>/<model>/<framework>/<variation>', got {self.storage_uri}"
+            )
+
+
+@dataclass
 class Initializer:
     """Initializer defines configurations for dataset and pre-trained model initialization
 
     Args:
-        dataset (`Optional[Union[HuggingFaceDatasetInitializer, S3DatasetInitializer, DataCacheInitializer]]`):
+        dataset (`Optional[Union[HuggingFaceDatasetInitializer, S3DatasetInitializer, KaggleDatasetInitializer, DataCacheInitializer]]`):
             The configuration for one of the supported dataset initializers.
-        model (`Optional[Union[HuggingFaceModelInitializer, S3ModelInitializer]]`):
+        model (`Optional[Union[HuggingFaceModelInitializer, S3ModelInitializer, KaggleModelInitializer]]`):
             The configuration for one of the supported model initializers.
     """  # noqa: E501
 
-    dataset: HuggingFaceDatasetInitializer | S3DatasetInitializer | DataCacheInitializer | None = (
-        None
-    )
-    model: HuggingFaceModelInitializer | S3ModelInitializer | None = None
+    dataset: (
+        HuggingFaceDatasetInitializer
+        | S3DatasetInitializer
+        | KaggleDatasetInitializer
+        | DataCacheInitializer
+        | None
+    ) = None
+    model: HuggingFaceModelInitializer | S3ModelInitializer | KaggleModelInitializer | None = None
 
 
 # TODO (andreyvelich): Add train() and optimize() methods to this class.

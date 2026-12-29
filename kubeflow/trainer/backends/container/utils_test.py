@@ -17,6 +17,7 @@ import pytest
 from kubeflow.common.constants import UNKNOWN
 from kubeflow.test.common import FAILED, SUCCESS, TestCase
 from kubeflow.trainer.backends.container import utils as container_utils
+from kubeflow.trainer.backends.container.types import ContainerBackendConfig
 from kubeflow.trainer.constants import constants
 from kubeflow.trainer.types import types
 
@@ -206,3 +207,57 @@ def test_get_training_script_code(test_case: TestCase):
             match=test_case.expected_output,
         ):
             container_utils.get_training_script_code(trainer)
+
+
+@pytest.mark.parametrize(
+    "test_case",
+    [
+        TestCase(
+            name="Kaggle dataset initializer with access token",
+            expected_status=SUCCESS,
+            config={
+                "get_initializer": container_utils.get_dataset_initializer,
+                "initializer": types.KaggleDatasetInitializer(
+                    storage_uri="kaggle://datasets/uciml/iris", access_token="kaggle-token"
+                ),
+            },
+            expected_output={
+                "name": "dataset-initializer",
+                "env": {
+                    "STORAGE_URI": "kaggle://datasets/uciml/iris",
+                    "OUTPUT_PATH": constants.DATASET_PATH,
+                    "ACCESS_TOKEN": "kaggle-token",
+                },
+            },
+        ),
+        TestCase(
+            name="Kaggle model initializer without access token",
+            expected_status=SUCCESS,
+            config={
+                "get_initializer": container_utils.get_model_initializer,
+                "initializer": types.KaggleModelInitializer(
+                    storage_uri="kaggle://models/google/bert/tensorFlow2/answer-equivalence-bem"
+                ),
+            },
+            expected_output={
+                "name": "model-initializer",
+                "env": {
+                    "STORAGE_URI": "kaggle://models/google/bert/tensorFlow2/answer-equivalence-bem",
+                    "OUTPUT_PATH": constants.MODEL_PATH,
+                },
+            },
+        ),
+    ],
+)
+def test_get_kaggle_initializer(test_case: TestCase) -> None:
+    """Test that Kaggle initializers pass the storage URI and token to the container."""
+    print("Executing test:", test_case.name)
+
+    container = test_case.config["get_initializer"](
+        test_case.config["initializer"], ContainerBackendConfig()
+    )
+
+    assert test_case.expected_status == SUCCESS
+    assert container.name == test_case.expected_output["name"]
+    assert container.env == test_case.expected_output["env"]
+    print("test execution complete")

@@ -671,6 +671,20 @@ def test_get_command_using_train_func(test_case: TestCase):
             },
         ),
         TestCase(
+            name="KaggleDatasetInitializer with access token",
+            expected_status=SUCCESS,
+            config={
+                "initializer": types.KaggleDatasetInitializer(
+                    storage_uri="kaggle://datasets/uciml/iris",
+                    access_token="kaggle-token",
+                ),
+            },
+            expected_output={
+                "storage_uri": "kaggle://datasets/uciml/iris",
+                "env": {"ACCESS_TOKEN": "kaggle-token"},
+            },
+        ),
+        TestCase(
             name="Invalid dataset type",
             expected_status=FAILED,
             config={
@@ -762,6 +776,19 @@ def test_get_dataset_initializer(test_case):
                     "ROLE_ARN": "arn:aws:iam::123456789012:role/test-role",
                     "IGNORE_PATTERNS": "*.txt,*.log",
                 },
+            },
+        ),
+        TestCase(
+            name="KaggleModelInitializer without access token",
+            expected_status=SUCCESS,
+            config={
+                "initializer": types.KaggleModelInitializer(
+                    storage_uri="kaggle://models/google/bert/tensorFlow2/answer-equivalence-bem",
+                ),
+            },
+            expected_output={
+                "storage_uri": "kaggle://models/google/bert/tensorFlow2/answer-equivalence-bem",
+                "env": {},
             },
         ),
         TestCase(

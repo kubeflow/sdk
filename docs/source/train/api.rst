@@ -38,6 +38,10 @@ Initializers
    :members:
    :show-inheritance:
 
+.. autoclass:: kubeflow.trainer.KaggleDatasetInitializer
+   :members:
+   :show-inheritance:
+
 .. autoclass:: kubeflow.trainer.DataCacheInitializer
    :members:
    :show-inheritance:
@@ -47,6 +51,10 @@ Initializers
    :show-inheritance:
 
 .. autoclass:: kubeflow.trainer.S3ModelInitializer
+   :members:
+   :show-inheritance:
+
+.. autoclass:: kubeflow.trainer.KaggleModelInitializer
    :members:
    :show-inheritance:
 
