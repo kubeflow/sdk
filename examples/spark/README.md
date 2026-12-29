@@ -28,6 +28,45 @@ For the full documentation, see [Interactive Sessions](https://sdk.kubeflow.org/
 - **batch_job_s3a.ipynb** - Submit a `FileJob` referencing an application script stored in S3 (`s3a://` URI)
 - **spark_job.py** - A simple Spark application used as the remote `file_source` for the batch job examples
 
+### Kubeflow Pipelines
+
+[Train on Spark aggregates](spark_trainer_pipeline.py) uses Spark Connect to
+summarize 10,000 synthetic trips by distance. The next step passes the 20
+distance and mean duration pairs to a one-node CPU TrainJob. For larger
+datasets, write the data to shared storage and pass its URI instead of
+collecting it into a pipeline parameter.
+
+Before compiling, set `SPARK_URL` in the example to a trusted Spark Connect
+service, such as `sc://spark-connect.team-a.svc:15002`. The compiler embeds
+the address in the pipeline. Run parameters cannot override it. Keep
+credentials out of the URL. Compile from the repository root without a cluster.
+
+```bash
+uv run --extra pipelines python examples/spark/spark_trainer_pipeline.py
+```
+
+To run the YAML, use a cluster with Kubeflow Pipelines, a Spark Connect
+4.2 server reachable from the pipeline pods, and Kubeflow Trainer with a
+`torch-distributed` runtime using Python 3.10 or later. On shared clusters,
+restrict the Spark pod's egress to the approved service and required
+dependencies such as DNS and package downloads. The component pods install
+their dependencies from PyPI.
+
+Grant the training step's service account `get` on `trainingruntimes`,
+`create` and `get` on `trainjobs`, and `list` on `pods` in the run namespace.
+For a cluster-scoped runtime, also grant `get` on `clustertrainingruntimes`
+at cluster scope. The SDK checks the namespace first and falls back only
+when the named runtime is absent. A permission error stops the lookup.
+
+1. Upload `spark_trainer_pipeline.yaml` in the Pipelines UI.
+2. Start a run. Training runs uncached and prints the TrainJob name before
+   waiting up to ten minutes. The job name is also the pipeline output.
+3. Look for `Predicted minutes = 5.00 + 2.00 * km` in the training pod logs.
+   The Spark step closes its session and leaves the shared server running.
+4. After inspecting the job, delete it with
+   `kubectl delete trainjob <job-name> -n <run-namespace>`. If the wait
+   times out, check the job by its logged name before submitting another run.
+
 ## Prerequisites
 
 Install spark and notebook dependencies:
