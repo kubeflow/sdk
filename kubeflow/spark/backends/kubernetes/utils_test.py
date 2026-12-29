@@ -1538,6 +1538,21 @@ def test_read_pod_logs(test_case: TestCase) -> None:
     print("test execution complete")
 
 
+def test_close_followed_pod_logs_early() -> None:
+    """Closing a partially consumed log iterator must release its HTTP response."""
+    core_api = Mock()
+    response = core_api.read_namespaced_pod_log.return_value.get.return_value
+    response.stream.return_value = iter([b"first\n", b"second\n"])
+
+    logs = read_pod_logs(core_api, "default", "driver-pod", follow=True)
+    assert next(logs) == "first"
+    response.close.assert_not_called()
+    logs.close()
+
+    response.close.assert_called_once_with()
+    response.release_conn.assert_called_once_with()
+
+
 @pytest.mark.parametrize(
     "test_case",
     [
