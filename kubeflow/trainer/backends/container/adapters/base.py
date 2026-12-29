@@ -23,7 +23,8 @@ a common interface.
 from __future__ import annotations
 
 import abc
-from collections.abc import Iterator
+import codecs
+from collections.abc import Iterable, Iterator
 
 
 class BaseContainerClientAdapter(abc.ABC):
@@ -211,3 +212,28 @@ class BaseContainerClientAdapter(abc.ABC):
             TimeoutError: If timeout is reached before container exits
         """
         raise NotImplementedError()
+
+
+def decode_log_stream(chunks: Iterable[bytes | str]) -> Iterator[str]:
+    """Decode streamed log chunks as UTF-8, keeping characters split across chunks.
+
+    The runtimes cut the stream at arbitrary byte offsets, so decoding each chunk on its own
+    would drop any multibyte character split between two chunks. A str chunk ends the bytes
+    before it: they are flushed first, so text is never yielded out of order, and a character
+    still incomplete there is dropped like truncated bytes at the end of the stream.
+    """
+    decoder = codecs.getincrementaldecoder("utf-8")(errors="ignore")
+    for chunk in chunks:
+        if isinstance(chunk, (bytes, bytearray)):
+            text = decoder.decode(chunk)
+            if text:
+                yield text
+        else:
+            pending = decoder.decode(b"", final=True)
+            decoder.reset()
+            if pending:
+                yield pending
+            yield str(chunk)
+    tail = decoder.decode(b"", final=True)
+    if tail:
+        yield tail
