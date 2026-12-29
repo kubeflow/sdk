@@ -609,12 +609,16 @@ class Dependencies:
 def _validate_maven_coordinate(field_name: str, coordinate: str, form: str) -> None:
     """Raise ValueError unless every comma-separated coordinate has the parts of form.
 
-    Like Spark, "/" is accepted in place of ":".
+    Like Spark, "/" is accepted in place of ":". A part with surrounding
+    whitespace is rejected: Spark passes it to Ivy untrimmed, so it would only
+    fail when the driver starts.
     """
     expected_parts = form.count(":") + 1
     for item in coordinate.split(","):
         parts = item.replace("/", ":").split(":")
-        if len(parts) != expected_parts or any(not part.strip() for part in parts):
+        if len(parts) != expected_parts or any(
+            not part.strip() or part != part.strip() for part in parts
+        ):
             raise ValueError(
                 f"Invalid Maven coordinate {item!r} in {field_name}: expected the form '{form}'"
             )
