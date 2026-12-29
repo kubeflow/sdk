@@ -693,15 +693,19 @@ _ENV_SERVER_URL = "KUBEFLOW_TRAINER_SERVER_URL"
 _ENV_CA_CERT = "KUBEFLOW_TRAINER_SERVER_CA_CERT"
 _ENV_TOKEN_PATH = "KUBEFLOW_TRAINER_SERVER_TOKEN"
 
-_throttle_lock = threading.Lock()
 _token_lock = threading.Lock()
 _session_lock = threading.Lock()
 _last_update_time: float = 0.0
 _cached_token: str | None = None
 _token_read_time: float = 0.0
 _http_session: Session | None = None
+_status_cond = threading.Condition()
+_pending_status: dict | None = None
+_status_worker: threading.Thread | None = None
+_exit_send_used: bool = False
 
 _MIN_UPDATE_INTERVAL_SECONDS = 5.0
+_STATUS_POLL_SECONDS = 0.5
 _TOKEN_CACHE_TTL_SECONDS = 300.0
 _MAX_METRICS_COUNT = 256
 
@@ -735,11 +739,6 @@ def _get_cached_token(token_path: str | None) -> str | None:
             return None
 
 
-def _should_throttle() -> bool:
-    now = time.monotonic()
-    return (now - _last_update_time) < _MIN_UPDATE_INTERVAL_SECONDS
-
-
 def _update_last_time() -> None:
     global _last_update_time
     _last_update_time = time.monotonic()
@@ -755,8 +754,13 @@ def update_trainjob_status(
     Safe to call in any environment. Returns False silently if not running
     inside a Kubeflow TrainJob. Never raises exceptions.
 
-    Includes automatic throttling (max 1 update per 5 seconds) to avoid
-    overwhelming the controller.
+    The update is sent in the background, so this call does not wait for the
+    controller. At most 1 update is sent per 5 seconds to avoid overwhelming
+    the controller: an update made sooner than that is held, replaced by any
+    newer one, and sent when the 5 seconds are over or when the main thread
+    exits, whichever comes first. The last update before a normal exit is
+    therefore always attempted. It is lost if the process is killed or the
+    request fails.
 
     Environment variables (injected by controller when TrainJobStatus feature gate is enabled):
         - KUBEFLOW_TRAINER_SERVER_URL: HTTPS endpoint URL for status updates
@@ -770,23 +774,13 @@ def update_trainjob_status(
             Truncated to 256 entries by the SDK to avoid oversized payloads.
 
     Returns:
-        True if update was sent successfully, False otherwise.
+        True if the update was accepted for sending, False if not running inside
+        a Kubeflow TrainJob. Failures to send are logged, not returned.
     """
+    global _pending_status, _status_worker, _exit_send_used
+
     try:
-        url = os.environ.get(_ENV_SERVER_URL)
-        if not url:
-            return False
-
-        with _throttle_lock:
-            if _should_throttle():
-                return False
-
-        ca_file = os.environ.get(_ENV_CA_CERT)
-        token_path = os.environ.get(_ENV_TOKEN_PATH)
-
-        token = _get_cached_token(token_path)
-        if not token:
-            _logger.debug("No authentication token available")
+        if not os.environ.get(_ENV_SERVER_URL):
             return False
 
         trainer_status: dict = {
@@ -811,6 +805,88 @@ def update_trainjob_status(
                 {"name": str(k), "value": str(v)} for k, v in metrics.items()
             ]
 
+        main_thread = threading.main_thread()
+        if not main_thread.is_alive() and threading.get_ident() == main_thread.ident:
+            # Called from an atexit handler, when Python no longer waits for new threads.
+            wait = _MIN_UPDATE_INTERVAL_SECONDS - (time.monotonic() - _last_update_time)
+            if _exit_send_used and wait > 0:
+                time.sleep(wait)
+            _exit_send_used = True
+            _send_status(trainer_status)
+            return True
+
+        with _status_cond:
+            _pending_status = trainer_status
+            if _status_worker is None or not _status_worker.is_alive():
+                # Not a daemon, so the interpreter waits for it to send the last update.
+                _status_worker = threading.Thread(
+                    target=_run_status_worker, name="kubeflow-trainjob-status", daemon=False
+                )
+                _status_worker.start()
+            _status_cond.notify()
+        return True
+
+    except Exception as e:
+        _logger.warning("Unexpected error in update_trainjob_status: %s", e)
+        return False
+
+
+def _run_status_worker() -> None:
+    """Send the pending update, at most one per throttle window, until the main thread exits."""
+    global _pending_status, _status_worker, _exit_send_used
+
+    while True:
+        with _status_cond:
+            exiting = not threading.main_thread().is_alive()
+            wait = _MIN_UPDATE_INTERVAL_SECONDS - (time.monotonic() - _last_update_time)
+            # One update may skip the throttle window at exit. Other threads can still report
+            # after the main thread has exited, so later ones are throttled as usual.
+            skip_wait = exiting and not _exit_send_used
+            if _pending_status is None or (wait > 0 and not skip_wait):
+                if exiting and _pending_status is None:
+                    _status_worker = None
+                    return
+                # Wake up on a short cadence to notice that the main thread has exited.
+                _status_cond.wait(
+                    _STATUS_POLL_SECONDS
+                    if _pending_status is None
+                    else min(wait, _STATUS_POLL_SECONDS)
+                )
+                continue
+            trainer_status, _pending_status = _pending_status, None
+            _exit_send_used = exiting
+        _send_status(trainer_status)
+
+
+def _reset_status_after_fork() -> None:
+    """Drop what a forked child cannot use: the parent's worker, held locks and connection."""
+    global _status_cond, _token_lock, _session_lock
+    global _pending_status, _status_worker, _http_session
+    _status_cond = threading.Condition()
+    _token_lock = threading.Lock()
+    _session_lock = threading.Lock()
+    _pending_status = None
+    _status_worker = None
+    _http_session = None
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_reset_status_after_fork)
+
+
+def _send_status(trainer_status: dict) -> bool:
+    """POST one status update. Never raises."""
+    try:
+        url = os.environ.get(_ENV_SERVER_URL)
+        if not url:
+            return False
+
+        ca_file = os.environ.get(_ENV_CA_CERT)
+        token = _get_cached_token(os.environ.get(_ENV_TOKEN_PATH))
+        if not token:
+            _logger.debug("No authentication token available")
+            return False
+
         session = _get_status_session()
         headers = {
             "Authorization": f"Bearer {token}",
@@ -831,7 +907,7 @@ def update_trainjob_status(
 
         if response.status_code == 200:
             _update_last_time()
-            _logger.debug("Status update sent: %s%%", progress_percent)
+            _logger.debug("Status update sent: %s%%", trainer_status.get("progressPercentage"))
             return True
         else:
             _logger.warning("Status update failed: HTTP %s", response.status_code)
@@ -842,7 +918,7 @@ def update_trainjob_status(
         _logger.warning("Failed to send status update: %s", e)
         return False
     except Exception as e:
-        _logger.warning("Unexpected error in update_trainjob_status: %s", e)
+        _logger.warning("Unexpected error sending status update: %s", e)
         return False
 
 

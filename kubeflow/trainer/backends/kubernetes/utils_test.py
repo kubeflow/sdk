@@ -13,7 +13,9 @@
 # limitations under the License.
 
 import os
+import signal
 import tempfile
+import threading
 import time
 from unittest.mock import MagicMock, patch
 
@@ -1253,6 +1255,27 @@ def _make_ca_file() -> str:
         return f.name
 
 
+def _wait_for(condition, timeout: float = 5.0) -> None:
+    deadline = time.monotonic() + timeout
+    while not condition() and time.monotonic() < deadline:
+        time.sleep(0.01)
+
+
+def _stop_status_worker() -> None:
+    """Make the worker send what it holds and exit, as it does when the main thread ends."""
+    utils._exit_send_used = False
+    worker = utils._status_worker
+    if worker is None:
+        return
+    with patch.object(utils.threading, "main_thread") as main_thread:
+        main_thread.return_value.is_alive.return_value = False
+        with utils._status_cond:
+            utils._status_cond.notify()
+        worker.join(timeout=10)
+    assert not worker.is_alive()
+    utils._exit_send_used = False
+
+
 @pytest.mark.parametrize(
     "test_case",
     [
@@ -1263,7 +1286,7 @@ def _make_ca_file() -> str:
             expected_output={"result": False, "post_called": False},
         ),
         TestCase(
-            name="returns false when token file does not exist",
+            name="no HTTP post when token file does not exist",
             expected_status=SUCCESS,
             config={
                 "env": {
@@ -1272,7 +1295,7 @@ def _make_ca_file() -> str:
                 },
                 "clear_env": True,
             },
-            expected_output={"result": False, "post_called": False},
+            expected_output={"result": True, "post_called": False},
         ),
         TestCase(
             name="basic progress 50 percent",
@@ -1394,25 +1417,19 @@ def _make_ca_file() -> str:
             },
         ),
         TestCase(
-            name="returns false on non-200 response",
+            name="non-200 response is not raised",
             expected_status=SUCCESS,
             config={"progress_percent": 50, "mock_status_code": 422},
-            expected_output={"result": False, "post_called": True},
+            expected_output={"result": True, "post_count": 1},
         ),
         TestCase(
-            name="returns false on network exception",
+            name="network exception is not raised",
             expected_status=SUCCESS,
             config={
                 "progress_percent": 50,
                 "mock_exception": ConnectionError("timeout"),
             },
-            expected_output={"result": False, "post_called": True},
-        ),
-        TestCase(
-            name="throttled call makes no HTTP post",
-            expected_status=SUCCESS,
-            config={"progress_percent": 10, "pre_send_progress": 50},
-            expected_output={"result": False, "post_count": 1},
+            expected_output={"result": True, "post_count": 1},
         ),
         TestCase(
             name="failed send does not consume throttle window",
@@ -1445,6 +1462,7 @@ def test_update_trainjob_status(test_case: TestCase):
     config = test_case.config
     expected = test_case.expected_output
 
+    _stop_status_worker()
     utils._last_update_time = 0.0
     utils._cached_token = None
     utils._token_read_time = 0.0
@@ -1485,9 +1503,14 @@ def test_update_trainjob_status(test_case: TestCase):
         return
 
     if config.get("clear_env"):
-        with patch.dict(os.environ, config["env"], clear=True):
+        with (
+            patch.dict(os.environ, config["env"], clear=True),
+            patch("kubeflow.trainer.backends.kubernetes.utils._get_status_session") as session_fn,
+        ):
             result = utils.update_trainjob_status(progress_percent=50)
             assert result is expected["result"]
+            _stop_status_worker()
+            assert session_fn.return_value.post.called is expected["post_called"]
         print("test execution complete")
         return
 
@@ -1515,16 +1538,11 @@ def test_update_trainjob_status(test_case: TestCase):
             else:
                 session_fn.return_value.post.return_value = mock_resp
 
-            if config.get("pre_send_progress") is not None:
-                utils.update_trainjob_status(progress_percent=config["pre_send_progress"])
-
             if config.get("pre_send_fails"):
-                mock_resp.status_code = 500
-                mock_resp.text = "error"
-                session_fn.return_value.post.return_value = mock_resp
+                failed = MagicMock(status_code=500, text="error")
+                session_fn.return_value.post.side_effect = [failed, mock_resp]
                 utils.update_trainjob_status(progress_percent=10)
-                mock_resp.status_code = 200
-                mock_resp.text = ""
+                _wait_for(lambda: session_fn.return_value.post.call_count == 1)
 
             result = utils.update_trainjob_status(
                 progress_percent=config.get("progress_percent"),
@@ -1532,6 +1550,11 @@ def test_update_trainjob_status(test_case: TestCase):
                 metrics=config.get("metrics"),
             )
             assert result is expected["result"]
+            if config.get("pre_send_fails"):
+                # Sent while the main thread is alive, so the throttle window applies.
+                _wait_for(lambda: session_fn.return_value.post.call_count == 2, timeout=3)
+                assert session_fn.return_value.post.call_count == 2
+            _stop_status_worker()
 
             if expected.get("post_called") and not config.get("mock_exception"):
                 call_kwargs = session_fn.return_value.post.call_args.kwargs
@@ -1574,6 +1597,183 @@ def test_update_trainjob_status(test_case: TestCase):
         if ca_path:
             os.unlink(ca_path)
     print("test execution complete")
+
+
+@pytest.mark.parametrize(
+    "test_case",
+    [
+        TestCase(
+            name="update inside the throttle window is held",
+            expected_status=SUCCESS,
+            config={"updates": [10]},
+            expected_output={"post_count": 1, "progress": 50},
+        ),
+        TestCase(
+            name="held update is sent when the throttle window ends",
+            expected_status=SUCCESS,
+            config={"updates": [10], "end_window": True},
+            expected_output={"post_count": 2, "progress": 10},
+        ),
+        TestCase(
+            name="only the latest held update is sent",
+            expected_status=SUCCESS,
+            config={"updates": [10, 20, 30], "end_window": True},
+            expected_output={"post_count": 2, "progress": 30},
+        ),
+        TestCase(
+            name="held update is sent when the main thread exits",
+            expected_status=SUCCESS,
+            config={"updates": [100], "main_thread_exits": True},
+            expected_output={"post_count": 2, "progress": 100},
+        ),
+        TestCase(
+            name="only one update skips the throttle window after the main thread exits",
+            expected_status=SUCCESS,
+            config={"updates": [80], "late_update": 90},
+            expected_output={"post_count": 2, "progress": 80},
+        ),
+    ],
+)
+def test_update_trainjob_status_throttle(test_case: TestCase):
+    print("Executing test:", test_case.name)
+    config = test_case.config
+    expected = test_case.expected_output
+
+    _stop_status_worker()
+    utils._last_update_time = 0.0
+    utils._cached_token = None
+    utils._token_read_time = 0.0
+    utils._http_session = None
+
+    token_path = _make_token_file()
+    env = {
+        "KUBEFLOW_TRAINER_SERVER_URL": "https://trainer.example.com/status",
+        "KUBEFLOW_TRAINER_SERVER_TOKEN": token_path,
+    }
+
+    try:
+        with (
+            patch.dict(os.environ, env, clear=True),
+            patch("kubeflow.trainer.backends.kubernetes.utils._get_status_session") as session_fn,
+            patch.object(utils, "_STATUS_POLL_SECONDS", 0.01),
+        ):
+            post = session_fn.return_value.post
+            post.return_value = MagicMock(status_code=200, text="")
+            try:
+                # The first update is sent at once and opens the throttle window.
+                utils.update_trainjob_status(progress_percent=50)
+                _wait_for(lambda: post.call_count == 1 and utils._last_update_time > 0.0)
+
+                for progress in config["updates"]:
+                    assert utils.update_trainjob_status(progress_percent=progress) is True
+
+                if config.get("end_window"):
+                    utils._last_update_time = 0.0
+                    _wait_for(lambda: post.call_count == 2)
+                elif config.get("main_thread_exits"):
+                    _stop_status_worker()
+                elif config.get("late_update"):
+                    with patch.object(utils.threading, "main_thread") as main_thread:
+                        main_thread.return_value.is_alive.return_value = False
+                        _wait_for(lambda: post.call_count == 2)
+                        utils.update_trainjob_status(progress_percent=config["late_update"])
+                        time.sleep(0.2)
+                        utils._pending_status = None
+                else:
+                    time.sleep(0.2)
+
+                assert post.call_count == expected["post_count"]
+                status = post.call_args.kwargs["json"]["trainerStatus"]
+                assert status["progressPercentage"] == expected["progress"]
+            finally:
+                utils._pending_status = None
+                _stop_status_worker()
+    finally:
+        os.unlink(token_path)
+    print("test execution complete")
+
+
+def test_update_trainjob_status_from_atexit():
+    """An update made from an atexit handler is sent before the call returns."""
+    _stop_status_worker()
+    token_path = _make_token_file()
+    env = {
+        "KUBEFLOW_TRAINER_SERVER_URL": "https://trainer.example.com/status",
+        "KUBEFLOW_TRAINER_SERVER_TOKEN": token_path,
+    }
+    try:
+        with (
+            patch.dict(os.environ, env, clear=True),
+            patch.object(utils, "_cached_token", None),
+            patch.object(utils, "_get_status_session") as session_fn,
+            patch.object(utils.threading, "main_thread") as main_thread,
+            patch.object(utils.threading, "Thread") as thread_cls,
+            patch.object(utils.time, "sleep") as sleep,
+            patch.object(utils.time, "monotonic", return_value=1000.0) as clock,
+            patch.object(utils, "_exit_send_used", False),
+            patch.object(utils, "_last_update_time", 1000.0),
+        ):
+            post = session_fn.return_value.post
+            post.return_value = MagicMock(status_code=200, text="")
+            main_thread.return_value.is_alive.return_value = False
+            main_thread.return_value.ident = threading.get_ident()
+
+            assert utils.update_trainjob_status(progress_percent=100) is True
+
+            thread_cls.assert_not_called()
+            post.assert_called_once()
+            sleep.assert_not_called()
+
+            # Only one update skips the throttle window. A failed send is logged, not returned.
+            clock.return_value = 1002.0
+            post.return_value = MagicMock(status_code=500, text="error")
+            assert utils.update_trainjob_status(progress_percent=100) is True
+            assert post.call_count == 2
+            sleep.assert_called_once_with(3.0)
+    finally:
+        os.unlink(token_path)
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="requires os.fork")
+def test_update_trainjob_status_after_fork():
+    """A forked child can report even if another thread held the locks during the fork."""
+    _stop_status_worker()
+    held, release = threading.Event(), threading.Event()
+
+    def hold_locks():
+        with utils._status_cond, utils._token_lock, utils._session_lock:
+            held.set()
+            release.wait()
+
+    holder = threading.Thread(target=hold_locks)
+    token_path = _make_token_file()
+    env = {
+        "KUBEFLOW_TRAINER_SERVER_URL": "https://trainer.example.com/status",
+        "KUBEFLOW_TRAINER_SERVER_TOKEN": token_path,
+    }
+    try:
+        with (
+            patch.dict(os.environ, env, clear=True),
+            patch.object(utils, "_last_update_time", 0.0),
+            patch.object(utils, "_cached_token", None),
+            patch.object(utils.requests, "Session") as session_cls,
+            patch.object(utils, "_http_session", MagicMock(name="parent session")),
+        ):
+            session_cls.return_value.post.return_value = MagicMock(status_code=200, text="")
+            holder.start()
+            held.wait()
+            pid = os.fork()
+            if pid == 0:
+                signal.alarm(5)  # kills the child if it blocks on an inherited lock
+                utils.update_trainjob_status(progress_percent=50)
+                _wait_for(lambda: session_cls.return_value.post.called)
+                os._exit(0 if session_cls.return_value.post.call_count == 1 else 1)
+            _, status = os.waitpid(pid, 0)
+        assert status == 0
+    finally:
+        release.set()
+        holder.join()
+        os.unlink(token_path)
 
 
 @pytest.mark.parametrize(
