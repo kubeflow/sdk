@@ -206,3 +206,23 @@ def test_get_training_script_code(test_case: TestCase):
             match=test_case.expected_output,
         ):
             container_utils.get_training_script_code(trainer)
+
+
+def test_maybe_pull_image_logs_warning(caplog: pytest.LogCaptureFixture) -> None:
+    """maybe_pull_image emits a WARNING log when pulling an image."""
+    import logging
+    from unittest.mock import MagicMock
+
+    from kubeflow.trainer.backends.container.utils import maybe_pull_image
+
+    adapter = MagicMock()
+    adapter.image_exists.return_value = False
+
+    with caplog.at_level(logging.WARNING, logger="kubeflow.trainer.backends.container.utils"):
+        maybe_pull_image(adapter, "pytorch/pytorch:latest", "IfNotPresent")
+
+    assert any(
+        record.levelno == logging.WARNING and "pytorch/pytorch:latest" in record.message
+        for record in caplog.records
+    )
+    adapter.pull_image.assert_called_once_with("pytorch/pytorch:latest")
