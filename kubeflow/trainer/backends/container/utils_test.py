@@ -12,6 +12,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from unittest.mock import patch
+
 import pytest
 
 from kubeflow.common.constants import UNKNOWN
@@ -206,3 +208,25 @@ def test_get_training_script_code(test_case: TestCase):
             match=test_case.expected_output,
         ):
             container_utils.get_training_script_code(trainer)
+
+
+def test_build_environment_injects_trace_context():
+    """Test build_environment merges active trace context into the trainer env."""
+    trainer_env = {
+        "TEST_ENV": "test_value",
+        "TRACEPARENT": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
+        "TRACESTATE": "vendor=value",
+    }
+    trainer = types.CustomTrainer(
+        func=simple_train_func,
+        env={"TEST_ENV": "test_value"},
+    )
+
+    with patch.object(
+        container_utils,
+        "merge_trace_context_env",
+        return_value=trainer_env,
+    ) as mock_merge:
+        assert container_utils.build_environment(trainer) == trainer_env
+
+    mock_merge.assert_called_once_with({"TEST_ENV": "test_value"})

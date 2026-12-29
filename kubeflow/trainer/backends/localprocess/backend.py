@@ -20,6 +20,7 @@ import tempfile
 import time
 import uuid
 
+from kubeflow.common.utils import merge_trace_context_env
 from kubeflow.trainer.backends.base import RuntimeBackend
 from kubeflow.trainer.backends.localprocess import utils as local_utils
 from kubeflow.trainer.backends.localprocess.constants import local_runtimes
@@ -131,7 +132,7 @@ class LocalProcessBackend(RuntimeBackend):
             name=f"{trainjob_name}-train",
             command=training_command,
             execution_dir=venv_dir,
-            env=trainer.env,
+            env=merge_trace_context_env(trainer.env),
             dependencies=[],
         )
 
