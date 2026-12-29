@@ -168,6 +168,28 @@ def test_parse_source_url(test_case):
             },
         ),
         TestCase(
+            name="load from github path with trailing slash",
+            expected_status=SUCCESS,
+            config={
+                "github_path": "kubeflow/trainer/manifests/base/runtimes/",
+                "discovered_files": ["torch_distributed.yaml"],
+                "expected_runtime_name": constants.DEFAULT_TRAINING_RUNTIME,
+                "expected_framework": "torch",
+                "expected_path": "manifests/base/runtimes",
+            },
+        ),
+        TestCase(
+            name="load from github repo with trailing slash uses default path",
+            expected_status=SUCCESS,
+            config={
+                "github_path": "kubeflow/trainer/",
+                "discovered_files": ["torch_distributed.yaml"],
+                "expected_runtime_name": constants.DEFAULT_TRAINING_RUNTIME,
+                "expected_framework": "torch",
+                "expected_path": "manifests/base/runtimes",
+            },
+        ),
+        TestCase(
             name="load from github no files",
             expected_status=SUCCESS,
             config={
@@ -215,6 +237,12 @@ def test_load_from_github_url(test_case):
                 mock_fetch.return_value = runtime_yaml
 
                 runtimes = runtime_loader._load_from_github_url(test_case.config["github_path"])
+
+                if "expected_path" in test_case.config:
+                    assert (
+                        mock_discover.call_args.kwargs["path"] == test_case.config["expected_path"]
+                    )
+                    assert mock_fetch.call_args.kwargs["path"] == test_case.config["expected_path"]
 
                 if "expected_count" in test_case.config:
                     assert len(runtimes) == test_case.config["expected_count"]
@@ -381,13 +409,59 @@ def test_create_default_runtimes():
             config={
                 "html_content": """
                 <html>
-                    <a>torch_distributed.yaml</a>
-                    <a>deepspeed_distributed.yaml</a>
-                    <a>kustomization.yaml</a>
+                    <a href="/kubeflow/trainer/blob/master/manifests/base/runtimes/torch_distributed.yaml">torch_distributed.yaml</a>
+                    <a href="/kubeflow/trainer/blob/master/manifests/base/runtimes/deepspeed_distributed.yaml">deepspeed_distributed.yaml</a>
+                    <a href="/kubeflow/trainer/blob/master/manifests/base/runtimes/kustomization.yaml">kustomization.yaml</a>
                 </html>
                 """,
                 "expected_files": ["torch_distributed.yaml", "deepspeed_distributed.yaml"],
                 "excluded_files": ["kustomization.yaml"],
+            },
+        ),
+        TestCase(
+            name="discover runtime files ignores files outside the runtimes path",
+            expected_status=SUCCESS,
+            config={
+                "html_content": """
+                <html>
+                    <a href="/kubeflow/trainer/blob/master/manifests/base/runtimes/torch_distributed.yaml">torch_distributed.yaml</a>
+                    <script type="application/json">
+                    {"items":[
+                        {"name":".coderabbit.yaml","path":".coderabbit.yaml","contentType":"file"},
+                        {"name":".golangci.yaml","path":".golangci.yaml","contentType":"file"},
+                        {"name":".kube-linter.yaml","path":".kube-linter.yaml","contentType":"file"},
+                        {"name":"values.yaml","path":"charts/values.yaml","contentType":"file"}
+                    ]}
+                    </script>
+                </html>
+                """,
+                "expected_files": ["torch_distributed.yaml"],
+                "excluded_files": [
+                    "coderabbit.yaml",
+                    "golangci.yaml",
+                    "kube-linter.yaml",
+                    "values.yaml",
+                ],
+            },
+        ),
+        TestCase(
+            name="discover runtime files ignores paths that only end with the runtimes path",
+            expected_status=SUCCESS,
+            config={
+                "html_content": """
+                <html>
+                    <a href="/kubeflow/trainer/blob/master/manifests/base/runtimes/torch_distributed.yaml">torch_distributed.yaml</a>
+                    <a href="/kubeflow/trainer/blob/master/archive/manifests/base/runtimes/old_link.yaml">old_link.yaml</a>
+                    <script type="application/json">
+                    {"items":[
+                        {"name":"jax_distributed.yaml","path":"manifests/base/runtimes/jax_distributed.yaml","contentType":"file"},
+                        {"name":"old_json.yaml","path":"archive/manifests/base/runtimes/old_json.yaml","contentType":"file"}
+                    ]}
+                    </script>
+                </html>
+                """,
+                "expected_files": ["torch_distributed.yaml", "jax_distributed.yaml"],
+                "excluded_files": ["old_link.yaml", "old_json.yaml"],
             },
         ),
         TestCase(
@@ -396,7 +470,7 @@ def test_create_default_runtimes():
             config={
                 "html_content": """
                 <html>
-                    <a>custom_runtime.yaml</a>
+                    <a href="/myorg/myrepo/blob/master/custom/path/custom_runtime.yaml">custom_runtime.yaml</a>
                 </html>
                 """,
                 "expected_files": ["custom_runtime.yaml"],
