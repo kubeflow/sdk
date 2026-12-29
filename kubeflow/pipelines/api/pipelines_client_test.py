@@ -169,3 +169,19 @@ class TestUnknownAttribute:
 
         with pytest.raises(AttributeError, match="has no attribute"):
             kp.nonexistent_thing  # noqa: B018
+
+    def test_dir_includes_all_exports_without_importing_kfp(self):
+        import sys
+
+        import kubeflow.pipelines as kp
+
+        saved_kfp = {k: v for k, v in sys.modules.items() if k == "kfp" or k.startswith("kfp.")}
+        for k in saved_kfp:
+            del sys.modules[k]
+        try:
+            exported = dir(kp)
+            for name in kp.__all__:
+                assert name in exported
+            assert "kfp" not in sys.modules
+        finally:
+            sys.modules.update(saved_kfp)
