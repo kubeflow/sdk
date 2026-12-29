@@ -179,3 +179,45 @@ def test_hugging_face_dataset_initializer(test_case: TestCase):
         assert test_case.expected_status == FAILED
         assert type(e) is test_case.expected_error
     print("test execution complete")
+
+
+@pytest.mark.parametrize(
+    "trainer_type, kwargs",
+    [
+        (types.CustomTrainer, {"func": print}),
+        (types.CustomTrainerContainer, {"image": "example.com/train:latest"}),
+    ],
+)
+@pytest.mark.parametrize(
+    "test_case",
+    [
+        TestCase(name="no env", expected_status=SUCCESS, config={"env": None}),
+        TestCase(name="string value", expected_status=SUCCESS, config={"env": {"EPOCHS": "10"}}),
+        TestCase(
+            name="integer value",
+            expected_status=FAILED,
+            config={"env": {"LR": "0.1", "EPOCHS": 10}},
+            expected_output="env variable 'EPOCHS' must be a string, got 10 of type int",
+            expected_error=ValueError,
+        ),
+        TestCase(
+            name="None value",
+            expected_status=FAILED,
+            config={"env": {"TOKEN": None}},
+            expected_output="env variable 'TOKEN' must be a string, got None of type NoneType",
+            expected_error=ValueError,
+        ),
+    ],
+)
+def test_custom_trainer_env(trainer_type, kwargs, test_case: TestCase):
+    """Test that custom trainers name the env variable that is not a string."""
+    print("Executing test:", test_case.name)
+
+    if test_case.expected_status == SUCCESS:
+        trainer = trainer_type(**kwargs, **test_case.config)
+        assert trainer.env == test_case.config["env"]
+    else:
+        with pytest.raises(test_case.expected_error) as exc_info:
+            trainer_type(**kwargs, **test_case.config)
+        assert str(exc_info.value) == test_case.expected_output
+    print("test execution complete")

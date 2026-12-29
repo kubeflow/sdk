@@ -22,6 +22,16 @@ import kubeflow.common.constants as common_constants
 from kubeflow.trainer.constants import constants
 
 
+def _validate_env(env: dict[str, str] | None) -> None:
+    """Check that every environment variable value is a string."""
+    for name, value in (env or {}).items():
+        if not isinstance(value, str):
+            raise ValueError(
+                f"env variable '{name}' must be a string, "
+                f"got {value!r} of type {type(value).__name__}"
+            )
+
+
 # Configuration for the Custom Trainer.
 @dataclass
 class CustomTrainer:
@@ -61,6 +71,10 @@ class CustomTrainer:
     resources_per_node: dict | None = None
     env: dict[str, str] | None = None
 
+    def __post_init__(self):
+        """Validate the environment variables."""
+        _validate_env(self.env)
+
 
 # Configuration for the Custom Trainer Container.
 @dataclass
@@ -87,6 +101,10 @@ class CustomTrainerContainer:
     num_nodes: int | None = None
     resources_per_node: dict | None = None
     env: dict[str, str] | None = None
+
+    def __post_init__(self):
+        """Validate the environment variables."""
+        _validate_env(self.env)
 
 
 # The Kind name for the ClusterTrainingRuntime, TrainingRuntime.
