@@ -426,6 +426,12 @@ def validate_spark_connect_url(url: str) -> bool:
         raise ValueError("Host is required in Spark Connect URL")
     if not parsed.port:
         raise ValueError("Port is required in Spark Connect URL")
+    path_prefix, _, _ = parsed.path.partition(";")
+    if path_prefix not in ("", "/"):
+        raise ValueError(
+            f"Spark Connect URL path prefix '{path_prefix}' is not supported by PySpark. "
+            "Expected an empty path or '/' before ';' parameters."
+        )
     return True
 
 

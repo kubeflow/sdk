@@ -112,7 +112,7 @@ class SparkClient:
         """
         if base_url:
             validate_spark_connect_url(base_url)
-            if token is not None:
+            if token:
                 base_url = add_spark_connect_token(base_url, token)
             return SparkSession.builder.remote(base_url).getOrCreate()
 

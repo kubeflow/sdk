@@ -30,6 +30,7 @@ from kubeflow.spark.backends.kubernetes.utils import (
     _resolve_executor_resources,
     _validate_cpu_value,
     _validate_spark_conf,
+    add_spark_connect_token,
     apply_options,
     build_service_url,
     build_spark_connect_cr,
@@ -468,6 +469,19 @@ def test_validate_spark_conf(test_case: TestCase) -> None:
             expected_output="Host is required",
         ),
         TestCase(
+            name="valid spark connect url with parameters",
+            expected_status=SUCCESS,
+            config={"url": "sc://spark-server:15002/;use_ssl=true"},
+            expected_output=True,
+        ),
+        TestCase(
+            name="non-root path prefix rejected",
+            expected_status=FAILED,
+            config={"url": "sc://spark-server:15002/spark/;use_ssl=true"},
+            expected_error=ValueError,
+            expected_output="not supported by PySpark",
+        ),
+        TestCase(
             name="missing hostname with malformed port",
             expected_status=FAILED,
             config={"url": "sc://:abc"},
@@ -491,6 +505,53 @@ def test_validate_spark_connect_url(test_case: TestCase) -> None:
             validate_spark_connect_url(test_case.config["url"])
 
     print("test execution complete")
+
+
+@pytest.mark.parametrize(
+    "test_case",
+    [
+        TestCase(
+            name="preserves path prefix and existing parameters",
+            expected_status=SUCCESS,
+            config={"url": "sc://server:15002/spark/;use_ssl=true", "token": "team-token"},
+            expected_output="sc://server:15002/spark/;use_ssl=true;token=team-token",
+        ),
+        TestCase(
+            name="preserves path prefix without trailing slash",
+            expected_status=SUCCESS,
+            config={"url": "sc://server:15002/spark", "token": "team-token"},
+            expected_output="sc://server:15002/spark/;token=team-token",
+        ),
+        TestCase(
+            name="rejects empty token",
+            expected_status=FAILED,
+            config={"url": "sc://server:15002", "token": ""},
+            expected_error=ValueError,
+            expected_output="token must be a non-empty string",
+        ),
+        TestCase(
+            name="rejects whitespace-only token",
+            expected_status=FAILED,
+            config={"url": "sc://server:15002", "token": "   "},
+            expected_error=ValueError,
+            expected_output="token must be a non-empty string",
+        ),
+    ],
+)
+def test_add_spark_connect_token(test_case: TestCase) -> None:
+    """Tests add_spark_connect_token."""
+
+    if test_case.expected_status == SUCCESS:
+        assert (
+            add_spark_connect_token(test_case.config["url"], test_case.config["token"])
+            == test_case.expected_output
+        )
+    else:
+        with pytest.raises(
+            test_case.expected_error,
+            match=test_case.expected_output,
+        ):
+            add_spark_connect_token(test_case.config["url"], test_case.config["token"])
 
 
 @pytest.mark.parametrize(

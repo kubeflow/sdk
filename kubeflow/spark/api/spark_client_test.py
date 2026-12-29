@@ -109,19 +109,13 @@ def test_create_and_connect(test_case: TestCase):
             expected_output="sc://server:15002/;token=a%3Db%3Bc%2Fd",
         ),
         TestCase(
-            name="token keeps path prefix and existing url parameters",
-            expected_status=SUCCESS,
+            name="non-root path prefix raises ValueError before building session",
+            expected_status=FAILED,
             config={
                 "base_url": "sc://server:15002/spark/;use_ssl=true",
                 "token": "team-token",
             },
-            expected_output="sc://server:15002/spark/;use_ssl=true;token=team-token",
-        ),
-        TestCase(
-            name="token keeps path prefix without trailing slash",
-            expected_status=SUCCESS,
-            config={"base_url": "sc://server:15002/spark", "token": "team-token"},
-            expected_output="sc://server:15002/spark/;token=team-token",
+            expected_error=ValueError,
         ),
         TestCase(
             name="token and a url with a token raise ValueError",
@@ -130,10 +124,10 @@ def test_create_and_connect(test_case: TestCase):
             expected_error=ValueError,
         ),
         TestCase(
-            name="empty token raises ValueError",
-            expected_status=FAILED,
+            name="empty token connects without adding token parameter",
+            expected_status=SUCCESS,
             config={"base_url": "sc://server:15002", "token": ""},
-            expected_error=ValueError,
+            expected_output="sc://server:15002",
         ),
         TestCase(
             name="whitespace-only token raises ValueError",
