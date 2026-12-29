@@ -29,7 +29,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 import json
 import logging
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any
 import urllib.error
 import urllib.request
@@ -439,8 +439,13 @@ def _parse_source_url(source: str) -> tuple[str, str]:
         return ("http", source)
     elif source.startswith("file://"):
         return ("file", source[7:])  # Remove 'file://'
-    elif source.startswith("/"):
-        # Absolute path without file:// prefix
+    elif (
+        source.startswith("/")
+        or source == "~"
+        or source.startswith(("~/", "~\\"))
+        or PureWindowsPath(source).is_absolute()
+    ):
+        # Absolute or home-relative path without file:// prefix
         return ("file", source)
     else:
         raise ValueError(
@@ -624,10 +629,10 @@ def get_training_runtime_from_sources(name: str, sources: list[str]) -> base_typ
     Raises:
         ValueError: If the runtime is not found
     """
-    for rt in list_training_runtimes_from_sources(sources):
+    runtimes = list_training_runtimes_from_sources(sources)
+    for rt in runtimes:
         if rt.name == name:
             return rt
     raise ValueError(
-        f"Runtime '{name}' not found. Available runtimes: "
-        f"{[rt.name for rt in list_training_runtimes_from_sources(sources)]}"
+        f"Runtime '{name}' not found. Available runtimes: {[rt.name for rt in runtimes]}"
     )

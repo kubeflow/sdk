@@ -122,6 +122,48 @@ SAMPLE_RUNTIME_YAML = {
             },
         ),
         TestCase(
+            name="parse tilde home path",
+            expected_status=SUCCESS,
+            config={
+                "url": "~/runtimes/runtime.yaml",
+                "expected_type": "file",
+                "expected_path": "~/runtimes/runtime.yaml",
+            },
+        ),
+        TestCase(
+            name="parse bare tilde path",
+            expected_status=SUCCESS,
+            config={
+                "url": "~",
+                "expected_type": "file",
+                "expected_path": "~",
+            },
+        ),
+        TestCase(
+            name="parse windows absolute path with backslashes",
+            expected_status=SUCCESS,
+            config={
+                "url": r"C:\runtimes\runtime.yaml",
+                "expected_type": "file",
+                "expected_path": r"C:\runtimes\runtime.yaml",
+            },
+        ),
+        TestCase(
+            name="parse windows absolute path with forward slashes",
+            expected_status=SUCCESS,
+            config={
+                "url": "C:/runtimes/runtime.yaml",
+                "expected_type": "file",
+                "expected_path": "C:/runtimes/runtime.yaml",
+            },
+        ),
+        TestCase(
+            name="parse relative path rejected",
+            expected_status=FAILED,
+            config={"url": "relative/path/runtime.yaml"},
+            expected_error=ValueError,
+        ),
+        TestCase(
             name="parse unsupported scheme",
             expected_status=FAILED,
             config={"url": "ftp://example.com/runtime.yaml"},
@@ -640,3 +682,29 @@ def test_parse_runtime_yaml_extracts_image(test_case):
     except Exception as e:
         assert type(e) is test_case.expected_error
     print("test execution complete")
+
+
+def test_get_training_runtime_from_sources_loads_once_on_missing():
+    """Test that get_training_runtime_from_sources does not re-fetch on missing runtime."""
+    existing_runtime = base_types.Runtime(
+        name=constants.DEFAULT_TRAINING_RUNTIME,
+        trainer=base_types.RuntimeTrainer(
+            trainer_type=base_types.TrainerType.CUSTOM_TRAINER,
+            framework="torch",
+            num_nodes=1,
+            image="example.com/container",
+        ),
+        kind=base_types.RuntimeKind.TRAINING_RUNTIME,
+    )
+
+    with patch(
+        "kubeflow.trainer.backends.container.runtime_loader.list_training_runtimes_from_sources",
+        return_value=[existing_runtime],
+    ) as mock_list:
+        with pytest.raises(ValueError, match="missing-runtime") as exc_info:
+            runtime_loader.get_training_runtime_from_sources(
+                "missing-runtime", ["github://kubeflow/trainer"]
+            )
+
+        assert constants.DEFAULT_TRAINING_RUNTIME in str(exc_info.value)
+        mock_list.assert_called_once_with(["github://kubeflow/trainer"])
