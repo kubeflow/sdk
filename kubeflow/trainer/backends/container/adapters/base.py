@@ -25,6 +25,23 @@ from __future__ import annotations
 import abc
 from collections.abc import Iterator
 
+import requests
+
+
+def _is_wait_timeout(exc: BaseException) -> bool:
+    """Return True if an exception or its cause chain indicates a wait timeout."""
+    seen: set[int] = set()
+    cur: BaseException | None = exc
+    while cur is not None and id(cur) not in seen:
+        seen.add(id(cur))
+        if isinstance(cur, (TimeoutError, requests.exceptions.Timeout)):
+            return True
+        msg = str(cur).lower()
+        if "timeout" in msg or "timed out" in msg:
+            return True
+        cur = cur.__cause__ or cur.__context__
+    return False
+
 
 class BaseContainerClientAdapter(abc.ABC):
     """
@@ -211,3 +228,11 @@ class BaseContainerClientAdapter(abc.ABC):
             TimeoutError: If timeout is reached before container exits
         """
         raise NotImplementedError()
+
+    @staticmethod
+    def _raise_if_wait_timeout(exc: Exception, container_id: str, timeout: int | None) -> None:
+        """Raise TimeoutError if ``exc`` represents a container wait timeout."""
+        if _is_wait_timeout(exc):
+            raise TimeoutError(
+                f"Container {container_id} did not exit within {timeout} seconds"
+            ) from exc
