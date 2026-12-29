@@ -73,6 +73,9 @@ class BaseContainerClientAdapter(abc.ABC):
         labels: dict[str, str],
         volumes: dict[str, dict[str, str]],
         working_dir: str,
+        *,
+        cpus: float | None = None,
+        mem_limit: int | None = None,
     ) -> str:
         """
         Create and start a container.
@@ -86,6 +89,8 @@ class BaseContainerClientAdapter(abc.ABC):
             labels: Container labels
             volumes: Volume mounts
             working_dir: Working directory
+            cpus: Fractional CPU limit for the container, or None for the runtime default
+            mem_limit: Memory limit in bytes, or None for the runtime default
 
         Returns:
             Container ID

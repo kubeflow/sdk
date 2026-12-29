@@ -350,6 +350,11 @@ class ContainerBackend(RuntimeBackend):
             else:
                 logger.debug("No GPU specified, using 1 process per node")
 
+            # The container runs the training itself, so the cpu and memory the
+            # trainer asked for become the container's own limits. They used to be
+            # dropped here, which left the runtime defaults in place.
+            cpus, mem_limit = container_utils.container_resource_limits(trainer.resources_per_node)
+
             # Create N containers (one per node)
             master_container_id = None
             master_ip = None
@@ -434,6 +439,8 @@ class ContainerBackend(RuntimeBackend):
                     labels=labels,
                     volumes=volumes,
                     working_dir=constants.WORKSPACE_PATH,
+                    cpus=cpus,
+                    mem_limit=mem_limit,
                 )
 
                 logger.debug(f"Started container {container_name} (ID: {container_id[:12]})")
