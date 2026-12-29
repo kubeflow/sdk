@@ -40,12 +40,12 @@ def _run(command_env: dict[str, str] | None, var: str = _VAR) -> str:
 
 
 def test_localjob_inherits_parent_environment(monkeypatch):
-    """A parent-only variable is inherited by the subprocess."""
+    """The subprocess sees both parent-only and user-only variables."""
     monkeypatch.setenv(_VAR, "from-parent")
+    user_env = {"KUBEFLOW_SDK_TEST_OTHER": "from-user"}
 
-    out = _run({"KUBEFLOW_SDK_TEST_OTHER": "from-user"})
-
-    assert f"{_VAR}=[from-parent]" in out
+    assert f"{_VAR}=[from-parent]" in _run(user_env)
+    assert "KUBEFLOW_SDK_TEST_OTHER=[from-user]" in _run(user_env, "KUBEFLOW_SDK_TEST_OTHER")
 
 
 def test_localjob_inherits_parent_environment_when_env_is_none(monkeypatch):
@@ -96,3 +96,11 @@ def test_localjob_reads_environment_at_start(monkeypatch):
 
     assert job.success, f"job did not succeed: {job.stdout!r}"
     assert f"{_VAR}=[set-after-construction]" in job.stdout
+
+
+def test_localjob_does_not_inherit_pip_user(monkeypatch):
+    """An inherited PIP_USER would make pip fail inside the job's venv."""
+    monkeypatch.setenv("PIP_USER", "1")
+
+    assert "PIP_USER=[<MISSING>]" in _run(None, "PIP_USER")
+    assert "PIP_USER=[0]" in _run({"PIP_USER": "0"}, "PIP_USER")

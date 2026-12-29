@@ -84,7 +84,11 @@ class LocalJob(threading.Thread):
             # Kubernetes backend, where container env is layered over the image
             # environment). os.environ is read here, at launch time, so variables
             # set between constructing the job and starting it are still inherited.
-            env = {**os.environ, **self.env}
+            env = dict(os.environ)
+            # The training script installs packages into its own venv, where pip
+            # rejects user installs, so an inherited PIP_USER would fail the job.
+            env.pop("PIP_USER", None)
+            env.update(self.env)
 
             self._process = subprocess.Popen(
                 self.command,
