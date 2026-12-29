@@ -383,7 +383,7 @@ class TestReplicatedJobPatch:
     """Test ReplicatedJobPatch validation."""
 
     @pytest.mark.parametrize("name", ["", "   ", 123])
-    def test_replicated_job_patch_rejects_invalid_name(self, name):
+    def test_replicated_job_patch_rejects_invalid_name(self, name: str | int) -> None:
         """Test ReplicatedJobPatch validates replicated job name."""
         with pytest.raises(ValueError, match="ReplicatedJob name must be a non-empty string"):
             ReplicatedJobPatch(name=name)

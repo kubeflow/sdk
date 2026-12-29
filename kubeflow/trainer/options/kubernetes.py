@@ -255,7 +255,7 @@ class ReplicatedJobPatch:
     name: str
     template: JobTemplatePatch | None = None
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         """Validate replicated job patch configuration."""
         if not isinstance(self.name, str) or not self.name.strip():
             raise ValueError("ReplicatedJob name must be a non-empty string")
