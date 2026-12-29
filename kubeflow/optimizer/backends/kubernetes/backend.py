@@ -284,17 +284,11 @@ class KubernetesBackend(RuntimeBackend):
         if not status.issubset(job_statuses):
             raise ValueError(f"Expected status {status} must be a subset of {job_statuses}")
 
-        if polling_interval <= 0:
-            raise ValueError(
-                f"Polling interval must be a positive number, got polling_interval={polling_interval}"
-            )
-        if polling_interval >= timeout:
-            raise ValueError(
-                f"Polling interval must be strictly less than timeout. "
-                f"Received polling_interval={polling_interval}, timeout={timeout}"
-            )
+        common_utils.validate_wait_for_job_status(polling_interval, timeout)
 
-        for _ in range(round(timeout / polling_interval)):
+        deadline = time.monotonic() + timeout
+
+        while True:
             optimization_job = self.get_job(name)
             logger.debug(
                 f"{constants.OPTIMIZATION_JOB_KIND} {name}, status {optimization_job.status}"
@@ -314,12 +308,14 @@ class KubernetesBackend(RuntimeBackend):
             if optimization_job.status in status:
                 return optimization_job
 
-            time.sleep(polling_interval)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError(
+                    f"Timeout waiting for {constants.OPTIMIZATION_JOB_KIND} {name} to reach "
+                    f"status: {status}"
+                )
 
-        raise TimeoutError(
-            f"Timeout waiting for {constants.OPTIMIZATION_JOB_KIND} {name} to reach status: "
-            f"{status}"
-        )
+            time.sleep(min(polling_interval, remaining))
 
     def delete_job(self, name: str):
         """Delete the OptimizationJob"""
