@@ -1709,8 +1709,9 @@ def test_update_trainjob_status_from_atexit():
             patch.object(utils.threading, "main_thread") as main_thread,
             patch.object(utils.threading, "Thread") as thread_cls,
             patch.object(utils.time, "sleep") as sleep,
+            patch.object(utils.time, "monotonic", return_value=1000.0) as clock,
             patch.object(utils, "_exit_send_used", False),
-            patch.object(utils, "_last_update_time", time.monotonic()),
+            patch.object(utils, "_last_update_time", 1000.0),
         ):
             post = session_fn.return_value.post
             post.return_value = MagicMock(status_code=200, text="")
@@ -1724,11 +1725,11 @@ def test_update_trainjob_status_from_atexit():
             sleep.assert_not_called()
 
             # Only one update skips the throttle window. A failed send is logged, not returned.
+            clock.return_value = 1002.0
             post.return_value = MagicMock(status_code=500, text="error")
             assert utils.update_trainjob_status(progress_percent=100) is True
             assert post.call_count == 2
-            sleep.assert_called_once()
-            assert 4 < sleep.call_args.args[0] <= 5
+            sleep.assert_called_once_with(3.0)
     finally:
         os.unlink(token_path)
 
