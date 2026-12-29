@@ -52,7 +52,7 @@ class OptimizerClient:
             >>> client = OptimizerClient()
         """
         # Set the default backend config.
-        if not backend_config:
+        if backend_config is None:
             backend_config = KubernetesBackendConfig()
 
         if isinstance(backend_config, KubernetesBackendConfig):
