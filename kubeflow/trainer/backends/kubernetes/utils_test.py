@@ -12,7 +12,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import inspect
 import os
+from pathlib import Path
+import subprocess
 import tempfile
 import time
 from unittest.mock import MagicMock, patch
@@ -54,6 +57,11 @@ def sample_train_func() -> None:
 def sample_train_func_kwargs(a: int, b: str, c: float) -> str:
     """Sample training function with kwargs."""
     return "ok"
+
+
+def sample_train_func_shell_chars() -> None:
+    """Sample training function with characters that bash expands."""
+    print("cost: $5, home: $HOME, $(echo sub), `echo tick`, back\\slash")
 
 
 # --------------------------
@@ -417,7 +425,7 @@ def test_get_script_for_python_packages(test_case):
                 "bash",
                 "-c",
                 (
-                    "\nread -r -d '' SCRIPT << EOM\n\n"
+                    "\nread -r -d '' SCRIPT << 'EOM'\n\n"
                     "def sample_train_func() -> None:\n"
                     '    """Sample training function."""\n'
                     '    print("Hello World")\n\n'
@@ -440,7 +448,7 @@ def test_get_script_for_python_packages(test_case):
                 "bash",
                 "-c",
                 (
-                    "\nread -r -d '' SCRIPT << EOM\n\n"
+                    "\nread -r -d '' SCRIPT << 'EOM'\n\n"
                     "def sample_train_func() -> None:\n"
                     '    """Sample training function."""\n'
                     '    print("Hello World")\n\n'
@@ -487,7 +495,7 @@ def test_get_script_for_python_packages(test_case):
                 "bash",
                 "-c",
                 (
-                    "\nread -r -d '' SCRIPT << EOM\n\n"
+                    "\nread -r -d '' SCRIPT << 'EOM'\n\n"
                     "def sample_train_func() -> None:\n"
                     '    """Sample training function."""\n'
                     '    print("Hello World")\n\n'
@@ -510,7 +518,7 @@ def test_get_script_for_python_packages(test_case):
                 "bash",
                 "-c",
                 (
-                    "\nread -r -d '' SCRIPT << EOM\n\n"
+                    "\nread -r -d '' SCRIPT << 'EOM'\n\n"
                     "def sample_train_func_kwargs(a: int, b: str, c: float) -> str:\n"
                     '    """Sample training function with kwargs."""\n'
                     '    return "ok"\n\n'
@@ -554,7 +562,7 @@ def test_get_script_for_python_packages(test_case):
                     '    cat "$LOG_FILE" >&2\n'
                     "    exit 1\n"
                     "fi\n\n"
-                    "\nread -r -d '' SCRIPT << EOM\n\n"
+                    "\nread -r -d '' SCRIPT << 'EOM'\n\n"
                     "def sample_train_func() -> None:\n"
                     '    """Sample training function."""\n'
                     '    print("Hello World")\n\n'
@@ -582,6 +590,26 @@ def test_get_command_using_train_func(test_case: TestCase):
 
     except Exception as e:
         assert type(e) is test_case.expected_error
+
+
+def test_get_command_using_train_func_writes_source_unchanged(tmp_path: Path) -> None:
+    """The exec script must write the training function to the file without shell expansion."""
+    runtime = _build_runtime()
+    runtime.trainer.set_command(
+        ("bash", "-c", constants.EXEC_FUNC_SCRIPT.replace("__ENTRYPOINT__", "true"))
+    )
+
+    command = utils.get_command_using_train_func(
+        runtime=runtime,
+        train_func=sample_train_func_shell_chars,
+        train_func_parameters=None,
+        pip_index_urls=constants.DEFAULT_PIP_INDEX_URLS,
+        packages_to_install=None,
+    )
+    subprocess.run(command, cwd=tmp_path, check=True)
+
+    written = (tmp_path / os.path.basename(__file__)).read_text()
+    assert inspect.getsource(sample_train_func_shell_chars) in written
 
 
 @pytest.mark.parametrize(
