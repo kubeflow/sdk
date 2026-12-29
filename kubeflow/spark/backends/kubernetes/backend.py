@@ -900,6 +900,7 @@ class KubernetesBackend(RuntimeBackend):
     def _is_supported_func_arg(
         self,
         value: Any,
+        ancestors: frozenset[int] = frozenset(),
     ) -> bool:
         """Return whether a FuncJob argument value is supported."""
 
@@ -912,15 +913,18 @@ class KubernetesBackend(RuntimeBackend):
         if isinstance(value, float):
             return math.isfinite(value)
 
-        if isinstance(value, (list, tuple)):
-            return all(self._is_supported_func_arg(v) for v in value)
+        # Track only the current path so sibling arguments can share containers.
+        if not isinstance(value, (list, tuple, dict)) or id(value) in ancestors:
+            return False
 
+        ancestors = ancestors | {id(value)}
         if isinstance(value, dict):
             return all(
-                isinstance(k, str) and self._is_supported_func_arg(v) for k, v in value.items()
+                isinstance(k, str) and self._is_supported_func_arg(v, ancestors)
+                for k, v in value.items()
             )
 
-        return False
+        return all(self._is_supported_func_arg(v, ancestors) for v in value)
 
     def _validate_func_job(
         self,

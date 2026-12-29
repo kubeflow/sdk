@@ -1311,6 +1311,20 @@ def test_validate_func_job(kubernetes_backend, test_case):
     print("Test execution complete.")
 
 
+def test_validate_func_job_rejects_circular_args(kubernetes_backend):
+    values = []
+    values.append({"parent": values})
+    job = FuncJob(func=sample_func_with_args, func_args={"name": "spark", "count": values})
+
+    with pytest.raises(ValueError, match="func_args"):
+        kubernetes_backend._validate_func_job(job)
+
+
+def test_supported_func_arg_allows_shared_values(kubernetes_backend):
+    shared = [1, 2]
+    assert kubernetes_backend._is_supported_func_arg({"left": shared, "right": shared})
+
+
 @pytest.mark.parametrize(
     "test_case",
     [
