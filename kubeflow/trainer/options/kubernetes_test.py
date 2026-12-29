@@ -158,6 +158,24 @@ class TestKubernetesOptionApplication:
 
         assert job_spec == expected_spec
 
+    @pytest.mark.parametrize(
+        "option_class,field", [(Labels, "labels"), (Annotations, "annotations")]
+    )
+    def test_repeated_metadata_options_merge(self, option_class, field, mock_kubernetes_backend):
+        """Test repeated Labels/Annotations merge, with the later option winning on conflicts."""
+        first = {"team": "ml-platform", "env": "dev"}
+
+        job_spec = {}
+        option_class(first)(job_spec, None, mock_kubernetes_backend)
+        option_class({"env": "prod", "experiment": "exp-42"})(
+            job_spec, None, mock_kubernetes_backend
+        )
+
+        assert job_spec == {
+            "metadata": {field: {"team": "ml-platform", "env": "prod", "experiment": "exp-42"}}
+        }
+        assert first == {"team": "ml-platform", "env": "dev"}
+
 
 class TestTrainerOptionValidation:
     """Test validation of trainer-specific options."""
