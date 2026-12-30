@@ -102,6 +102,12 @@ support on a single host.
    )
    job_name = client.train(trainer=trainer)
 
+.. note::
+
+   With Podman, node containers join a bridge network so they can reach each other.
+   On Linux this needs the ``nft`` command. If a job fails with
+   ``unable to execute "nft"``, install the ``nftables`` package.
+
 .. _container-host-configuration:
 
 Container Host Configuration

@@ -1575,7 +1575,7 @@ requires-dist = [
     { name = "kubeflow-trainer-api", specifier = ">=2.4.0,<2.5" },
     { name = "kubernetes", specifier = ">=27.2.0,<36.0.0" },
     { name = "model-registry", marker = "extra == 'hub'", specifier = ">=0.3.14,<0.4" },
-    { name = "podman", marker = "extra == 'podman'", specifier = ">=5.6.0" },
+    { name = "podman", marker = "extra == 'podman'", specifier = ">=5.7.0" },
     { name = "pydantic", specifier = ">=2.10.0" },
     { name = "pyspark-client", marker = "extra == 'spark'", specifier = "==4.2.1" },
     { name = "requests", specifier = ">=2.25.0" },
