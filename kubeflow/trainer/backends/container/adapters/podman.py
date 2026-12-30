@@ -25,8 +25,11 @@ Key differences from Docker:
 """
 
 from collections.abc import Iterator
+import logging
 
 from kubeflow.trainer.backends.container.adapters.base import BaseContainerClientAdapter
+
+logger = logging.getLogger(__name__)
 
 
 class PodmanClientAdapter(BaseContainerClientAdapter):
@@ -94,7 +97,7 @@ class PodmanClientAdapter(BaseContainerClientAdapter):
         working_dir: str,
     ) -> str:
         """Create and start a Podman container."""
-        container = self.client.containers.run(
+        container = self.client.containers.create(
             image=image,
             command=command,
             name=name,
@@ -106,9 +109,16 @@ class PodmanClientAdapter(BaseContainerClientAdapter):
             environment=environment,
             labels=labels,
             volumes=volumes,
-            detach=True,
-            remove=False,
         )
+        try:
+            container.start()
+        except Exception:
+            # The caller never gets the ID, so remove the container here or it is left behind.
+            try:
+                container.remove(force=True)
+            except Exception as e:
+                logger.warning(f"Failed to remove container {name} after it could not start: {e}")
+            raise
         return container.id
 
     def get_container(self, container_id: str):
