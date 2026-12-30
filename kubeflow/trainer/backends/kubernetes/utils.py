@@ -108,14 +108,66 @@ def get_runtime_trainer_container(
     return None
 
 
+def validate_runtime_cr(
+    runtime_cr: models.TrainerV1alpha1ClusterTrainingRuntime
+    | models.TrainerV1alpha1TrainingRuntime,
+) -> None:
+    """
+    Check that the runtime has the fields required to build a Runtime object.
+
+    mlPolicy is optional: the Trainer controller runs such runtimes with the PlainML plugin.
+
+    Raises:
+        ValueError: The runtime is invalid. The message names the runtime and the missing field.
+    """
+    kind = runtime_cr.kind or "Runtime"
+    if not (runtime_cr.metadata and runtime_cr.metadata.name):
+        raise ValueError(f"{kind} is invalid: missing metadata.name")
+    invalid = f"{kind} {runtime_cr.metadata.name} is invalid"
+
+    if not (
+        runtime_cr.spec
+        and runtime_cr.spec.template
+        and runtime_cr.spec.template.spec
+        and runtime_cr.spec.template.spec.replicated_jobs
+    ):
+        raise ValueError(f"{invalid}: missing spec.template.spec.replicatedJobs")
+    replicated_jobs = runtime_cr.spec.template.spec.replicated_jobs
+
+    for rjob in replicated_jobs:
+        if not (rjob.template.spec and rjob.template.spec.template.spec):
+            raise ValueError(
+                f"{invalid}: ReplicatedJob {rjob.name} is missing template.spec.template.spec"
+            )
+
+    trainer_container = get_runtime_trainer_container(replicated_jobs)
+    if not (trainer_container and trainer_container.image):
+        raise ValueError(
+            f"{invalid}: missing trainer container (a '{constants.NODE}' container with an "
+            f"image in a ReplicatedJob labeled {constants.TRAINJOB_ANCESTOR_LABEL})"
+        )
+
+    resources = trainer_container.resources
+    try:
+        get_container_devices(resources)
+    except Exception as e:
+        limits = sorted(resources.limits or {}) if resources else []
+        raise ValueError(
+            f"{invalid}: can't get the device type from trainer container limits {limits}"
+        ) from e
+
+
 def get_runtime_trainer(
     framework: str,
     replicated_jobs: list[models.JobsetV1alpha2ReplicatedJob],
-    ml_policy: models.TrainerV1alpha1MLPolicy,
+    ml_policy: models.TrainerV1alpha1MLPolicy | None,
 ) -> types.RuntimeTrainer:
     """
     Get the RuntimeTrainer object.
+
+    A runtime without mlPolicy is a PlainML runtime: one node and the default command.
     """
+    ml_policy = ml_policy or models.TrainerV1alpha1MLPolicy()
 
     trainer_container = get_runtime_trainer_container(replicated_jobs)
 

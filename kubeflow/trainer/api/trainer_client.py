@@ -74,6 +74,7 @@ class TrainerClient:
         Returns:
             A list of training runtimes from namespace-scoped
             and cluster-scoped resources. Returns an empty list if no runtimes are found.
+            Runtimes that can't be parsed are skipped with a warning.
 
         Raises:
             TimeoutError: Timeout occurred while listing runtimes.
@@ -102,7 +103,8 @@ class TrainerClient:
         Raises:
             TimeoutError: Timeout occurred while retrieving the runtime.
             RuntimeError: Failed to get the runtime.
-            ValueError: If the runtime does not exist (LocalProcess and Container backends).
+            ValueError: If the runtime does not exist (LocalProcess and Container backends)
+                or is invalid (Kubernetes backend).
 
         Examples:
             >>> from kubeflow.trainer import TrainerClient
