@@ -20,8 +20,13 @@ BaseContainerClientAdapter interface for Docker runtime.
 """
 
 from collections.abc import Iterator
+import logging
+
+from requests.exceptions import RequestException
 
 from kubeflow.trainer.backends.container.adapters.base import BaseContainerClientAdapter
+
+logger = logging.getLogger(__name__)
 
 
 class DockerClientAdapter(BaseContainerClientAdapter):
@@ -143,6 +148,30 @@ class DockerClientAdapter(BaseContainerClientAdapter):
             return True
         except Exception:
             return False
+
+    def warn_if_x86_emulation(self, image: str) -> None:
+        """Warn if the local x86 image may require emulation on an ARM Docker engine.
+
+        Args:
+            image: Name of the image, after it has been made available locally.
+        """
+        from docker.errors import DockerException
+
+        try:
+            if self.client.info().get("Architecture") not in {"aarch64", "arm64"}:
+                return
+            if self.client.images.get(image).attrs.get("Architecture") != "amd64":
+                return
+        except (DockerException, RequestException) as exc:
+            logger.debug("Could not check the Docker image architecture: %s", exc)
+            return
+
+        logger.warning(
+            "The default PyTorch image %s is linux/amd64 and may require emulation "
+            "on this ARM Docker engine. For native execution, pass a compatible "
+            "linux/arm64 image with CustomTrainer(image=...).",
+            image,
+        )
 
     def run_oneoff_container(self, image: str, command: list[str]) -> str:
         """Run a short-lived Docker container and return output."""

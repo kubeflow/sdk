@@ -33,6 +33,7 @@ from kubeflow.trainer.backends.container import runtime_loader
 from kubeflow.trainer.backends.container.adapters.base import (
     BaseContainerClientAdapter,
 )
+from kubeflow.trainer.backends.container.adapters.docker import DockerClientAdapter
 from kubeflow.trainer.backends.container.backend import ContainerBackend
 from kubeflow.trainer.backends.container.types import ContainerBackendConfig
 from kubeflow.trainer.constants import constants
@@ -252,6 +253,56 @@ def temp_workdir():
 def simple_train_func():
     """Simple training function for tests."""
     print("Training")
+
+
+@pytest.mark.parametrize(
+    ("engine_arch", "image_arch", "override", "expected_warning"),
+    [
+        ("aarch64", "amd64", None, True),
+        ("arm64", "arm64", None, False),
+        ("amd64", "amd64", None, False),
+        ("aarch64", "amd64", "example/custom:1", False),
+    ],
+)
+def test_train_warns_for_emulated_default_torch_image(
+    container_backend: ContainerBackend,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    engine_arch: str,
+    image_arch: str,
+    override: str | None,
+    expected_warning: bool,
+) -> None:
+    adapter = Mock(spec=DockerClientAdapter, wraps=container_backend._adapter)
+    adapter._runtime_type = "docker"
+    adapter.client = Mock()
+    adapter.warn_if_x86_emulation = lambda image: DockerClientAdapter.warn_if_x86_emulation(
+        adapter, image
+    )
+    adapter.client.info.return_value = {"Architecture": engine_arch}
+    adapter.client.images.get.return_value.attrs = {"Architecture": image_arch}
+    container_backend._adapter = adapter
+    monkeypatch.setattr(
+        "kubeflow.trainer.backends.container.utils.create_workdir",
+        lambda _: str(tmp_path),
+    )
+    runtime = types.Runtime(
+        name="torch-distributed",
+        trainer=types.RuntimeTrainer(
+            trainer_type=types.TrainerType.CUSTOM_TRAINER,
+            framework="torch",
+            num_nodes=1,
+            image="pytorch/pytorch:2.15.0-cuda13.4-cudnn9-runtime",
+        ),
+        kind=types.RuntimeKind.TRAINING_RUNTIME,
+    )
+
+    container_backend.train(
+        runtime=runtime, trainer=types.CustomTrainer(func=simple_train_func, image=override)
+    )
+
+    assert ("may require emulation" in caplog.text) == expected_warning
 
 
 # Tests
