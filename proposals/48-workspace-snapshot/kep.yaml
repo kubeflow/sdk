@@ -1,0 +1,40 @@
+# Copyright The Kubeflow Authors.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+title: Snapshot Users' Workspace into TrainJobs
+kep-number: 48
+authors:
+  - "@MJdevs2710"
+status: provisional
+creation-date: "2026-12-23"
+reviewers:
+  - "@andreyvelich"
+  - "@astefanutti"
+approvers:
+  - "@andreyvelich"
+  - "@astefanutti"
+see-also:
+  - https://github.com/kubeflow/sdk/issues/48
+  - https://github.com/kubeflow/sdk/issues/47
+  - https://github.com/kubeflow/sdk/pull/127
+  - https://github.com/kubeflow/trainer/pull/3701
+  - https://github.com/oras-project/oras-py/pull/228
+replaces: []
+
+# alpha  = Phase 1 (Workspace option, ConfigMapStore, Kubernetes/Container/LocalProcess backends, get_job_workspace)
+# beta   = Phase 2 (OCI and S3 stores, script entrypoints from the workspace)
+# stable = Phase 3 (server-side workspace initialization, if the Trainer API adopts it)
+stage: alpha
+
+latest-milestone: "TBD"
