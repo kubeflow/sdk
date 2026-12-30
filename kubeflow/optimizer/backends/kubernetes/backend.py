@@ -91,6 +91,14 @@ class KubernetesBackend(RuntimeBackend):
         algorithm = algorithm or RandomSearch()
         trial_config = trial_config or TrialConfig()
 
+        # Katib optimizes a single objective and has no direction for additional metrics.
+        if len(objectives) > 1:
+            logger.warning(
+                f"Only the first objective '{objectives[0].metric}' is optimized. These objectives "
+                "are recorded as additional metrics and their direction is ignored: "
+                f"{[obj.metric for obj in objectives[1:]]}"
+            )
+
         # Iterate over search space to build the following values:
         # experiment.spec.parameters to define distribution and feasible space.
         # experiment.spec.trialTemplate.trialParameters to reference parameters in Trials.

@@ -33,6 +33,7 @@ from kubeflow.optimizer.backends.kubernetes.backend import KubernetesBackend
 from kubeflow.optimizer.constants import constants
 from kubeflow.optimizer.types.algorithm_types import RandomSearch
 from kubeflow.optimizer.types.optimization_types import (
+    Direction,
     Metric,
     Objective,
     OptimizationJob,
@@ -512,6 +513,63 @@ def test_optimize(optimizer_backend, test_case):
     except Exception as e:
         assert test_case.expected_status != SUCCESS
         assert type(e) is test_case.expected_error
+
+    print("test execution complete")
+
+
+@pytest.mark.parametrize(
+    "test_case",
+    [
+        TestCase(
+            name="single objective does not warn",
+            config={"objectives": [Objective(metric="accuracy", direction=Direction.MAXIMIZE)]},
+            expected_output=[],
+        ),
+        TestCase(
+            name="one extra objective warns",
+            config={
+                "objectives": [
+                    Objective(metric="accuracy", direction=Direction.MAXIMIZE),
+                    Objective(metric="latency", direction=Direction.MINIMIZE),
+                ]
+            },
+            expected_output=["latency"],
+        ),
+        TestCase(
+            name="several extra objectives warn once",
+            config={
+                "objectives": [
+                    Objective(metric="accuracy", direction=Direction.MAXIMIZE),
+                    Objective(metric="latency", direction=Direction.MINIMIZE),
+                    Objective(metric="memory", direction=Direction.MINIMIZE),
+                ]
+            },
+            expected_output=["latency", "memory"],
+        ),
+    ],
+)
+def test_optimize_extra_objectives(optimizer_backend, caplog, test_case):
+    """Test that optimize() warns about every objective that Katib does not optimize."""
+    print("Executing test:", test_case.name)
+
+    optimizer_backend.optimize(
+        trial_template=TrainJobTemplate(trainer=CustomTrainer(func=lambda: None, num_nodes=1)),
+        search_space={"lr": Search.uniform(min=0.001, max=0.1)},
+        objectives=test_case.config["objectives"],
+    )
+
+    warnings = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+    assert len(warnings) == (1 if test_case.expected_output else 0)
+    if warnings:
+        assert "Only the first objective 'accuracy' is optimized" in warnings[0]
+        assert warnings[0].endswith(str(test_case.expected_output))
+
+    # The first objective is still the one that is optimized.
+    payload = optimizer_backend.custom_api.create_namespaced_custom_object.call_args[0][4]
+    objective = payload["spec"]["objective"]
+    assert objective["objectiveMetricName"] == "accuracy"
+    assert objective["type"] == "maximize"
+    assert objective.get("additionalMetricNames", []) == test_case.expected_output
 
     print("test execution complete")
 
