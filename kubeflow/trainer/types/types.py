@@ -339,7 +339,7 @@ class HuggingFaceDatasetInitializer(BaseInitializer):
     """
 
     ignore_patterns: list[str] | None = None
-    access_token: str | None = None
+    access_token: str | None = field(default=None, repr=False)
 
 
 @dataclass
@@ -358,8 +358,8 @@ class S3DatasetInitializer(BaseInitializer):
 
     ignore_patterns: list[str] | None = None
     endpoint: str | None = None
-    access_key_id: str | None = None
-    secret_access_key: str | None = None
+    access_key_id: str | None = field(default=None, repr=False)
+    secret_access_key: str | None = field(default=None, repr=False)
     region: str | None = None
     role_arn: str | None = None
 
@@ -429,7 +429,7 @@ class HuggingFaceModelInitializer(BaseInitializer):
     ignore_patterns: list[str] | None = field(
         default_factory=lambda: constants.INITIALIZER_DEFAULT_IGNORE_PATTERNS
     )
-    access_token: str | None = None
+    access_token: str | None = field(default=None, repr=False)
 
 
 @dataclass
@@ -451,8 +451,8 @@ class S3ModelInitializer(BaseInitializer):
         default_factory=lambda: constants.INITIALIZER_DEFAULT_IGNORE_PATTERNS
     )
     endpoint: str | None = None
-    access_key_id: str | None = None
-    secret_access_key: str | None = None
+    access_key_id: str | None = field(default=None, repr=False)
+    secret_access_key: str | None = field(default=None, repr=False)
     region: str | None = None
     role_arn: str | None = None
 

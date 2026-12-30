@@ -179,3 +179,76 @@ def test_hugging_face_dataset_initializer(test_case: TestCase):
         assert test_case.expected_status == FAILED
         assert type(e) is test_case.expected_error
     print("test execution complete")
+
+
+@pytest.mark.parametrize(
+    "test_case",
+    [
+        TestCase(
+            name="HuggingFaceDatasetInitializer hides access_token from repr and str",
+            expected_status=SUCCESS,
+            config={
+                "cls": types.HuggingFaceDatasetInitializer,
+                "kwargs": {
+                    "storage_uri": "hf://user/dataset",
+                    "access_token": "hf_secret_dataset_token",
+                },
+                "secrets": {"access_token": "hf_secret_dataset_token"},
+            },
+        ),
+        TestCase(
+            name="HuggingFaceModelInitializer hides access_token from repr and str",
+            expected_status=SUCCESS,
+            config={
+                "cls": types.HuggingFaceModelInitializer,
+                "kwargs": {
+                    "storage_uri": "hf://user/model",
+                    "access_token": "hf_secret_model_token",
+                },
+                "secrets": {"access_token": "hf_secret_model_token"},
+            },
+        ),
+        TestCase(
+            name="S3DatasetInitializer hides S3 credentials from repr and str",
+            expected_status=SUCCESS,
+            config={
+                "cls": types.S3DatasetInitializer,
+                "kwargs": {
+                    "storage_uri": "s3://bucket/dataset",
+                    "access_key_id": "AKIA_DATASET_SECRET",
+                    "secret_access_key": "s3_secret_dataset_key",
+                },
+                "secrets": {
+                    "access_key_id": "AKIA_DATASET_SECRET",
+                    "secret_access_key": "s3_secret_dataset_key",
+                },
+            },
+        ),
+        TestCase(
+            name="S3ModelInitializer hides S3 credentials from repr and str",
+            expected_status=SUCCESS,
+            config={
+                "cls": types.S3ModelInitializer,
+                "kwargs": {
+                    "storage_uri": "s3://bucket/model",
+                    "access_key_id": "AKIA_MODEL_SECRET",
+                    "secret_access_key": "s3_secret_model_key",
+                },
+                "secrets": {
+                    "access_key_id": "AKIA_MODEL_SECRET",
+                    "secret_access_key": "s3_secret_model_key",
+                },
+            },
+        ),
+    ],
+)
+def test_initializer_hides_credentials_from_repr(test_case: TestCase) -> None:
+    """Test that initializer dataclasses omit credentials from repr() and str()."""
+    initializer = test_case.config["cls"](**test_case.config["kwargs"])
+
+    for text in (repr(initializer), str(initializer)):
+        for secret_value in test_case.config["secrets"].values():
+            assert secret_value not in text
+
+    for attr_name, secret_value in test_case.config["secrets"].items():
+        assert getattr(initializer, attr_name) == secret_value
