@@ -12,9 +12,11 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 from collections.abc import Callable, Iterator
+import contextlib
 from datetime import datetime
 import logging
 import random
+import shutil
 import string
 import tempfile
 import time
@@ -106,43 +108,52 @@ class LocalProcessBackend(RuntimeBackend):
         # create temp dir
         venv_dir = tempfile.mkdtemp(prefix=trainjob_name)
         logger.debug(f"operating in {venv_dir}")
+        train_job: LocalJob | None = None
 
-        # get local runtime trainer
-        runtime.trainer = local_utils.get_local_runtime_trainer(
-            runtime_name=runtime.name,
-            venv_dir=venv_dir,
-            framework=runtime.trainer.framework,
-        )
+        try:
+            # get local runtime trainer
+            runtime.trainer = local_utils.get_local_runtime_trainer(
+                runtime_name=runtime.name,
+                venv_dir=venv_dir,
+                framework=runtime.trainer.framework,
+            )
 
-        # build training job command
-        training_command = local_utils.get_local_train_job_script(
-            trainer=trainer,
-            runtime=runtime,
-            train_job_name=trainjob_name,
-            venv_dir=venv_dir,
-            cleanup_venv=self.cfg.cleanup_venv,
-        )
+            # build training job command
+            training_command = local_utils.get_local_train_job_script(
+                trainer=trainer,
+                runtime=runtime,
+                train_job_name=trainjob_name,
+                venv_dir=venv_dir,
+                cleanup_venv=self.cfg.cleanup_venv,
+            )
 
-        # set the command in the runtime trainer
-        runtime.trainer.set_command(training_command)
+            # set the command in the runtime trainer
+            runtime.trainer.set_command(training_command)
 
-        # create subprocess object
-        train_job = LocalJob(
-            name=f"{trainjob_name}-train",
-            command=training_command,
-            execution_dir=venv_dir,
-            env=trainer.env,
-            dependencies=[],
-        )
+            # create subprocess object
+            train_job = LocalJob(
+                name=f"{trainjob_name}-train",
+                command=training_command,
+                execution_dir=venv_dir,
+                env=trainer.env,
+                dependencies=[],
+            )
 
-        self.__register_job(
-            train_job_name=trainjob_name,
-            step_name="train",
-            job=train_job,
-            runtime=runtime,
-        )
-        # start the job.
-        train_job.start()
+            self.__register_job(
+                train_job_name=trainjob_name,
+                step_name="train",
+                job=train_job,
+                runtime=runtime,
+            )
+            # start the job.
+            train_job.start()
+        except Exception:
+            if train_job is not None and train_job.ident is not None:
+                raise
+            if train_job is not None:
+                self.__unregister_job(trainjob_name, train_job)
+            shutil.rmtree(venv_dir, ignore_errors=True)
+            raise
 
         return trainjob_name
 
@@ -301,6 +312,15 @@ class LocalProcessBackend(RuntimeBackend):
             _job.steps.append(_step)
         else:
             logger.warning(f"Step '{step_name}' already registered.")
+
+    def __unregister_job(self, train_job_name: str, job: LocalJob) -> None:
+        for existing_job in list(self.__local_jobs):
+            if existing_job.name != train_job_name or existing_job.steps is None:
+                continue
+            existing_job.steps = [s for s in existing_job.steps if s.job is not job]
+            if not existing_job.steps:
+                with contextlib.suppress(ValueError):
+                    self.__local_jobs.remove(existing_job)
 
     def __convert_local_runtime_to_runtime(self, local_runtime) -> types.Runtime:
         return types.Runtime(
