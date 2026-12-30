@@ -35,7 +35,7 @@ dependencies = [
 
 [project.optional-dependencies]
 docker = ["docker>=6.1.3"]
-podman = ["podman>=5.6.0"]
+podman = ["podman>=5.7.0"]
 spark = [
   # pyspark-client is Apache Spark Python API with Spark Connect by default
   # Match major.minor of pyspark-client to Spark constants declared in kubeflow.spark.backends.kubernetes.constants
