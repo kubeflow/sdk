@@ -72,8 +72,8 @@ using ``num_executors`` and ``resources_per_executor``.
    namespace's ``default`` ServiceAccount and the job fails with a
    ``403 Forbidden`` error when the driver tries to create executor pods.
 
-   Interactive sessions can override the ServiceAccount per session with
-   ``Driver(service_account=...)``; batch jobs have no per-job override.
+   Both interactive sessions and batch jobs can override the ServiceAccount with
+   ``Driver(service_account=...)``.
 
 .. note::
 

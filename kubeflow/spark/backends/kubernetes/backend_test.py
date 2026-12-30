@@ -33,6 +33,8 @@ from kubeflow.spark.backends.kubernetes.utils import (
 )
 from kubeflow.spark.options import Labels, Name
 from kubeflow.spark.types.types import (
+    Driver,
+    Executor,
     FileJob,
     FuncJob,
     SparkConnectInfo,
@@ -1440,6 +1442,48 @@ def test_validate_job(kubernetes_backend, test_case):
                 ],
             },
         ),
+        TestCase(
+            name="valid remote file submission with driver and executor",
+            expected_status=SUCCESS,
+            config={
+                "job": FileJob(
+                    file_source="s3://bucket/job.py",
+                    args=["--date", "2026-06-30"],
+                ),
+                "driver": Driver(
+                    image="custom-spark:v1",
+                    resources={"cpu": "2", "memory": "4Gi"},
+                    java_options="-Xmx3g",
+                    service_account="spark-driver-sa",
+                ),
+                "executor": Executor(
+                    num_instances=4,
+                    resources_per_executor={"cpu": "2", "memory": "8Gi"},
+                    java_options="-Xmx6g",
+                ),
+            },
+        ),
+        TestCase(
+            name="valid function job submission with driver and executor",
+            expected_status=SUCCESS,
+            config={
+                "job": FuncJob(
+                    func=sample_func,
+                ),
+                "use_mock_command": True,
+                "driver": Driver(
+                    image="custom-spark:v1",
+                    resources={"cpu": "2", "memory": "4Gi"},
+                    java_options="-Xmx3g",
+                    service_account="spark-driver-sa",
+                ),
+                "executor": Executor(
+                    num_instances=3,
+                    resources_per_executor={"cpu": "4", "memory": "8Gi"},
+                    java_options="-Xmx6g",
+                ),
+            },
+        ),
     ],
 )
 def test_submit_job(kubernetes_backend, test_case):
@@ -1464,6 +1508,8 @@ def test_submit_job(kubernetes_backend, test_case):
                     job=test_case.config["job"],
                     options=test_case.config.get("options"),
                     spark_conf=test_case.config.get("spark_conf"),
+                    driver=test_case.config.get("driver"),
+                    executor=test_case.config.get("executor"),
                 )
 
                 mock_build.assert_called_once()
@@ -1476,12 +1522,16 @@ def test_submit_job(kubernetes_backend, test_case):
                 assert mock_build.call_args.kwargs["spark_conf"] == test_case.config.get(
                     "spark_conf"
                 )
+                assert mock_build.call_args.kwargs["driver"] == test_case.config.get("driver")
+                assert mock_build.call_args.kwargs["executor"] == test_case.config.get("executor")
 
         else:
             job = kubernetes_backend.submit_job(
                 job=test_case.config["job"],
                 options=test_case.config.get("options"),
                 spark_conf=test_case.config.get("spark_conf"),
+                driver=test_case.config.get("driver"),
+                executor=test_case.config.get("executor"),
             )
 
         assert test_case.expected_status == SUCCESS
@@ -1490,6 +1540,23 @@ def test_submit_job(kubernetes_backend, test_case):
             assert job.name == "custom-job"
         else:
             assert job.name.startswith("spark-job-")
+
+        if test_case.name == "valid remote file submission with driver and executor":
+            body = kubernetes_backend.custom_api.create_namespaced_custom_object.call_args.kwargs[
+                "body"
+            ]
+            assert body["spec"]["image"] == "custom-spark:v1"
+            assert body["spec"]["driver"]["coreRequest"] == "2"
+            assert body["spec"]["driver"]["coreLimit"] == "2"
+            assert body["spec"]["driver"]["memory"] == "4g"
+            assert body["spec"]["driver"]["javaOptions"] == "-Xmx3g"
+            assert body["spec"]["driver"]["serviceAccount"] == "spark-driver-sa"
+            assert body["spec"]["executor"]["instances"] == 4
+            assert body["spec"]["executor"]["cores"] == 2
+            assert body["spec"]["executor"]["coreRequest"] == "2"
+            assert body["spec"]["executor"]["coreLimit"] == "2"
+            assert body["spec"]["executor"]["memory"] == "8g"
+            assert body["spec"]["executor"]["javaOptions"] == "-Xmx6g"
 
     except Exception as e:
         assert type(e) is test_case.expected_error

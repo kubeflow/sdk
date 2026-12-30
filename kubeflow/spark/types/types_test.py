@@ -146,6 +146,14 @@ def test_spark_connect_info(test_case: TestCase):
             },
         ),
         TestCase(
+            name="driver with image and java options",
+            expected_status=SUCCESS,
+            config={
+                "image": "custom-spark:v1",
+                "java_options": "-XX:+UseG1GC -Dapp.env=prod",
+            },
+        ),
+        TestCase(
             name="kep107 driver example",
             expected_status=SUCCESS,
             config={
@@ -215,6 +223,13 @@ def test_driver(test_case: TestCase):
                     "memory": "32Gi",
                     "nvidia.com/gpu": "2",
                 },
+            },
+        ),
+        TestCase(
+            name="executor with java options",
+            expected_status=SUCCESS,
+            config={
+                "java_options": "-XX:+UseG1GC -Dexec.role=worker",
             },
         ),
         TestCase(

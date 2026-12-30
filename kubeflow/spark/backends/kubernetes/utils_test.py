@@ -28,6 +28,7 @@ from kubeflow.spark.backends.kubernetes.utils import (
     _memory_kubernetes_to_spark,
     _resolve_driver_resources,
     _resolve_executor_resources,
+    _resolve_gpu_resource,
     _validate_cpu_value,
     _validate_spark_conf,
     apply_options,
@@ -639,6 +640,79 @@ def test_build_service_url(test_case: TestCase) -> None:
             },
         ),
         TestCase(
+            name="spark connect cr with driver java options",
+            expected_status=SUCCESS,
+            config={
+                "driver": Driver(java_options="-Xmx4g -XX:+UseG1GC"),
+            },
+        ),
+        TestCase(
+            name="spark connect cr with executor java options",
+            expected_status=SUCCESS,
+            config={
+                "executor": Executor(java_options="-Xmx8g -XX:+UseG1GC"),
+            },
+        ),
+        TestCase(
+            name="spark connect cr with driver and executor java options",
+            expected_status=SUCCESS,
+            config={
+                "driver": Driver(java_options="-Xmx4g"),
+                "executor": Executor(java_options="-Xmx8g"),
+            },
+        ),
+        TestCase(
+            name="spark conf overrides driver and executor java options",
+            expected_status=SUCCESS,
+            config={
+                "driver": Driver(java_options="-Xmx4g"),
+                "executor": Executor(java_options="-Xmx8g"),
+                "spark_conf": {
+                    "spark.driver.extraJavaOptions": "-Xmx2g",
+                    "spark.executor.extraJavaOptions": "-Xmx6g",
+                },
+            },
+        ),
+        TestCase(
+            name="spark connect cr ignores empty java options",
+            expected_status=SUCCESS,
+            config={
+                "driver": Driver(java_options=""),
+                "executor": Executor(java_options=""),
+            },
+        ),
+        TestCase(
+            name="spark connect cr with driver and executor gpu resources",
+            expected_status=SUCCESS,
+            config={
+                "driver": Driver(
+                    resources={"cpu": "2", "memory": "4Gi", "nvidia.com/gpu": "1"},
+                ),
+                "executor": Executor(
+                    num_instances=2,
+                    resources_per_executor={"cpu": "4", "memory": "8Gi", "amd.com/gpu": 2},
+                ),
+            },
+        ),
+        TestCase(
+            name="spark connect cr rejects unsupported driver resource key",
+            expected_status=FAILED,
+            expected_error=ValueError,
+            expected_output="Unsupported resource key 'ephemeral-storage'",
+            config={
+                "driver": Driver(resources={"ephemeral-storage": "10Gi"}),
+            },
+        ),
+        TestCase(
+            name="spark connect cr rejects unsupported executor resource key",
+            expected_status=FAILED,
+            expected_error=ValueError,
+            expected_output="Unsupported resource key 'example.com/fpga'",
+            config={
+                "executor": Executor(resources_per_executor={"example.com/fpga": "1"}),
+            },
+        ),
+        TestCase(
             name="spark connect cr with executor config",
             expected_status=SUCCESS,
             config={
@@ -921,6 +995,39 @@ def test_build_spark_connect_cr(test_case: TestCase, mock_k8s_backend) -> None:
 
     elif test_case.name == "spark connect cr with service account":
         assert spark_connect.spec.server.template.spec.service_account_name == "spark-sa"
+
+    elif test_case.name == "spark connect cr with driver java options":
+        assert (
+            spark_connect.spec.spark_conf["spark.driver.extraJavaOptions"] == "-Xmx4g -XX:+UseG1GC"
+        )
+        assert "spark.executor.extraJavaOptions" not in spark_connect.spec.spark_conf
+
+    elif test_case.name == "spark connect cr with executor java options":
+        assert (
+            spark_connect.spec.spark_conf["spark.executor.extraJavaOptions"]
+            == "-Xmx8g -XX:+UseG1GC"
+        )
+        assert "spark.driver.extraJavaOptions" not in spark_connect.spec.spark_conf
+
+    elif test_case.name == "spark connect cr with driver and executor java options":
+        assert spark_connect.spec.spark_conf["spark.driver.extraJavaOptions"] == "-Xmx4g"
+        assert spark_connect.spec.spark_conf["spark.executor.extraJavaOptions"] == "-Xmx8g"
+
+    elif test_case.name == "spark conf overrides driver and executor java options":
+        assert spark_connect.spec.spark_conf["spark.driver.extraJavaOptions"] == "-Xmx2g"
+        assert spark_connect.spec.spark_conf["spark.executor.extraJavaOptions"] == "-Xmx6g"
+
+    elif test_case.name == "spark connect cr ignores empty java options":
+        assert "spark.driver.extraJavaOptions" not in spark_connect.spec.spark_conf
+        assert "spark.executor.extraJavaOptions" not in spark_connect.spec.spark_conf
+
+    elif test_case.name == "spark connect cr with driver and executor gpu resources":
+        assert spark_connect.spec.server.gpu is not None
+        assert spark_connect.spec.server.gpu.name == "nvidia.com/gpu"
+        assert spark_connect.spec.server.gpu.quantity == 1
+        assert spark_connect.spec.executor.gpu is not None
+        assert spark_connect.spec.executor.gpu.name == "amd.com/gpu"
+        assert spark_connect.spec.executor.gpu.quantity == 2
 
     elif test_case.name == "spark connect cr with executor config":
         assert spark_connect.spec.executor.instances == 5
@@ -1539,12 +1646,97 @@ def test_read_pod_logs(test_case: TestCase) -> None:
 
 
 @pytest.mark.parametrize(
+    "resources, expected",
+    [
+        (None, None),
+        ({}, None),
+        ({"cpu": "2", "memory": "4Gi"}, None),
+        ({"nvidia.com/gpu": "1"}, ("nvidia.com/gpu", 1)),
+        ({"cpu": "2", "memory": "4Gi", "amd.com/gpu": 2}, ("amd.com/gpu", 2)),
+        ({"nvidia.com/gpu": " 3 "}, ("nvidia.com/gpu", 3)),
+    ],
+)
+def test_resolve_gpu_resource_valid(resources, expected) -> None:
+    """Tests _resolve_gpu_resource for valid resource dicts."""
+    assert _resolve_gpu_resource(resources) == expected
+
+
+@pytest.mark.parametrize(
+    "resources, expected_match",
+    [
+        ({"ephemeral-storage": "10Gi"}, "Unsupported resource key 'ephemeral-storage'"),
+        ({"/gpu": "1"}, "Unsupported resource key '/gpu'"),
+        ({"gpu": "1"}, "Unsupported resource key 'gpu'"),
+        ({"nvidia.com/mig-1g.5gb": "1"}, "Unsupported resource key 'nvidia.com/mig-1g.5gb'"),
+        ({123: "1"}, "Unsupported resource key 123"),
+        ({"nvidia.com/gpu": "1", "amd.com/gpu": "1"}, "Multiple GPU resources are not supported"),
+        ({"nvidia.com/gpu": None}, "quantity cannot be None"),
+        ({"nvidia.com/gpu": True}, "type 'bool'"),
+        ({"nvidia.com/gpu": 0}, "positive integer"),
+        ({"nvidia.com/gpu": -1}, "positive integer"),
+        ({"nvidia.com/gpu": "0"}, "positive integer"),
+        ({"nvidia.com/gpu": "-2"}, "positive integer"),
+        ({"nvidia.com/gpu": "1.5"}, "positive integer"),
+        ({"nvidia.com/gpu": "1_000"}, "positive integer"),
+        ({"nvidia.com/gpu": "abc"}, "positive integer"),
+        ({"nvidia.com/gpu": ""}, "positive integer"),
+        ({"nvidia.com/gpu": 1.5}, "type 'float'"),
+    ],
+)
+def test_resolve_gpu_resource_invalid(resources, expected_match) -> None:
+    """Tests _resolve_gpu_resource rejects unsupported keys and invalid quantities."""
+    with pytest.raises(ValueError, match=expected_match):
+        _resolve_gpu_resource(resources)
+
+
+@pytest.mark.parametrize(
     "test_case",
     [
         TestCase(
             name="default spark job driver spec leaves service account unset",
             expected_status=SUCCESS,
             config={},
+        ),
+        TestCase(
+            name="driver spec with resources java options and service account",
+            expected_status=SUCCESS,
+            config={
+                "driver": Driver(
+                    resources={"cpu": "2", "memory": "4Gi"},
+                    java_options="-Xmx3g -XX:+UseG1GC",
+                    service_account="spark-driver-sa",
+                ),
+            },
+        ),
+        TestCase(
+            name="driver spec treats empty java options and service account as unset",
+            expected_status=SUCCESS,
+            config={
+                "driver": Driver(
+                    java_options="",
+                    service_account="",
+                ),
+            },
+        ),
+        TestCase(
+            name="driver spec with gpu resource",
+            expected_status=SUCCESS,
+            config={
+                "driver": Driver(
+                    resources={"cpu": "2", "memory": "4Gi", "nvidia.com/gpu": "1"},
+                ),
+            },
+        ),
+        TestCase(
+            name="driver spec rejects unsupported resource key",
+            expected_status=FAILED,
+            expected_error=ValueError,
+            expected_output="Unsupported resource key 'ephemeral-storage'",
+            config={
+                "driver": Driver(
+                    resources={"cpu": "2", "ephemeral-storage": "10Gi"},
+                ),
+            },
         ),
     ],
 )
@@ -1553,17 +1745,40 @@ def test_get_spark_job_driver_spec(test_case: TestCase) -> None:
 
     print("Executing test:", test_case.name)
 
-    spec = get_spark_job_driver_spec()
+    if test_case.expected_status == FAILED:
+        with pytest.raises(test_case.expected_error, match=test_case.expected_output):
+            get_spark_job_driver_spec(test_case.config.get("driver"))
+        print("test execution complete")
+        return
+
+    spec = get_spark_job_driver_spec(test_case.config.get("driver"))
 
     assert test_case.expected_status == SUCCESS
 
     assert spec.cores is None
-    assert spec.core_request == str(constants.DEFAULT_DRIVER_CPU)
-    assert spec.core_limit == str(constants.DEFAULT_DRIVER_CPU)
-    assert spec.memory == _memory_kubernetes_to_spark(
-        constants.DEFAULT_DRIVER_MEMORY,
-    )
-    assert spec.service_account is None
+    if test_case.name == "driver spec with resources java options and service account":
+        assert spec.core_request == "2"
+        assert spec.core_limit == "2"
+        assert spec.memory == "4g"
+        assert spec.gpu is None
+        assert spec.java_options == "-Xmx3g -XX:+UseG1GC"
+        assert spec.service_account == "spark-driver-sa"
+    elif test_case.name == "driver spec with gpu resource":
+        assert spec.core_request == "2"
+        assert spec.core_limit == "2"
+        assert spec.memory == "4g"
+        assert spec.gpu is not None
+        assert spec.gpu.name == "nvidia.com/gpu"
+        assert spec.gpu.quantity == 1
+    else:
+        assert spec.core_request == str(constants.DEFAULT_DRIVER_CPU)
+        assert spec.core_limit == str(constants.DEFAULT_DRIVER_CPU)
+        assert spec.memory == _memory_kubernetes_to_spark(
+            constants.DEFAULT_DRIVER_MEMORY,
+        )
+        assert spec.gpu is None
+        assert spec.java_options is None
+        assert spec.service_account is None
 
     print("test execution complete")
 
@@ -1582,6 +1797,18 @@ def test_get_spark_job_driver_spec(test_case: TestCase) -> None:
                 ],
             },
         ),
+        TestCase(
+            name="build function job init container with custom image",
+            expected_status=SUCCESS,
+            config={
+                "command": [
+                    "bash",
+                    "-c",
+                    "printf 'print(\"hello\")' > /opt/spark/app/main.py",
+                ],
+                "image": "registry.example.com/spark:custom",
+            },
+        ),
     ],
 )
 def test_get_func_job_init_container(test_case: TestCase) -> None:
@@ -1589,14 +1816,22 @@ def test_get_func_job_init_container(test_case: TestCase) -> None:
 
     print("Executing test:", test_case.name)
 
-    container = get_func_job_init_container(
-        test_case.config["command"],
-    )
+    if "image" in test_case.config:
+        container = get_func_job_init_container(
+            test_case.config["command"],
+            image=test_case.config["image"],
+        )
+        expected_image = test_case.config["image"]
+    else:
+        container = get_func_job_init_container(
+            test_case.config["command"],
+        )
+        expected_image = constants.DEFAULT_SPARK_IMAGE
 
     assert test_case.expected_status == SUCCESS
 
     assert container.name == constants.FUNC_JOB_INIT_CONTAINER_NAME
-    assert container.image == constants.DEFAULT_SPARK_IMAGE
+    assert container.image == expected_image
 
     assert container.command == test_case.config["command"]
 
@@ -1689,6 +1924,66 @@ def test_get_command_using_spark_func(test_case: TestCase) -> None:
             expected_status=SUCCESS,
             config={},
         ),
+        TestCase(
+            name="spark job executor spec with executor config and java options",
+            expected_status=SUCCESS,
+            config={
+                "executor": Executor(
+                    num_instances=4,
+                    resources_per_executor={"cpu": "2", "memory": "4Gi"},
+                    java_options="-Xmx3g -XX:+UseG1GC",
+                ),
+            },
+        ),
+        TestCase(
+            name="spark job executor spec prefers executor over simple params",
+            expected_status=SUCCESS,
+            config={
+                "num_executors": 2,
+                "resources_per_executor": {"cpu": "1", "memory": "2Gi"},
+                "executor": Executor(
+                    num_instances=6,
+                    resources_per_executor={"cpu": "4", "memory": "8Gi"},
+                    java_options="-Xmx6g",
+                ),
+            },
+        ),
+        TestCase(
+            name="spark job executor spec treats empty java options as unset",
+            expected_status=SUCCESS,
+            config={
+                "executor": Executor(java_options=""),
+            },
+        ),
+        TestCase(
+            name="spark job executor spec with gpu resource",
+            expected_status=SUCCESS,
+            config={
+                "executor": Executor(
+                    num_instances=2,
+                    resources_per_executor={"cpu": "4", "memory": "8Gi", "nvidia.com/gpu": "2"},
+                ),
+            },
+        ),
+        TestCase(
+            name="spark job executor spec overrides simple gpu resource",
+            expected_status=SUCCESS,
+            config={
+                "resources_per_executor": {"cpu": "2", "nvidia.com/gpu": "1"},
+                "executor": Executor(
+                    resources_per_executor={"cpu": "4", "memory": "8Gi"},
+                ),
+            },
+        ),
+        TestCase(
+            name="spark job executor spec rejects unsupported resource key",
+            expected_status=FAILED,
+            expected_error=ValueError,
+            expected_output="Unsupported resource key 'ephemeral-storage'",
+            config={
+                "executor": Executor(resources_per_executor={"ephemeral-storage": "20Gi"}),
+            },
+        ),
     ],
 )
 def test_get_spark_job_executor_spec(test_case: TestCase) -> None:
@@ -1696,22 +1991,65 @@ def test_get_spark_job_executor_spec(test_case: TestCase) -> None:
 
     print("Executing test:", test_case.name)
 
+    if test_case.expected_status == FAILED:
+        with pytest.raises(test_case.expected_error, match=test_case.expected_output):
+            get_spark_job_executor_spec(
+                num_executors=test_case.config.get("num_executors"),
+                resources_per_executor=test_case.config.get(
+                    "resources_per_executor",
+                ),
+                executor=test_case.config.get("executor"),
+            )
+        print("test execution complete")
+        return
+
     spec = get_spark_job_executor_spec(
         num_executors=test_case.config.get("num_executors"),
         resources_per_executor=test_case.config.get(
             "resources_per_executor",
         ),
+        executor=test_case.config.get("executor"),
     )
 
     assert test_case.expected_status == SUCCESS
 
-    assert spec.instances == constants.DEFAULT_NUM_EXECUTORS
-    assert spec.cores == constants.DEFAULT_EXECUTOR_CPU
-    assert spec.core_request == str(constants.DEFAULT_EXECUTOR_CPU)
-    assert spec.core_limit == str(constants.DEFAULT_EXECUTOR_CPU)
-    assert spec.memory == _memory_kubernetes_to_spark(
-        constants.DEFAULT_EXECUTOR_MEMORY,
-    )
+    if test_case.name == "spark job executor spec with executor config and java options":
+        assert spec.instances == 4
+        assert spec.cores == 2
+        assert spec.core_request == "2"
+        assert spec.core_limit == "2"
+        assert spec.memory == "4g"
+        assert spec.gpu is None
+        assert spec.java_options == "-Xmx3g -XX:+UseG1GC"
+    elif test_case.name == "spark job executor spec prefers executor over simple params":
+        assert spec.instances == 6
+        assert spec.cores == 4
+        assert spec.core_request == "4"
+        assert spec.core_limit == "4"
+        assert spec.memory == "8g"
+        assert spec.gpu is None
+        assert spec.java_options == "-Xmx6g"
+    elif test_case.name == "spark job executor spec with gpu resource":
+        assert spec.instances == 2
+        assert spec.cores == 4
+        assert spec.memory == "8g"
+        assert spec.gpu is not None
+        assert spec.gpu.name == "nvidia.com/gpu"
+        assert spec.gpu.quantity == 2
+    elif test_case.name == "spark job executor spec overrides simple gpu resource":
+        assert spec.cores == 4
+        assert spec.memory == "8g"
+        assert spec.gpu is None
+    else:
+        assert spec.instances == constants.DEFAULT_NUM_EXECUTORS
+        assert spec.cores == constants.DEFAULT_EXECUTOR_CPU
+        assert spec.core_request == str(constants.DEFAULT_EXECUTOR_CPU)
+        assert spec.core_limit == str(constants.DEFAULT_EXECUTOR_CPU)
+        assert spec.memory == _memory_kubernetes_to_spark(
+            constants.DEFAULT_EXECUTOR_MEMORY,
+        )
+        assert spec.gpu is None
+        assert spec.java_options is None
 
     print("test execution complete")
 
@@ -1762,6 +2100,20 @@ def test_get_spark_job_executor_spec(test_case: TestCase) -> None:
                 "spark_conf": {
                     "spark.sql.shuffle.partitions": "8",
                     "spark.executor.memoryOverhead": "512m",
+                },
+            },
+        ),
+        TestCase(
+            name="file job with invalid spark conf",
+            expected_status=FAILED,
+            expected_error=ValueError,
+            expected_output="All spark_conf values must be strings.",
+            config={
+                "name": "test-job",
+                "namespace": "default",
+                "main_file": "s3://bucket/job.py",
+                "spark_conf": {
+                    "spark.sql.shuffle.partitions": 8,
                 },
             },
         ),
@@ -1827,6 +2179,109 @@ def test_get_spark_job_executor_spec(test_case: TestCase) -> None:
                 ],
             },
         ),
+        TestCase(
+            name="file job with driver and executor configuration",
+            expected_status=SUCCESS,
+            config={
+                "name": "test-job",
+                "namespace": "default",
+                "main_file": "s3://bucket/job.py",
+                "driver": Driver(
+                    image="custom-spark:v1",
+                    resources={"cpu": "2", "memory": "4Gi"},
+                    java_options="-Xmx3g",
+                    service_account="spark-driver-sa",
+                ),
+                "executor": Executor(
+                    num_instances=4,
+                    resources_per_executor={"cpu": "3", "memory": "6Gi"},
+                    java_options="-Xmx5g",
+                ),
+            },
+        ),
+        TestCase(
+            name="file job executor overrides simple params",
+            expected_status=SUCCESS,
+            config={
+                "name": "test-job",
+                "namespace": "default",
+                "main_file": "s3://bucket/job.py",
+                "num_executors": 2,
+                "resources_per_executor": {"cpu": "1", "memory": "2Gi"},
+                "executor": Executor(
+                    num_instances=5,
+                    resources_per_executor={"cpu": "4", "memory": "8Gi"},
+                ),
+            },
+        ),
+        TestCase(
+            name="file job with dynamic allocation keeps executor num instances",
+            expected_status=SUCCESS,
+            config={
+                "name": "test-job",
+                "namespace": "default",
+                "main_file": "s3://bucket/job.py",
+                "executor": Executor(num_instances=4),
+                "options": [
+                    DynamicAllocation(max_executors=20),
+                ],
+            },
+        ),
+        TestCase(
+            name="file job with executor num instances greater than max executors",
+            expected_status=FAILED,
+            expected_error=ValueError,
+            expected_output=r"Executor instances \(4\) cannot be greater than max_executors \(2\)",
+            config={
+                "name": "test-job",
+                "namespace": "default",
+                "main_file": "s3://bucket/job.py",
+                "executor": Executor(num_instances=4),
+                "options": [
+                    DynamicAllocation(max_executors=2),
+                ],
+            },
+        ),
+        TestCase(
+            name="file job with driver and executor gpu resources",
+            expected_status=SUCCESS,
+            config={
+                "name": "test-job",
+                "namespace": "default",
+                "main_file": "s3://bucket/job.py",
+                "driver": Driver(
+                    resources={"cpu": "2", "memory": "4Gi", "nvidia.com/gpu": "1"},
+                ),
+                "executor": Executor(
+                    num_instances=2,
+                    resources_per_executor={"cpu": "4", "memory": "8Gi", "nvidia.com/gpu": "2"},
+                ),
+            },
+        ),
+        TestCase(
+            name="file job rejects unsupported driver resource key",
+            expected_status=FAILED,
+            expected_error=ValueError,
+            expected_output="Unsupported resource key 'ephemeral-storage'",
+            config={
+                "name": "test-job",
+                "namespace": "default",
+                "main_file": "s3://bucket/job.py",
+                "driver": Driver(resources={"ephemeral-storage": "10Gi"}),
+            },
+        ),
+        TestCase(
+            name="file job rejects unsupported executor resource key",
+            expected_status=FAILED,
+            expected_error=ValueError,
+            expected_output="Unsupported resource key 'example.com/fpga'",
+            config={
+                "name": "test-job",
+                "namespace": "default",
+                "main_file": "s3://bucket/job.py",
+                "executor": Executor(resources_per_executor={"example.com/fpga": "1"}),
+            },
+        ),
     ],
 )
 def test_get_spark_application_cr_from_file_job(test_case: TestCase, mock_k8s_backend) -> None:
@@ -1844,6 +2299,8 @@ def test_get_spark_application_cr_from_file_job(test_case: TestCase, mock_k8s_ba
         "options": test_case.config.get("options"),
         "backend": mock_k8s_backend,
         "spark_conf": test_case.config.get("spark_conf"),
+        "driver": test_case.config.get("driver"),
+        "executor": test_case.config.get("executor"),
     }
 
     if test_case.expected_status == FAILED:
@@ -1900,6 +2357,39 @@ def test_get_spark_application_cr_from_file_job(test_case: TestCase, mock_k8s_ba
         assert app.spec.dynamic_allocation.shuffle_tracking_enabled is True
         assert app.spec.dynamic_allocation.shuffle_tracking_timeout == 60000
         assert app.spec.executor.instances == 3
+
+    elif test_case.name == "file job with driver and executor configuration":
+        assert app.spec.image == "custom-spark:v1"
+        assert app.spec.driver.core_request == "2"
+        assert app.spec.driver.core_limit == "2"
+        assert app.spec.driver.memory == "4g"
+        assert app.spec.driver.java_options == "-Xmx3g"
+        assert app.spec.driver.service_account == "spark-driver-sa"
+        assert app.spec.executor.instances == 4
+        assert app.spec.executor.cores == 3
+        assert app.spec.executor.core_request == "3"
+        assert app.spec.executor.core_limit == "3"
+        assert app.spec.executor.memory == "6g"
+        assert app.spec.executor.java_options == "-Xmx5g"
+
+    elif test_case.name == "file job executor overrides simple params":
+        assert app.spec.executor.instances == 5
+        assert app.spec.executor.cores == 4
+        assert app.spec.executor.core_request == "4"
+        assert app.spec.executor.core_limit == "4"
+        assert app.spec.executor.memory == "8g"
+
+    elif test_case.name == "file job with dynamic allocation keeps executor num instances":
+        assert app.spec.dynamic_allocation.enabled is True
+        assert app.spec.executor.instances == 4
+
+    elif test_case.name == "file job with driver and executor gpu resources":
+        assert app.spec.driver.gpu is not None
+        assert app.spec.driver.gpu.name == "nvidia.com/gpu"
+        assert app.spec.driver.gpu.quantity == 1
+        assert app.spec.executor.gpu is not None
+        assert app.spec.executor.gpu.name == "nvidia.com/gpu"
+        assert app.spec.executor.gpu.quantity == 2
 
     print("test execution complete")
 
@@ -1973,6 +2463,81 @@ def test_get_spark_application_cr_from_file_job(test_case: TestCase, mock_k8s_ba
                 ],
             },
         ),
+        TestCase(
+            name="function job with driver and executor configuration",
+            expected_status=SUCCESS,
+            config={
+                "name": "test-job",
+                "namespace": "default",
+                "func": sample_function,
+                "driver": Driver(
+                    image="custom-spark:v1",
+                    resources={"cpu": "2", "memory": "4Gi"},
+                    java_options="-Xmx3g",
+                    service_account="spark-driver-sa",
+                ),
+                "executor": Executor(
+                    num_instances=4,
+                    resources_per_executor={"cpu": "3", "memory": "6Gi"},
+                    java_options="-Xmx5g",
+                ),
+            },
+        ),
+        TestCase(
+            name="function job executor overrides simple params",
+            expected_status=SUCCESS,
+            config={
+                "name": "test-job",
+                "namespace": "default",
+                "func": sample_function,
+                "num_executors": 2,
+                "resources_per_executor": {"cpu": "1", "memory": "2Gi"},
+                "executor": Executor(
+                    num_instances=5,
+                    resources_per_executor={"cpu": "4", "memory": "8Gi"},
+                ),
+            },
+        ),
+        TestCase(
+            name="function job with driver and executor gpu resources",
+            expected_status=SUCCESS,
+            config={
+                "name": "test-job",
+                "namespace": "default",
+                "func": sample_function,
+                "driver": Driver(
+                    resources={"cpu": "2", "memory": "4Gi", "nvidia.com/gpu": "1"},
+                ),
+                "executor": Executor(
+                    num_instances=2,
+                    resources_per_executor={"cpu": "4", "memory": "8Gi", "nvidia.com/gpu": "2"},
+                ),
+            },
+        ),
+        TestCase(
+            name="function job rejects unsupported driver resource key",
+            expected_status=FAILED,
+            expected_error=ValueError,
+            expected_output="Unsupported resource key 'ephemeral-storage'",
+            config={
+                "name": "test-job",
+                "namespace": "default",
+                "func": sample_function,
+                "driver": Driver(resources={"ephemeral-storage": "10Gi"}),
+            },
+        ),
+        TestCase(
+            name="function job rejects unsupported executor resource key",
+            expected_status=FAILED,
+            expected_error=ValueError,
+            expected_output="Unsupported resource key 'example.com/fpga'",
+            config={
+                "name": "test-job",
+                "namespace": "default",
+                "func": sample_function,
+                "executor": Executor(resources_per_executor={"example.com/fpga": "1"}),
+            },
+        ),
     ],
 )
 def test_get_spark_application_cr_from_func_job(
@@ -1982,6 +2547,24 @@ def test_get_spark_application_cr_from_func_job(
     """Tests get_spark_application_cr_from_func_job."""
 
     print("Executing test:", test_case.name)
+
+    if test_case.expected_status == FAILED:
+        with pytest.raises(test_case.expected_error, match=test_case.expected_output):
+            get_spark_application_cr_from_func_job(
+                name=test_case.config["name"],
+                namespace=test_case.config["namespace"],
+                func=test_case.config["func"],
+                func_args=test_case.config.get("func_args"),
+                num_executors=test_case.config.get("num_executors"),
+                resources_per_executor=test_case.config.get("resources_per_executor"),
+                options=test_case.config.get("options"),
+                backend=mock_k8s_backend,
+                spark_conf=test_case.config.get("spark_conf"),
+                driver=test_case.config.get("driver"),
+                executor=test_case.config.get("executor"),
+            )
+        print("test execution complete")
+        return
 
     app = get_spark_application_cr_from_func_job(
         name=test_case.config["name"],
@@ -1993,6 +2576,8 @@ def test_get_spark_application_cr_from_func_job(
         options=test_case.config.get("options"),
         backend=mock_k8s_backend,
         spark_conf=test_case.config.get("spark_conf"),
+        driver=test_case.config.get("driver"),
+        executor=test_case.config.get("executor"),
     )
 
     assert test_case.expected_status == SUCCESS
@@ -2001,11 +2586,13 @@ def test_get_spark_application_cr_from_func_job(
     assert app.metadata.namespace == test_case.config["namespace"]
 
     if test_case.name == "minimal function job":
+        assert app.spec.image == constants.DEFAULT_SPARK_IMAGE
         assert app.spec.main_application_file == constants.FUNC_JOB_MAIN_FILE
 
         assert app.spec.driver.init_containers is not None
         assert len(app.spec.driver.init_containers) == 1
         assert app.spec.driver.init_containers[0].name == constants.FUNC_JOB_INIT_CONTAINER_NAME
+        assert app.spec.driver.init_containers[0].image == constants.DEFAULT_SPARK_IMAGE
 
         assert app.spec.driver.volume_mounts is not None
         assert len(app.spec.driver.volume_mounts) == 1
@@ -2034,6 +2621,36 @@ def test_get_spark_application_cr_from_func_job(
 
     elif test_case.name == "function job with spark conf":
         assert app.spec.spark_conf == test_case.config["spark_conf"]
+
+    elif test_case.name == "function job with driver and executor configuration":
+        assert app.spec.image == "custom-spark:v1"
+        assert app.spec.driver.init_containers[0].image == "custom-spark:v1"
+        assert app.spec.driver.core_request == "2"
+        assert app.spec.driver.core_limit == "2"
+        assert app.spec.driver.memory == "4g"
+        assert app.spec.driver.java_options == "-Xmx3g"
+        assert app.spec.driver.service_account == "spark-driver-sa"
+        assert app.spec.executor.instances == 4
+        assert app.spec.executor.cores == 3
+        assert app.spec.executor.core_request == "3"
+        assert app.spec.executor.core_limit == "3"
+        assert app.spec.executor.memory == "6g"
+        assert app.spec.executor.java_options == "-Xmx5g"
+
+    elif test_case.name == "function job executor overrides simple params":
+        assert app.spec.executor.instances == 5
+        assert app.spec.executor.cores == 4
+        assert app.spec.executor.core_request == "4"
+        assert app.spec.executor.core_limit == "4"
+        assert app.spec.executor.memory == "8g"
+
+    elif test_case.name == "function job with driver and executor gpu resources":
+        assert app.spec.driver.gpu is not None
+        assert app.spec.driver.gpu.name == "nvidia.com/gpu"
+        assert app.spec.driver.gpu.quantity == 1
+        assert app.spec.executor.gpu is not None
+        assert app.spec.executor.gpu.name == "nvidia.com/gpu"
+        assert app.spec.executor.gpu.quantity == 2
 
     print("test execution complete")
 

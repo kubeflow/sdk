@@ -134,6 +134,113 @@ def _resolve_driver_resources(
     return cpu, memory
 
 
+def _select_executor_resource_dict(
+    executor: Executor | None = None,
+    resources_per_executor: dict | None = None,
+) -> dict | None:
+    """Select the effective executor resource dict using SDK precedence rules."""
+    if executor and executor.resources_per_executor:
+        return executor.resources_per_executor
+    if resources_per_executor:
+        return resources_per_executor
+    return None
+
+
+def _validate_gpu_quantity(quantity: Any, resource_name: str) -> int:
+    """Validate and normalize a GPU resource quantity to a positive integer.
+
+    Args:
+        quantity: Raw GPU quantity from the resources dict.
+        resource_name: GPU resource key (used in error messages).
+
+    Returns:
+        Positive integer GPU count.
+
+    Raises:
+        ValueError: If quantity is not a positive integer or integer string.
+    """
+    if quantity is None:
+        raise ValueError(f"GPU resource '{resource_name}' quantity cannot be None.")
+
+    if isinstance(quantity, bool):
+        raise ValueError(
+            f"Invalid GPU quantity type 'bool' for '{resource_name}'. Expected str or int."
+        )
+
+    if isinstance(quantity, int):
+        parsed = quantity
+    elif isinstance(quantity, str):
+        stripped = quantity.strip()
+        if not re.fullmatch(r"-?\d+", stripped):
+            raise ValueError(
+                f"Invalid GPU quantity {quantity!r} for '{resource_name}'. "
+                "Expected a positive integer."
+            )
+        parsed = int(stripped)
+    else:
+        raise ValueError(
+            f"Invalid GPU quantity type '{type(quantity).__name__}' for '{resource_name}'. "
+            "Expected str or int."
+        )
+
+    if parsed <= 0:
+        raise ValueError(
+            f"Invalid GPU quantity {quantity!r} for '{resource_name}'. Must be a positive integer."
+        )
+
+    return parsed
+
+
+def _resolve_gpu_resource(resources: dict | None) -> tuple[str, int] | None:
+    """Validate resource keys and extract an optional Kubernetes GPU request.
+
+    Only ``cpu``, ``memory``, and a single ``<vendor>/gpu`` resource entry are
+    supported. Any other key or multiple GPU keys raise ``ValueError`` instead
+    of being silently dropped.
+
+    Args:
+        resources: Resource requirements dict from Driver or Executor config.
+
+    Returns:
+        Tuple of ``(gpu_name, quantity)`` if a GPU resource is present, else ``None``.
+
+    Raises:
+        ValueError: If an unsupported resource key, multiple GPU keys, or an
+            invalid GPU quantity is provided.
+    """
+    if not resources:
+        return None
+
+    gpu_entry: tuple[str, int] | None = None
+
+    for key, value in resources.items():
+        if key in {"cpu", "memory"}:
+            continue
+
+        if isinstance(key, str):
+            vendor, sep, resource_type = key.partition("/")
+            is_gpu_key = bool(sep and vendor and resource_type == "gpu")
+        else:
+            is_gpu_key = False
+
+        if not is_gpu_key:
+            raise ValueError(
+                f"Unsupported resource key {key!r}. Supported keys are "
+                "'cpu', 'memory', and a single '<vendor>/gpu' resource "
+                "(for example, 'nvidia.com/gpu' or 'amd.com/gpu')."
+            )
+
+        if gpu_entry is not None:
+            raise ValueError(
+                f"Multiple GPU resources are not supported: {gpu_entry[0]!r} and {key!r}. "
+                "Specify at most one '<vendor>/gpu' resource."
+            )
+
+        gpu_entry = (key, _validate_gpu_quantity(value, key))
+
+    return gpu_entry
+
+
 def _resolve_executor_resources(
     executor: Executor | None = None,
     num_executors: int | None = None,
@@ -166,12 +273,7 @@ def _resolve_executor_resources(
     else:
         instances = constants.DEFAULT_NUM_EXECUTORS
 
-    resource_dict = None
-
-    if executor and executor.resources_per_executor:
-        resource_dict = executor.resources_per_executor
-    elif resources_per_executor:
-        resource_dict = resources_per_executor
+    resource_dict = _select_executor_resource_dict(executor, resources_per_executor)
 
     cpu = str(constants.DEFAULT_EXECUTOR_CPU)
     memory = _memory_kubernetes_to_spark(
@@ -500,6 +602,10 @@ def get_spark_connect_driver_spec(
             If the configured driver resources are invalid.
     """
     cpu, memory = _resolve_driver_resources(driver)
+    gpu_entry = _resolve_gpu_resource(driver.resources if driver else None)
+    gpu = (
+        models.SparkV1alpha1GPUSpec(name=gpu_entry[0], quantity=gpu_entry[1]) if gpu_entry else None
+    )
 
     template = None
 
@@ -517,6 +623,7 @@ def get_spark_connect_driver_spec(
         core_request=quantity,
         core_limit=quantity,
         memory=memory,
+        gpu=gpu,
         template=template,
     )
 
@@ -549,6 +656,12 @@ def get_spark_connect_executor_spec(
         num_executors,
         resources_per_executor,
     )
+    gpu_entry = _resolve_gpu_resource(
+        _select_executor_resource_dict(executor, resources_per_executor)
+    )
+    gpu = (
+        models.SparkV1alpha1GPUSpec(name=gpu_entry[0], quantity=gpu_entry[1]) if gpu_entry else None
+    )
 
     quantity = models.IoK8sApimachineryPkgApiResourceQuantity(cpu)
 
@@ -558,6 +671,7 @@ def get_spark_connect_executor_spec(
         core_request=quantity,
         core_limit=quantity,
         memory=memory,
+        gpu=gpu,
     )
 
 
@@ -579,6 +693,8 @@ def build_spark_connect_cr(
     - Executor resources: executor.resources_per_executor > resources_per_executor
     - Driver resources: driver.resources (only source)
     - Image: driver.image > default
+    - Java options: spark_conf["spark.{driver,executor}.extraJavaOptions"] >
+      driver.java_options / executor.java_options
 
     Args:
         name: Session name.
@@ -620,6 +736,11 @@ def build_spark_connect_cr(
     base_conf: dict[str, str] = {
         "spark.connect.grpc.binding.address": "0.0.0.0",
     }
+
+    if driver and driver.java_options:
+        base_conf["spark.driver.extraJavaOptions"] = driver.java_options
+    if executor and executor.java_options:
+        base_conf["spark.executor.extraJavaOptions"] = executor.java_options
 
     if spark_conf:
         base_conf.update(spark_conf)
@@ -712,6 +833,9 @@ def get_spark_job_driver_spec(
 ) -> models.SparkV1beta2DriverSpec:
     """Build DriverSpec for SparkApplication.
 
+    Args:
+        driver: Driver configuration.
+
     Returns:
         SparkApplication DriverSpec model.
 
@@ -720,23 +844,37 @@ def get_spark_job_driver_spec(
             If the configured driver resources are invalid.
     """
     cpu, memory = _resolve_driver_resources(driver)
+    gpu_entry = _resolve_gpu_resource(driver.resources if driver else None)
+    gpu = (
+        models.SparkV1beta2GPUSpec(name=gpu_entry[0], quantity=gpu_entry[1]) if gpu_entry else None
+    )
 
     return models.SparkV1beta2DriverSpec(
         core_request=cpu,
         core_limit=cpu,
         memory=memory,
+        gpu=gpu,
+        java_options=(driver.java_options or None) if driver else None,
+        service_account=(driver.service_account or None) if driver else None,
     )
 
 
 def get_spark_job_executor_spec(
     num_executors: int | None = None,
     resources_per_executor: dict | None = None,
+    *,
+    executor: Executor | None = None,
 ) -> models.SparkV1beta2ExecutorSpec:
     """Build ExecutorSpec for SparkApplication.
+
+    Precedence rules:
+    - Instances: executor.num_instances > num_executors > default
+    - Resources: executor.resources_per_executor > resources_per_executor
 
     Args:
         num_executors: Number of executor instances.
         resources_per_executor: Resource requirements for each executor.
+        executor: Executor configuration.
 
     Returns:
         SparkApplication ExecutorSpec model.
@@ -746,8 +884,15 @@ def get_spark_job_executor_spec(
             If the configured executor resources are invalid.
     """
     instances, cpu, memory = _resolve_executor_resources(
+        executor=executor,
         num_executors=num_executors,
         resources_per_executor=resources_per_executor,
+    )
+    gpu_entry = _resolve_gpu_resource(
+        _select_executor_resource_dict(executor, resources_per_executor)
+    )
+    gpu = (
+        models.SparkV1beta2GPUSpec(name=gpu_entry[0], quantity=gpu_entry[1]) if gpu_entry else None
     )
 
     return models.SparkV1beta2ExecutorSpec(
@@ -756,11 +901,15 @@ def get_spark_job_executor_spec(
         core_request=cpu,
         core_limit=cpu,
         memory=memory,
+        gpu=gpu,
+        java_options=(executor.java_options or None) if executor else None,
     )
 
 
 def get_func_job_init_container(
     command: list[str],
+    *,
+    image: str = constants.DEFAULT_SPARK_IMAGE,
 ) -> models.IoK8sApiCoreV1Container:
     """Build the initContainer for a function-based Spark job.
 
@@ -771,13 +920,15 @@ def get_func_job_init_container(
     Args:
         command:
             Container command that generates the Spark application script.
+        image:
+            Container image for the initContainer.
 
     Returns:
         Kubernetes initContainer specification.
     """
     return models.IoK8sApiCoreV1Container(
         name=constants.FUNC_JOB_INIT_CONTAINER_NAME,
-        image=constants.DEFAULT_SPARK_IMAGE,
+        image=image,
         command=command,
         volume_mounts=[
             models.IoK8sApiCoreV1VolumeMount(
@@ -850,6 +1001,9 @@ def get_spark_application_cr_from_file_job(
     options: list | None = None,
     backend: Any | None = None,
     spark_conf: dict[str, str] | None = None,
+    *,
+    driver: Driver | None = None,
+    executor: Executor | None = None,
 ) -> models.SparkV1beta2SparkApplication:
     """Build a SparkApplication custom resource for a file-based Spark job.
 
@@ -863,14 +1017,20 @@ def get_spark_application_cr_from_file_job(
         options: List of configuration options.
         backend: Backend instance used for option validation.
         spark_conf: Spark configuration properties.
+        driver: Driver configuration.
+        executor: Executor configuration.
 
     Returns:
         SparkApplication custom resource model.
 
     Raises:
         ValueError:
-            If the executor resource configuration is invalid.
+            If ``spark_conf`` or the driver or executor resource configuration is invalid.
     """
+    _validate_spark_conf(spark_conf)
+
+    image = driver.image if driver and driver.image else constants.DEFAULT_SPARK_IMAGE
+
     spark_application = models.SparkV1beta2SparkApplication(
         api_version=f"{constants.SPARK_APPLICATION_GROUP}/{constants.SPARK_APPLICATION_VERSION}",
         kind=constants.SPARK_APPLICATION_KIND,
@@ -882,13 +1042,14 @@ def get_spark_application_cr_from_file_job(
             spark_version=constants.DEFAULT_SPARK_VERSION,
             type="Python",
             mode="cluster",
-            image=constants.DEFAULT_SPARK_IMAGE,
+            image=image,
             main_application_file=main_file,
             arguments=arguments or None,
-            driver=get_spark_job_driver_spec(),
+            driver=get_spark_job_driver_spec(driver),
             executor=get_spark_job_executor_spec(
                 num_executors=num_executors,
                 resources_per_executor=resources_per_executor,
+                executor=executor,
             ),
             spark_conf=spark_conf or None,
         ),
@@ -913,6 +1074,9 @@ def get_spark_application_cr_from_func_job(
     options: list | None = None,
     backend: Any | None = None,
     spark_conf: dict[str, str] | None = None,
+    *,
+    driver: Driver | None = None,
+    executor: Executor | None = None,
 ) -> models.SparkV1beta2SparkApplication:
     """Build a SparkApplication custom resource for a function-based Spark job.
 
@@ -926,16 +1090,20 @@ def get_spark_application_cr_from_func_job(
         options: List of configuration options.
         backend: Backend instance used for option validation.
         spark_conf: Spark configuration properties.
+        driver: Driver configuration.
+        executor: Executor configuration.
 
     Returns:
         SparkApplication custom resource model.
 
     Raises:
         ValueError:
-            If the provided function is invalid or the executor resource
+            If the provided function is invalid or the driver or executor resource
             configuration is invalid.
     """
     _validate_spark_conf(spark_conf)
+
+    image = driver.image if driver and driver.image else constants.DEFAULT_SPARK_IMAGE
 
     command = get_command_using_spark_func(
         func=func,
@@ -953,12 +1121,13 @@ def get_spark_application_cr_from_func_job(
             spark_version=constants.DEFAULT_SPARK_VERSION,
             type="Python",
             mode="cluster",
-            image=constants.DEFAULT_SPARK_IMAGE,
+            image=image,
             main_application_file=constants.FUNC_JOB_MAIN_FILE,
-            driver=get_spark_job_driver_spec(),
+            driver=get_spark_job_driver_spec(driver),
             executor=get_spark_job_executor_spec(
                 num_executors=num_executors,
                 resources_per_executor=resources_per_executor,
+                executor=executor,
             ),
             spark_conf=spark_conf or None,
         ),
@@ -972,7 +1141,7 @@ def get_spark_application_cr_from_func_job(
     ]
 
     spark_application.spec.driver.init_containers = [
-        get_func_job_init_container(command),
+        get_func_job_init_container(command, image=image),
     ]
 
     spark_application.spec.driver.volume_mounts = [

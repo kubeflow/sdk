@@ -61,7 +61,7 @@ class SparkConnectInfo:
 
 @dataclass
 class Driver:
-    """Driver configuration for Spark Connect session.
+    """Driver configuration for Spark Connect sessions and batch jobs.
 
     The Driver configuration allows fine-grained control over the Spark driver pod.
     All fields are optional, with sensible defaults applied by the backend.
@@ -69,7 +69,8 @@ class Driver:
     Args:
         image: Custom container image for the driver.
         resources: Resource requirements as dict (e.g., {"cpu": "2", "memory": "4Gi"}).
-        java_options: JVM options for the driver (e.g., "-Xmx4g -XX:+UseG1GC").
+        java_options: Extra JVM options for the driver (e.g., "-XX:+UseG1GC -Dapp.env=prod").
+            Do not pass ``-Xmx`` here; configure heap size via ``resources["memory"]`` instead.
         service_account: Kubernetes service account name for RBAC.
 
     Example::
@@ -83,8 +84,11 @@ class Driver:
         )
 
     Note:
-        The resources dict is extensible - any valid Kubernetes resource name is supported.
-        This design allows future resource types without API changes.
+        Supported keys in ``resources`` are ``"cpu"``, ``"memory"``, and at most one
+        ``"<vendor>/gpu"`` resource (for example, ``"nvidia.com/gpu"`` or
+        ``"amd.com/gpu"``). The GPU quantity must be a positive integer (``int`` or
+        integer ``str``). Unsupported keys, multiple GPU keys, or invalid GPU
+        quantities raise ``ValueError``.
     """
 
     image: str | None = None
@@ -95,7 +99,7 @@ class Driver:
 
 @dataclass
 class Executor:
-    """Executor configuration for Spark Connect session.
+    """Executor configuration for Spark Connect sessions and batch jobs.
 
     The Executor configuration controls the worker pods that execute Spark tasks.
     All fields are optional, with sensible defaults applied by the backend.
@@ -104,7 +108,9 @@ class Executor:
         num_instances: Number of executor instances (pods).
         resources_per_executor: Resource requirements per executor as dict
             (e.g., {"cpu": "4", "memory": "8Gi"}).
-        java_options: JVM options for executors (e.g., "-Xmx28g -XX:+UseG1GC").
+        java_options: Extra JVM options for executors (e.g., "-XX:+UseG1GC -Dexec.role=worker").
+            Do not pass ``-Xmx`` here; configure heap size via
+            ``resources_per_executor["memory"]`` instead.
 
     Example::
 
@@ -117,8 +123,11 @@ class Executor:
         )
 
     Note:
-        The resources_per_executor dict is extensible - any valid Kubernetes resource
-        name is supported. This design allows future resource types without API changes.
+        Supported keys in ``resources_per_executor`` are ``"cpu"``, ``"memory"``, and at
+        most one ``"<vendor>/gpu"`` resource (for example, ``"nvidia.com/gpu"`` or
+        ``"amd.com/gpu"``). The GPU quantity must be a positive integer (``int`` or
+        integer ``str``). Unsupported keys, multiple GPU keys, or invalid GPU
+        quantities raise ``ValueError``.
     """
 
     num_instances: int | None = None
