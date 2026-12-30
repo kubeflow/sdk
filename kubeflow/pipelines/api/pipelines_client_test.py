@@ -32,14 +32,14 @@ def _block_kfp_import(name, *args, **kwargs):
     return _real_import(name, *args, **kwargs)
 
 
-def _reload_pipelines_modules():
-    """Remove cached kubeflow.pipelines modules so lazy __getattr__ re-fires."""
+def _clear_cached_modules(monkeypatch, prefixes: tuple[str, ...]):
+    """Remove cached modules so lazy __getattr__ re-fires and sys.modules restores after test."""
     for mod_name in list(sys.modules):
-        if mod_name.startswith("kubeflow.pipelines"):
-            del sys.modules[mod_name]
+        if any(mod_name == prefix or mod_name.startswith(f"{prefix}.") for prefix in prefixes):
+            monkeypatch.delitem(sys.modules, mod_name, raising=False)
 
 
-@pytest.fixture(autouse=True)
+@pytest.fixture
 def skip_if_no_kfp():
     """Skip tests if kfp is not installed."""
     pytest.importorskip("kfp")
@@ -49,16 +49,14 @@ class TestLazyImport:
     """Test that importing kubeflow.pipelines succeeds without kfp."""
 
     def test_module_imports_without_kfp(self, monkeypatch):
-        _reload_pipelines_modules()
-        for mod_name in list(sys.modules):
-            if mod_name == "kfp" or mod_name.startswith("kfp."):
-                del sys.modules[mod_name]
+        _clear_cached_modules(monkeypatch, ("kubeflow.pipelines", "kfp"))
         monkeypatch.setattr("builtins.__import__", _block_kfp_import)
 
         mod = importlib.import_module("kubeflow.pipelines")
         assert mod is not None
 
 
+@pytest.mark.usefixtures("skip_if_no_kfp")
 class TestPipelinesClientReExport:
     """Test that PipelinesClient is properly re-exported."""
 
@@ -73,6 +71,7 @@ class TestPipelinesClientReExport:
         assert PipelinesClient is not None
 
 
+@pytest.mark.usefixtures("skip_if_no_kfp")
 class TestDslReExports:
     """Test that KFP DSL modules are re-exported at kubeflow.pipelines level."""
 
@@ -87,6 +86,7 @@ class TestDslReExports:
         assert reexported is original
 
 
+@pytest.mark.usefixtures("skip_if_no_kfp")
 class TestTypeReExports:
     """Test that KFP types are re-exported at kubeflow.pipelines level."""
 
@@ -120,10 +120,7 @@ class TestImportErrorHandling:
 
     @pytest.mark.parametrize("attr", ["PipelinesClient", "dsl", "Pipeline"])
     def test_import_error_without_kfp(self, attr, monkeypatch):
-        _reload_pipelines_modules()
-        for mod_name in list(sys.modules):
-            if mod_name == "kfp" or mod_name.startswith("kfp."):
-                del sys.modules[mod_name]
+        _clear_cached_modules(monkeypatch, ("kubeflow.pipelines", "kfp"))
         monkeypatch.setattr("builtins.__import__", _block_kfp_import)
 
         mod = importlib.import_module("kubeflow.pipelines")
@@ -132,6 +129,7 @@ class TestImportErrorHandling:
             getattr(mod, attr)
 
 
+@pytest.mark.usefixtures("skip_if_no_kfp")
 class TestAllExports:
     """Test that __all__ is properly defined."""
 
