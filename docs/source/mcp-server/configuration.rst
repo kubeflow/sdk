@@ -35,6 +35,9 @@ Environment Variables
    * - ``KUBEFLOW_MCP_PERSONA``
      - ``readonly``
      - Tool persona (``readonly``, ``data-scientist``, ``ml-engineer``, ``platform-admin``)
+   * - ``KUBEFLOW_MCP_INSTRUCTION_TIER``
+     - ``full``
+     - Instruction verbosity (``full``, ``compact``, ``minimal``)
    * - ``KUBEFLOW_MCP_ALLOWED_HOSTS``
      - *(loopback)*
      - Comma-separated ``Host`` header allowlist for DNS rebinding protection; ``:*`` port
@@ -73,7 +76,7 @@ CLI Reference
 .. code-block:: text
 
    kubeflow-mcp serve \
-     --clients trainer \             # modules: trainer, optimizer (stub), hub (stub)
+     --clients trainer \             # modules: trainer, optimizer, spark, pipelines
      --persona ml-engineer \         # readonly | data-scientist | ml-engineer | platform-admin
      --mode full \                   # full | progressive | semantic
      --instruction-tier full \       # full | compact | minimal
