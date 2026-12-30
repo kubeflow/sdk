@@ -791,7 +791,7 @@ class ContainerBackend(RuntimeBackend):
                 continue
 
             try:
-                yield from self._adapter.container_logs(container["id"], follow)
+                yield from _iter_log_lines(self._adapter.container_logs(container["id"], follow))
             except Exception as e:
                 logger.warning(f"Failed to get logs for {container['name']}: {e}")
                 yield f"Error getting logs: {e}\n"
@@ -885,3 +885,53 @@ class ContainerBackend(RuntimeBackend):
         # Remove working directory if configured
         if self.cfg.auto_remove and workdir_host and os.path.isdir(workdir_host):
             shutil.rmtree(workdir_host, ignore_errors=True)
+
+
+def _iter_log_lines(chunks: Iterator[str]) -> Iterator[str]:
+    """Re-split raw container log chunks into complete lines.
+
+    Docker and Podman return the whole log as one string when not following, and
+    stream frames that can split or merge lines when following. Yield one line per
+    item without the line terminator, matching the Kubernetes backend.
+    """
+    # Pieces of the line that has not ended yet. A chunk without a line boundary is
+    # only appended here, so a long line spread over many chunks is not rescanned.
+    tail: list[str] = []
+    try:
+        for chunk in chunks:
+            if not chunk:
+                continue
+            # A held-back carriage return may pair with a line feed at the start of
+            # this chunk, so it always goes through the split below.
+            held_cr = bool(tail) and tail[-1].endswith("\r")
+            if not held_cr and not _has_line_end(chunk):
+                tail.append(chunk)
+                continue
+            # Split with str.splitlines, like the Kubernetes backend.
+            pieces = ("".join(tail) + chunk).splitlines(keepends=True)
+            tail = []
+            # Keep the unfinished last piece, and a trailing carriage return, because
+            # the next chunk may start with the matching line feed.
+            if _strip_line_end(pieces[-1]) == pieces[-1] or pieces[-1].endswith("\r"):
+                tail.append(pieces.pop())
+            for piece in pieces:
+                yield _strip_line_end(piece)
+    except Exception:
+        # Emit the partial line read before the stream failed, then let the caller
+        # report the error.
+        if tail:
+            yield _strip_line_end("".join(tail))
+        raise
+    if tail:
+        yield _strip_line_end("".join(tail))
+
+
+def _has_line_end(text: str) -> bool:
+    """Return True if the text contains a line boundary recognised by str.splitlines."""
+    lines = text.splitlines()
+    return len(lines) > 1 or (len(lines) == 1 and lines[0] != text)
+
+
+def _strip_line_end(line: str) -> str:
+    """Return the line without its line terminator."""
+    return line.splitlines()[0] if line else line
