@@ -18,9 +18,11 @@ Unit tests for runtime_loader module.
 Tests runtime loading from various sources including GitHub, HTTP, and filesystem.
 """
 
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
+import yaml
 
 from kubeflow.test.common import FAILED, SUCCESS, TestCase
 from kubeflow.trainer.backends.container import runtime_loader
@@ -212,7 +214,7 @@ def test_load_from_github_url(test_case):
                     runtime_yaml["metadata"]["labels"]["trainer.kubeflow.org/framework"] = (
                         test_case.config["expected_framework"]
                     )
-                mock_fetch.return_value = runtime_yaml
+                mock_fetch.return_value = [runtime_yaml]
 
                 runtimes = runtime_loader._load_from_github_url(test_case.config["github_path"])
 
@@ -523,7 +525,8 @@ def test_fetch_runtime_from_github(test_case):
                 assert data is None
             else:
                 assert data is not None
-                assert data["metadata"]["name"] == test_case.config["expected_name"]
+                assert len(data) == 1
+                assert data[0]["metadata"]["name"] == test_case.config["expected_name"]
 
                 if "owner" in test_case.config:
                     called_url = mock_urlopen.call_args[0][0]
@@ -640,3 +643,178 @@ def test_parse_runtime_yaml_extracts_image(test_case):
     except Exception as e:
         assert type(e) is test_case.expected_error
     print("test execution complete")
+
+
+def _runtime_document(name: str, framework: str, image: str = "example.com/image:1") -> str:
+    return f"""apiVersion: trainer.kubeflow.org/v1alpha1
+kind: ClusterTrainingRuntime
+metadata:
+  name: {name}
+  labels:
+    trainer.kubeflow.org/framework: {framework}
+spec:
+  template:
+    spec:
+      replicatedJobs:
+        - name: node
+          template:
+            spec:
+              template:
+                spec:
+                  containers:
+                    - name: node
+                      image: {image}
+"""
+
+
+def _indent(text: str, prefix: str) -> str:
+    return "".join(prefix + line if line.strip() else line for line in text.splitlines(True))
+
+
+MULTI_DOCUMENT_YAML = (
+    _runtime_document("my-torch", "torch") + "---\n" + _runtime_document("my-jax", "jax")
+)
+LIST_YAML = (
+    "apiVersion: v1\nkind: List\nitems:\n"
+    + "  - "
+    + _indent(_runtime_document("my-torch", "torch"), "    ").lstrip()
+    + "  - "
+    + _indent(_runtime_document("my-jax", "jax"), "    ").lstrip()
+)
+ONE_INVALID_YAML = (
+    _runtime_document("my-torch", "torch")
+    + "---\nkind: ConfigMap\nmetadata:\n  name: not-a-runtime\n---\n"
+    + _runtime_document("my-jax", "jax")
+)
+
+
+@pytest.mark.parametrize(
+    "content",
+    [MULTI_DOCUMENT_YAML, LIST_YAML, "---\n" + MULTI_DOCUMENT_YAML + "---\n"],
+    ids=["documents", "list", "empty-documents"],
+)
+def test_load_from_filesystem_multiple_runtimes(content: str, tmp_path: Path) -> None:
+    """Every runtime in a multi-document or List file is loaded, in file order."""
+    runtime_file = tmp_path / "runtimes.yaml"
+    runtime_file.write_text(content)
+
+    for source in (str(runtime_file), str(tmp_path)):
+        runtimes = runtime_loader._load_from_filesystem(source)
+        assert [(r.name, r.trainer.framework) for r in runtimes] == [
+            ("my-torch", "torch"),
+            ("my-jax", "jax"),
+        ]
+
+
+def test_load_from_filesystem_skips_only_invalid_documents(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """An invalid document is skipped with a warning and the others are still loaded."""
+    runtime_file = tmp_path / "runtimes.yaml"
+    runtime_file.write_text(ONE_INVALID_YAML)
+
+    runtimes = runtime_loader._load_from_filesystem(str(runtime_file))
+
+    assert [r.name for r in runtimes] == ["my-torch", "my-jax"]
+    assert "(document 2)" in caplog.text
+
+
+def test_list_training_runtimes_from_multi_document_file(tmp_path: Path) -> None:
+    """Runtimes from a multi-document file come before the built-in defaults."""
+    runtime_file = tmp_path / "runtimes.yaml"
+    runtime_file.write_text(MULTI_DOCUMENT_YAML)
+
+    names = [
+        r.name
+        for r in runtime_loader.list_training_runtimes_from_sources([f"file://{runtime_file}"])
+    ]
+
+    assert names[:2] == ["my-torch", "my-jax"]
+    assert constants.DEFAULT_TRAINING_RUNTIME in names
+
+
+@pytest.mark.parametrize("loader", ["http", "github"])
+def test_remote_sources_load_multiple_runtimes(loader: str) -> None:
+    """HTTP and GitHub sources load every runtime document of a fetched file."""
+    response = MagicMock()
+    response.read.return_value = MULTI_DOCUMENT_YAML.encode("utf-8")
+    response.__enter__.return_value = response
+
+    with (
+        patch("urllib.request.urlopen", return_value=response),
+        patch(
+            "kubeflow.trainer.backends.container.runtime_loader._discover_github_runtime_files",
+            return_value=["runtimes.yaml"],
+        ),
+    ):
+        if loader == "http":
+            runtimes = runtime_loader._load_from_http_url("https://example.com/runtimes.yaml")
+        else:
+            runtimes = runtime_loader._load_from_github_url("myorg/myrepo/runtimes")
+
+    assert [r.name for r in runtimes] == ["my-torch", "my-jax"]
+
+
+def test_load_yaml_documents_keeps_documents_before_a_syntax_error(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Documents read before a YAML syntax error are kept, and the error is logged."""
+    content = MULTI_DOCUMENT_YAML + "---\nkind: [\n"
+
+    documents = runtime_loader._load_yaml_documents(content)
+
+    assert [d["metadata"]["name"] for d in documents] == ["my-torch", "my-jax"]
+    assert "Stopped reading runtime YAML after 2 document(s)" in caplog.text
+
+
+def test_load_yaml_documents_raises_when_first_document_is_invalid() -> None:
+    """A stream with no readable document still raises the YAML error."""
+    with pytest.raises(yaml.YAMLError):
+        runtime_loader._load_yaml_documents("kind: [\n")
+
+
+def test_load_yaml_documents_skips_list_with_invalid_items(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A List whose items is not a list is skipped, and the other documents are kept."""
+    content = (
+        _runtime_document("my-torch", "torch")
+        + "---\napiVersion: v1\nkind: List\nitems: 1\n---\n"
+        + _runtime_document("my-jax", "jax")
+    )
+
+    documents = runtime_loader._load_yaml_documents(content)
+
+    assert [d["metadata"]["name"] for d in documents] == ["my-torch", "my-jax"]
+    assert "items are not a list: int" in caplog.text
+
+
+@pytest.mark.parametrize("items", ["false", "0", '""', "{}"])
+def test_load_yaml_documents_warns_for_falsy_non_list_items(
+    items: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A List whose items is a falsy non-list value is also reported."""
+    content = f"apiVersion: v1\nkind: List\nitems: {items}\n"
+
+    assert runtime_loader._load_yaml_documents(content) == []
+    assert "items are not a list" in caplog.text
+
+
+def test_load_from_filesystem_skips_document_with_non_string_name(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A runtime whose metadata.name is not a string is skipped, and later runtimes still load."""
+    bad = _runtime_document("bad", "torch").replace("name: bad", "name: [bad]")
+    runtime_file = tmp_path / "runtimes.yaml"
+    runtime_file.write_text(
+        _runtime_document("my-torch", "torch")
+        + "---\n"
+        + bad
+        + "---\n"
+        + _runtime_document("my-jax", "jax")
+    )
+
+    runtimes = runtime_loader._load_from_filesystem(str(runtime_file))
+
+    assert [r.name for r in runtimes] == ["my-torch", "my-jax"]
+    assert "(document 2)" in caplog.text
