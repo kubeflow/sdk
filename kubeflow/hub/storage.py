@@ -131,4 +131,8 @@ def _upload_to_oci(path: str, params: OCIUploadParams) -> str:
         base_image=params.base_image,
         oci_ref=params.oci_ref,
         model_files_path=path,
+        oci_username=params.oci_username,
+        oci_password=params.oci_password,
+        oci_auth_env_var=params.oci_auth_env_var,
+        backend=params.backend,
     )
