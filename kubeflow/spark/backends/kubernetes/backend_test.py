@@ -1333,6 +1333,20 @@ def test_validate_func_job_rejects_deep_cycle(kubernetes_backend: KubernetesBack
         kubernetes_backend._validate_func_job(job)
 
 
+def test_validate_func_job_limits_nesting_for_rendered_call(
+    kubernetes_backend: KubernetesBackend,
+) -> None:
+    nested: object = 1
+    for _ in range(198):
+        nested = [nested]
+    args = {"name": "spark", "count": nested}
+    kubernetes_backend._validate_func_job(FuncJob(func=sample_func_with_args, func_args=args))
+
+    args["count"] = [nested]
+    with pytest.raises(ValueError, match="func_args"):
+        kubernetes_backend._validate_func_job(FuncJob(func=sample_func_with_args, func_args=args))
+
+
 def test_supported_func_arg_allows_shared_values(kubernetes_backend: KubernetesBackend) -> None:
     shared = [1, 2]
     assert kubernetes_backend._is_supported_func_arg({"left": shared, "right": shared})

@@ -899,6 +899,9 @@ class KubernetesBackend(RuntimeBackend):
 
     def _is_supported_func_arg(self, value: Any) -> bool:
         """Return whether a FuncJob argument value is supported."""
+        # CPython allows 200 nested delimiters. The generated call f(**{...})
+        # already uses two for the call and the outer argument dictionary.
+        max_depth = 200 - 2
         # Keep only the current path active so siblings can share containers.
         active: set[int] = set()
         stack: list[tuple[int | None, Iterator[Any]]] = [(None, iter((value,)))]
@@ -916,6 +919,8 @@ class KubernetesBackend(RuntimeBackend):
                 continue
             if isinstance(item, float) and math.isfinite(item):
                 continue
+            if len(active) >= max_depth:
+                return False
             if not isinstance(item, (list, tuple, dict)) or id(item) in active:
                 return False
             if isinstance(item, dict) and not all(isinstance(k, str) for k in item):
