@@ -232,3 +232,45 @@ def test_get_component_namespace(test_case, monkeypatch):
             assert len(recorded_warnings) == 0
 
     assert ns == expected_ns
+
+
+@pytest.mark.parametrize(
+    "test_case",
+    [
+        TestCase(
+            name="built-in or C-implemented source",
+            expected_status=SUCCESS,
+            config={"getsource": TypeError},
+            expected_error=ValueError,
+            expected_output="built-in or C-implemented callables are not supported",
+        ),
+        TestCase(
+            name="source cannot be read",
+            expected_status=SUCCESS,
+            config={"getsource": OSError},
+            expected_error=ValueError,
+            expected_output="Function source could not be read",
+        ),
+        TestCase(
+            name="source cannot be parsed",
+            expected_status=SUCCESS,
+            config={"getsource": "def broken(:"},
+            expected_error=ValueError,
+            expected_output="Function source could not be parsed",
+        ),
+    ],
+)
+def test_validate_python_function_source_errors(monkeypatch, test_case):
+    """Test validate_python_function when the function source is unusable."""
+    print("Executing test:", test_case.name)
+
+    def fake_getsource(func):
+        result = test_case.config["getsource"]
+        if isinstance(result, str):
+            return result
+        raise result
+
+    monkeypatch.setattr(utils.inspect, "getsource", fake_getsource)
+
+    with pytest.raises(test_case.expected_error, match=test_case.expected_output):
+        utils.validate_python_function(sample_function)
