@@ -33,6 +33,9 @@ TRAINJOB_KIND = "TrainJob"
 # The plural for the TrainJob.
 TRAINJOB_PLURAL = "trainjobs"
 
+# The manager of the runtime patches that the SDK adds to a TrainJob (.spec.runtimePatches).
+RUNTIME_PATCH_MANAGER = f"{GROUP}/kubeflow-sdk"
+
 # The default status for the TrainJob once users create it.
 TRAINJOB_CREATED = "Created"
 

@@ -14,6 +14,7 @@
 
 from collections.abc import Callable, Iterator
 import logging
+import os
 
 from kubeflow.common.types import KubernetesBackendConfig
 import kubeflow.common.utils as common_utils
@@ -26,6 +27,7 @@ from kubeflow.trainer.backends.localprocess.backend import (
 )
 from kubeflow.trainer.constants import constants
 from kubeflow.trainer.types import types
+from kubeflow.trainer.workspace.types import WorkspaceSnapshot
 
 logger = logging.getLogger(__name__)
 
@@ -231,6 +233,34 @@ class TrainerClient:
         """
 
         return self.backend.get_job(name=name)
+
+    def get_job_workspace(self, name: str, path: str | os.PathLike) -> WorkspaceSnapshot:
+        """Download the workspace snapshot of a TrainJob and extract it into a directory.
+
+        This restores exactly the files the TrainJob ran with, as shipped by the Workspace
+        option. The archive is verified against the sha256 recorded on the TrainJob before
+        anything is written.
+
+        Args:
+            name: Name of the TrainJob.
+            path: Directory to extract the snapshot into. It must not exist or be empty.
+
+        Returns:
+            The snapshot: its sha256, compressed size, file list and archive bytes.
+
+        Raises:
+            ValueError: The TrainJob has no workspace snapshot, or ``path`` is not empty.
+            WorkspaceError: The snapshot cannot be read or does not match its sha256.
+            TimeoutError: Timeout occurred while getting the TrainJob.
+            RuntimeError: Failed to get the TrainJob.
+
+        Examples:
+            >>> from kubeflow.trainer import TrainerClient
+            >>> client = TrainerClient()
+            >>> snapshot = client.get_job_workspace("s8d44aa4fb6d", "./restored")
+            >>> print(snapshot.sha256 == client.get_job("s8d44aa4fb6d").workspace.sha256)
+        """
+        return self.backend.get_job_workspace(name=name, path=path)
 
     def get_job_logs(
         self,

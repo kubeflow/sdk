@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from kubeflow.trainer.backends.base import RuntimeBackend
+from kubeflow.trainer.constants import constants
 from kubeflow.trainer.types.types import BuiltinTrainer, CustomTrainer, CustomTrainerContainer
 
 
@@ -295,7 +296,7 @@ class RuntimePatch:
 
     training_runtime_spec: TrainingRuntimeSpecPatch | None = None
     manager: str = dataclasses.field(
-        default="trainer.kubeflow.org/kubeflow-sdk", init=False, repr=False
+        default=constants.RUNTIME_PATCH_MANAGER, init=False, repr=False
     )
 
     def __call__(

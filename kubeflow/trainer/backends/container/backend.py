@@ -42,11 +42,13 @@ import concurrent.futures
 from datetime import datetime
 import logging
 import os
+import posixpath
 import random
 import shutil
 import string
 import uuid
 
+from kubeflow.trainer.backends import local_workspace
 from kubeflow.trainer.backends.base import RuntimeBackend
 from kubeflow.trainer.backends.container import utils as container_utils
 from kubeflow.trainer.backends.container.adapters.base import (
@@ -60,7 +62,10 @@ from kubeflow.trainer.backends.container.runtime_loader import (
 )
 from kubeflow.trainer.backends.container.types import ContainerBackendConfig
 from kubeflow.trainer.constants import constants
+from kubeflow.trainer.options.common import WORKSPACE_KEY
 from kubeflow.trainer.types import types
+from kubeflow.trainer.workspace import constants as workspace_constants
+from kubeflow.trainer.workspace.types import WorkspaceError, WorkspaceRef, WorkspaceSnapshot
 
 logger = logging.getLogger(__name__)
 
@@ -270,6 +275,7 @@ class ContainerBackend(RuntimeBackend):
 
         # Process options to extract configuration
         name = None
+        workspace = None
         if options:
             job_spec = {}
             for option in options:
@@ -277,9 +283,21 @@ class ContainerBackend(RuntimeBackend):
 
             metadata_section = job_spec.get("metadata", {})
             name = metadata_section.get("name")
+            workspace = job_spec.get(WORKSPACE_KEY)
 
         if not isinstance(trainer, types.CustomTrainer):
             raise ValueError(f"{self.__class__.__name__} supports only CustomTrainer in v1")
+
+        # Snapshot the workspace before creating any resource, so that selection errors
+        # surface without anything to clean up.
+        snapshot = None
+        if workspace is not None:
+            snapshot = local_workspace.pack(
+                workspace.path,
+                include=workspace.include,
+                exclude=workspace.exclude,
+                max_size_bytes=workspace.max_size_bytes,
+            )
 
         # Generate train job name if not provided via options
         trainjob_name = name or (
@@ -297,17 +315,27 @@ class ContainerBackend(RuntimeBackend):
             workdir = container_utils.create_workdir(trainjob_name)
             logger.debug(f"Created working directory: {workdir}")
 
+            # Extract the workspace into the workdir, which every container mounts at
+            # /workspace: the code is at /workspace/code, like in the Kubernetes Pods.
+            workspace_script = ""
+            if snapshot is not None:
+                workspace_script = self._install_workspace(snapshot, workdir)
+
             # Create network for multi-node communication and initializers
             num_nodes = trainer.num_nodes or runtime.trainer.num_nodes or 1
             logger.debug(f"Creating network for {num_nodes} nodes")
 
+            network_labels = {
+                f"{self.label_prefix}/trainjob-name": trainjob_name,
+                f"{self.label_prefix}/runtime-name": runtime.name,
+                f"{self.label_prefix}/workdir": workdir,
+            }
+            if snapshot is not None:
+                network_labels[workspace_constants.WORKSPACE_SHA256_ANNOTATION] = snapshot.sha256
+
             network_id = self._adapter.create_network(
                 name=f"{trainjob_name}-net",
-                labels={
-                    f"{self.label_prefix}/trainjob-name": trainjob_name,
-                    f"{self.label_prefix}/runtime-name": runtime.name,
-                    f"{self.label_prefix}/workdir": workdir,
-                },
+                labels=network_labels,
             )
             logger.debug(f"Created network: {network_id}")
 
@@ -395,6 +423,7 @@ class ContainerBackend(RuntimeBackend):
                 entry_cmd = (
                     f"{pre_install_cmd}"
                     f"{wait_for_master}"
+                    f"{workspace_script}"
                     f"cat > /tmp/train.py << 'TRAINING_SCRIPT_EOF'\n"
                     f"{training_script_code}\n"
                     f"TRAINING_SCRIPT_EOF\n"
@@ -482,6 +511,19 @@ class ContainerBackend(RuntimeBackend):
 
             # Re-raise the original exception
             raise
+
+    def _install_workspace(self, snapshot: WorkspaceSnapshot, workdir: str) -> str:
+        """Extract the snapshot into ``workdir`` and return the script that enters it.
+
+        The extraction runs on the host, so the files belong to the user (``delete_job`` can
+        remove them) and errors are raised from ``train()``. Inside the containers, the
+        training script then runs from ``/workspace/code`` with it first on ``PYTHONPATH``.
+        Its entry file stays at ``/tmp/train.py``, outside the user's tree.
+        """
+        workspace_dir = local_workspace.install(snapshot, workdir)
+        container_dir = posixpath.join(constants.WORKSPACE_PATH, os.path.basename(workspace_dir))
+        logger.debug(f"Workspace {snapshot.sha256} extracted into {workdir}")
+        return local_workspace.activate_script(container_dir, snapshot.sha256)
 
     def _get_job_containers(self, name: str) -> list[dict]:
         """
@@ -719,6 +761,7 @@ class ContainerBackend(RuntimeBackend):
             steps=steps,
             num_nodes=num_nodes,
             status=container_utils.aggregate_container_statuses(self._adapter, containers),
+            workspace=self._workspace_ref(network_labels),
         )
 
     def list_jobs(self, runtime: types.Runtime | None = None) -> list[types.TrainJob]:
@@ -865,14 +908,7 @@ class ContainerBackend(RuntimeBackend):
 
         # Get network_id and workdir from labels
         network_id = containers[0]["labels"].get(f"{self.label_prefix}/network-id")
-
-        # Get workdir from network labels
-        workdir_host = None
-        if network_id:
-            network_info = self._adapter.get_network(network_id)
-            if network_info:
-                network_labels = network_info.get("labels", {})
-                workdir_host = network_labels.get(f"{self.label_prefix}/workdir")
+        workdir_host = self._get_network_labels(containers).get(f"{self.label_prefix}/workdir")
 
         # Stop containers and remove
         container_ids = [c["id"] for c in containers]
@@ -885,3 +921,42 @@ class ContainerBackend(RuntimeBackend):
         # Remove working directory if configured
         if self.cfg.auto_remove and workdir_host and os.path.isdir(workdir_host):
             shutil.rmtree(workdir_host, ignore_errors=True)
+
+    def get_job_workspace(self, name: str, path: str | os.PathLike) -> WorkspaceSnapshot:
+        """Extract the workspace snapshot of a training job into ``path``.
+
+        The archive is read from the job's working directory and verified against the
+        sha256 recorded on the job when it was created.
+        """
+        labels = self._get_network_labels(self._get_job_containers(name))
+        if self._workspace_ref(labels) is None:
+            raise ValueError(f"TrainJob {name} was not created with a Workspace")
+
+        sha256 = labels[workspace_constants.WORKSPACE_SHA256_ANNOTATION]
+        archive_file = local_workspace.archive_path(labels[f"{self.label_prefix}/workdir"])
+        try:
+            with open(archive_file, "rb") as f:
+                archive = f.read()
+        except OSError as e:
+            raise WorkspaceError(
+                f"Workspace snapshot of TrainJob {name} is not available at {archive_file}: {e}"
+            ) from e
+        return local_workspace.restore(archive, sha256, path)
+
+    def _workspace_ref(self, network_labels: dict[str, str]) -> WorkspaceRef | None:
+        """Return the workspace snapshot recorded on the job network, if any."""
+        sha256 = network_labels.get(workspace_constants.WORKSPACE_SHA256_ANNOTATION)
+        workdir = network_labels.get(f"{self.label_prefix}/workdir")
+        if not sha256 or not workdir:
+            return None
+        return local_workspace.ref(sha256, local_workspace.code_dir(workdir))
+
+    def _get_network_labels(self, containers: list[dict]) -> dict[str, str]:
+        """Return the labels of the job network, which hold the job-level metadata."""
+        network_id = containers[0]["labels"].get(f"{self.label_prefix}/network-id")
+        if not network_id:
+            return {}
+        network_info = self._adapter.get_network(network_id)
+        if not network_info:
+            return {}
+        return network_info.get("labels", {}) or {}

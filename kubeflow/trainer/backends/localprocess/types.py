@@ -20,6 +20,7 @@ from pydantic import BaseModel, ConfigDict
 
 from kubeflow.trainer.backends.localprocess.job import LocalJob
 from kubeflow.trainer.types import types
+from kubeflow.trainer.workspace.types import WorkspaceRef, WorkspaceSnapshot
 
 
 class LocalProcessBackendConfig(BaseModel):
@@ -44,5 +45,10 @@ class LocalBackendJobs(BaseModel):
     name: str
     created: datetime | None = None
     completed: datetime | None = None
+    # Snapshot shipped with the job, kept for get_job_workspace() after the job directory
+    # is cleaned up.
+    workspace: WorkspaceSnapshot | None = None
+    # Reference reported as TrainJob.workspace.
+    workspace_ref: WorkspaceRef | None = None
 
     model_config = ConfigDict(arbitrary_types_allowed=True)

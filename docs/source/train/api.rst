@@ -23,6 +23,19 @@ Trainers
    :members:
    :show-inheritance:
 
+Workspace
+---------
+
+.. autoclass:: kubeflow.trainer.options.Workspace
+   :members:
+   :show-inheritance:
+
+.. autoclass:: kubeflow.trainer.workspace.WorkspaceRef
+   :members:
+
+.. autoclass:: kubeflow.trainer.workspace.WorkspaceSnapshot
+   :members:
+
 Initializers
 ------------
 

@@ -1,0 +1,3 @@
+# Hyperparameters read by the training function from the shipped workspace.
+lr: 0.1
+epochs: 1

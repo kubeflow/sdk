@@ -14,9 +14,11 @@
 
 import abc
 from collections.abc import Callable, Iterator
+import os
 
 from kubeflow.trainer.constants import constants
 from kubeflow.trainer.types import types
+from kubeflow.trainer.workspace.types import WorkspaceSnapshot
 
 
 class RuntimeBackend(abc.ABC):
@@ -85,3 +87,6 @@ class RuntimeBackend(abc.ABC):
     @abc.abstractmethod
     def delete_job(self, name: str):
         raise NotImplementedError()
+
+    def get_job_workspace(self, name: str, path: str | os.PathLike) -> WorkspaceSnapshot:
+        raise NotImplementedError(f"{type(self).__name__} does not support workspace snapshots yet")

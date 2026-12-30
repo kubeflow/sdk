@@ -31,6 +31,7 @@ from kubeflow_trainer_api import models
 import requests
 
 from kubeflow.common.utils import validate_python_function
+from kubeflow.trainer.backends.kubernetes import workspace as k8s_workspace
 from kubeflow.trainer.constants import constants
 from kubeflow.trainer.types import types
 
@@ -344,9 +345,14 @@ def get_command_using_train_func(
     train_func_parameters: dict[str, Any] | None,
     pip_index_urls: list[str],
     packages_to_install: list[str] | None,
+    *,
+    workspace: k8s_workspace.Restore | None = None,
 ) -> list[str]:
     """
     Get the Trainer container command from the given training function and parameters.
+
+    If ``workspace`` is set, the command first restores that workspace snapshot, which
+    becomes the working directory, and writes the training script next to it.
     """
     # Check if the runtime has a Trainer.
     if not runtime.trainer:
@@ -387,6 +393,12 @@ def get_command_using_train_func(
     else:
         install_log_file = "pip_install.log"
 
+    # Restore the workspace snapshot before running the training script.
+    restore_workspace = ""
+    if workspace is not None:
+        func_file = workspace.entrypoint(os.path.basename(func_file))
+        restore_workspace = workspace.bootstrap()
+
     # Install Python packages if that is required.
     install_packages = ""
     if packages_to_install:
@@ -401,8 +413,7 @@ def get_command_using_train_func(
     for c in runtime.trainer.command:
         if "{func_file}" in c:
             exec_script = c.format(func_code=func_code, func_file=func_file)
-            if install_packages:
-                exec_script = install_packages + exec_script
+            exec_script = install_packages + restore_workspace + exec_script
             command.append(exec_script)
         else:
             command.append(c)
@@ -413,6 +424,8 @@ def get_command_using_train_func(
 def get_trainer_cr_from_custom_trainer(
     runtime: types.Runtime,
     trainer: types.CustomTrainer | types.CustomTrainerContainer,
+    *,
+    workspace: k8s_workspace.Restore | None = None,
 ) -> models.TrainerV1alpha1Trainer:
     """
     Get the Trainer CR from the custom trainer.
@@ -420,6 +433,7 @@ def get_trainer_cr_from_custom_trainer(
     Args:
         runtime: The runtime configuration.
         trainer: The custom trainer or container configuration.
+        workspace: Workspace snapshot that the CustomTrainer command restores first.
     """
     trainer_cr = models.TrainerV1alpha1Trainer()
 
@@ -439,6 +453,7 @@ def get_trainer_cr_from_custom_trainer(
             trainer.func_args,
             trainer.pip_index_urls,
             trainer.packages_to_install,
+            workspace=workspace,
         )
 
     # Set the TrainJob trainer image if that is set.

@@ -20,6 +20,7 @@ Tests the ContainerBackend class with mocked container adapters.
 
 from collections.abc import Iterator
 from contextlib import nullcontext
+import hashlib
 import os
 from pathlib import Path
 import shutil
@@ -29,6 +30,7 @@ from unittest.mock import Mock, patch
 import pytest
 
 from kubeflow.test.common import FAILED, SUCCESS, TestCase
+from kubeflow.trainer.backends import local_workspace
 from kubeflow.trainer.backends.container import runtime_loader
 from kubeflow.trainer.backends.container.adapters.base import (
     BaseContainerClientAdapter,
@@ -36,7 +38,14 @@ from kubeflow.trainer.backends.container.adapters.base import (
 from kubeflow.trainer.backends.container.backend import ContainerBackend
 from kubeflow.trainer.backends.container.types import ContainerBackendConfig
 from kubeflow.trainer.constants import constants
+from kubeflow.trainer.options import Workspace
 from kubeflow.trainer.types import types
+from kubeflow.trainer.workspace import constants as workspace_constants, packager
+from kubeflow.trainer.workspace.types import (
+    WorkspaceError,
+    WorkspaceRef,
+    WorkspaceTooLargeError,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -1229,3 +1238,221 @@ def test_create_adapter_error_message_format():
         # Guard the patch target: the failure must come from the mocked adapter, not from
         # a genuinely unavailable Docker daemon.
         assert mock_docker.called
+
+
+WORKSPACE_PROJECT = {
+    "helpers.py": "VALUE = 42\n",
+    "configs/train.yaml": "lr: 0.1\n",
+}
+
+
+@pytest.fixture
+def workspace_project(tmp_path):
+    """A small project directory to ship with Workspace."""
+    project = tmp_path / "project"
+    for rel_path, content in WORKSPACE_PROJECT.items():
+        (project / rel_path).parent.mkdir(parents=True, exist_ok=True)
+        (project / rel_path).write_text(content)
+    return project
+
+
+@pytest.fixture
+def job_workdir(monkeypatch, tmp_path):
+    """Redirect the per-job working directory into tmp_path."""
+    workdir = tmp_path / "workdir"
+    monkeypatch.setattr(
+        "kubeflow.trainer.backends.container.utils.create_workdir",
+        lambda job_name: str(workdir.mkdir(exist_ok=True) or workdir),
+    )
+    return workdir
+
+
+def read_tree(root: Path) -> dict[str, str]:
+    return {
+        p.relative_to(root).as_posix(): p.read_text()
+        for p in sorted(root.rglob("*"))
+        if p.is_file() and not p.name.startswith(".kubeflow")
+    }
+
+
+@pytest.mark.parametrize(
+    "test_case",
+    [
+        TestCase(name="single node", expected_status=SUCCESS, config={"num_nodes": 1}),
+        TestCase(
+            name="multi-node with packages",
+            expected_status=SUCCESS,
+            config={"num_nodes": 2, "packages": ["numpy"]},
+        ),
+    ],
+)
+def test_train_with_workspace(container_backend, job_workdir, workspace_project, test_case):
+    """The snapshot is extracted into the mounted workdir and every node enters it."""
+    print("Executing test:", test_case.name)
+    adapter = container_backend._adapter
+    trainer = types.CustomTrainer(
+        func=simple_train_func,
+        num_nodes=test_case.config["num_nodes"],
+        packages_to_install=test_case.config.get("packages"),
+    )
+
+    container_backend.train(trainer=trainer, options=[Workspace(path=workspace_project)])
+
+    sha256 = packager.pack(workspace_project).sha256
+    assert read_tree(job_workdir / "code") == WORKSPACE_PROJECT
+    archive = job_workdir / ".snapshot" / workspace_constants.ARCHIVE_FILENAME
+    assert hashlib.sha256(archive.read_bytes()).hexdigest() == sha256
+    labels = adapter.networks_created[0]["labels"]
+    assert labels[workspace_constants.WORKSPACE_SHA256_ANNOTATION] == sha256
+
+    assert len(adapter.containers_created) == test_case.config["num_nodes"]
+    for container in adapter.containers_created:
+        assert container["volumes"] == {
+            str(job_workdir): {"bind": constants.WORKSPACE_PATH, "mode": "rw"}
+        }
+        script = container["command"][2]
+        assert (
+            f"export KUBEFLOW_WORKSPACE_DIR={workspace_constants.DEFAULT_WORKSPACE_DIR}" in script
+        )
+        assert f"export KUBEFLOW_WORKSPACE_SHA256={sha256}" in script
+        # Enter the workspace after pip and the master wait, before the entry script,
+        # which stays outside of the user's tree.
+        enter = script.index('cd "$KUBEFLOW_WORKSPACE_DIR"')
+        assert script.index("cat > /tmp/train.py") > enter
+        if "packages" in test_case.config:
+            assert script.index("pip install") < enter
+        if "Waiting for master" in script:
+            assert script.index("Waiting for master") < enter
+    print("test execution complete")
+
+
+def test_train_without_workspace_is_unchanged(container_backend, job_workdir):
+    container_backend.train(trainer=types.CustomTrainer(func=simple_train_func))
+
+    adapter = container_backend._adapter
+    assert container_backend.list_jobs()[0].workspace is None
+    assert "KUBEFLOW_WORKSPACE" not in adapter.containers_created[0]["command"][2]
+    assert (
+        workspace_constants.WORKSPACE_SHA256_ANNOTATION
+        not in (adapter.networks_created[0]["labels"])
+    )
+    assert not (job_workdir / "code").exists()
+
+
+@pytest.mark.parametrize(
+    "test_case",
+    [
+        TestCase(
+            name="workspace path is not a directory",
+            expected_status=FAILED,
+            config={"path": "missing"},
+            expected_error=WorkspaceError,
+        ),
+        TestCase(
+            name="snapshot larger than max_size_bytes",
+            expected_status=FAILED,
+            config={"max_size_bytes": 10},
+            expected_error=WorkspaceTooLargeError,
+        ),
+        TestCase(
+            name="extraction fails after the workdir is created",
+            expected_status=FAILED,
+            config={"install_error": True},
+            expected_error=WorkspaceError,
+        ),
+    ],
+)
+def test_train_with_workspace_failures(
+    container_backend, job_workdir, workspace_project, monkeypatch, test_case
+):
+    """Workspace errors surface from train() and leave nothing behind."""
+    print("Executing test:", test_case.name)
+    if test_case.config.get("install_error"):
+
+        def fail_install(snapshot, job_dir):
+            raise WorkspaceError("disk full")
+
+        monkeypatch.setattr(local_workspace, "install", fail_install)
+    path = workspace_project / test_case.config.get("path", "")
+    workspace = Workspace(path=path, max_size_bytes=test_case.config.get("max_size_bytes"))
+
+    with pytest.raises(test_case.expected_error):
+        container_backend.train(
+            trainer=types.CustomTrainer(func=simple_train_func), options=[workspace]
+        )
+
+    adapter = container_backend._adapter
+    assert adapter.containers_created == []
+    assert adapter.networks_deleted == [n["id"] for n in adapter.networks_created]
+    assert not job_workdir.exists()
+    print("test execution complete")
+
+
+@pytest.mark.parametrize(
+    "test_case",
+    [
+        TestCase(name="restores what ran", expected_status=SUCCESS, config={}),
+        TestCase(
+            name="unknown job",
+            expected_status=FAILED,
+            config={"job_name": "missing"},
+            expected_error=ValueError,
+        ),
+        TestCase(
+            name="job without workspace",
+            expected_status=FAILED,
+            config={"no_workspace": True},
+            expected_error=ValueError,
+        ),
+        TestCase(
+            name="archive removed from the workdir",
+            expected_status=FAILED,
+            config={"remove_archive": True},
+            expected_error=WorkspaceError,
+        ),
+        TestCase(
+            name="destination is not empty",
+            expected_status=FAILED,
+            config={"dest_not_empty": True},
+            expected_error=ValueError,
+        ),
+        TestCase(
+            name="archive changed after the job started",
+            expected_status=FAILED,
+            config={"tamper": True},
+            expected_error=WorkspaceError,
+        ),
+    ],
+)
+def test_get_job_workspace(container_backend, job_workdir, workspace_project, tmp_path, test_case):
+    print("Executing test:", test_case.name)
+    options = [] if test_case.config.get("no_workspace") else [Workspace(path=workspace_project)]
+    job_name = container_backend.train(
+        trainer=types.CustomTrainer(func=simple_train_func), options=options
+    )
+    archive = job_workdir / ".snapshot" / workspace_constants.ARCHIVE_FILENAME
+    if test_case.config.get("remove_archive"):
+        archive.unlink()
+    if test_case.config.get("tamper"):
+        (workspace_project / "helpers.py").write_text("VALUE = 0\n")
+        archive.write_bytes(packager.pack(workspace_project).archive)
+    dest = tmp_path / "restored"
+    if test_case.config.get("dest_not_empty"):
+        dest.mkdir()
+        (dest / "notes.txt").write_text("")
+
+    if test_case.expected_status == FAILED:
+        with pytest.raises(test_case.expected_error):
+            container_backend.get_job_workspace(test_case.config.get("job_name", job_name), dest)
+    else:
+        snapshot = container_backend.get_job_workspace(job_name, dest)
+        expected = packager.pack(workspace_project)
+        assert snapshot == expected
+        assert read_tree(dest) == WORKSPACE_PROJECT
+        assert container_backend.get_job(job_name).workspace == WorkspaceRef(
+            store="local", sha256=expected.sha256, location=str(job_workdir / "code")
+        )
+        assert [job.workspace for job in container_backend.list_jobs()] == [
+            container_backend.get_job(job_name).workspace
+        ]
+    print("test execution complete")

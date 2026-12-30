@@ -81,6 +81,7 @@ LOCAL_EXEC_JOB_TEMPLATE = textwrap.dedent(
     source $PYENV_LOCATION/bin/activate
     $PYENV_LOCATION/bin/python -m ensurepip --upgrade --default-pip
     $DEPENDENCIES_SCRIPT
+    $WORKSPACE_SCRIPT
     $ENTRYPOINT
     $CLEANUP_SCRIPT
     """

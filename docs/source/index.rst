@@ -158,6 +158,7 @@ Getting Involved
 
    train/index
    train/custom-training
+   train/workspace
    train/distributed
    train/runtimes
    train/initializers

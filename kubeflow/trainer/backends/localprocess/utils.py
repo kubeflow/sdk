@@ -264,6 +264,8 @@ def get_local_train_job_script(
     trainer: types.CustomTrainer,
     runtime: types.Runtime,
     cleanup_venv: bool = True,
+    *,
+    workspace_script: str = "",
 ) -> tuple:
     # use local-exec train job template
     t = Template(local_exec_constants.LOCAL_EXEC_JOB_TEMPLATE)
@@ -306,6 +308,9 @@ def get_local_train_job_script(
         "OS_PYTHON_BIN": python_bin,
         "PYENV_LOCATION": venv_dir,
         "DEPENDENCIES_SCRIPT": dependency_script,
+        # Enters the workspace snapshot, if any, after the dependencies are installed so
+        # that the user's modules cannot shadow pip.
+        "WORKSPACE_SCRIPT": workspace_script,
         "ENTRYPOINT": entrypoint,
         "CLEANUP_SCRIPT": cleanup_script,
     }

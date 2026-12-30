@@ -18,11 +18,13 @@ This module uses pytest and unittest.mock to simulate Kubernetes API interaction
 It tests KubernetesBackend's behavior across job listing, resource creation etc.
 """
 
+import base64
 import copy
 from dataclasses import asdict
 import datetime
 import logging
 import multiprocessing
+import pathlib
 import random
 import string
 from unittest.mock import Mock, patch
@@ -42,6 +44,7 @@ from kubeflow.test.common import (
     TIMEOUT,
     TestCase,
 )
+from kubeflow.trainer.backends.kubernetes import workspace as k8s_workspace
 from kubeflow.trainer.backends.kubernetes.backend import KubernetesBackend
 import kubeflow.trainer.backends.kubernetes.utils as utils
 from kubeflow.trainer.constants import constants
@@ -54,13 +57,18 @@ from kubeflow.trainer.options import (
     JobSpecPatch,
     JobTemplatePatch,
     Labels,
+    Name,
     PodSpecPatch,
     PodTemplatePatch,
     ReplicatedJobPatch,
     RuntimePatch,
+    TrainerCommand,
     TrainingRuntimeSpecPatch,
+    Workspace,
 )
 from kubeflow.trainer.types import types
+from kubeflow.trainer.workspace import packager
+from kubeflow.trainer.workspace.types import WorkspaceError, WorkspaceRef
 
 NOT_FOUND = "not_found"
 FORBIDDEN = "forbidden"
@@ -1988,4 +1996,644 @@ def test_get_job_events(kubernetes_backend, test_case):
 
     except Exception as e:
         assert type(e) is test_case.expected_error
+    print("test execution complete")
+
+
+# --------------------------
+# Workspace
+# --------------------------
+
+WORKSPACE_JOB = "workspace-job"
+WORKSPACE_JOB_UID = "8f9b3c1e-2d4a-4e5f-9a6b-7c8d9e0f1a2b"
+WORKSPACE_CONFIG_MAP = f"{WORKSPACE_JOB}-workspace-a1b2c"
+SDK_MANAGER = constants.RUNTIME_PATCH_MANAGER
+
+
+def workspace_project(root: pathlib.Path) -> pathlib.Path:
+    """Write a small local project with a module and a config file."""
+    (root / "configs").mkdir(parents=True)
+    (root / "configs" / "params.yaml").write_text("lr: 0.1\n")
+    (root / "helpers.py").write_text("def scaled_lr(lr, n):\n    return lr * n\n")
+    return root
+
+
+def mpi_runtime() -> types.Runtime:
+    runtime = create_runtime_type(name="deepspeed")
+    runtime.trainer.set_command(constants.MPI_COMMAND)
+    return runtime
+
+
+def workspace_mount_patch(rjob_names: list[str], config_map_name: str) -> dict:
+    """The SDK runtime patch that mounts the snapshot ConfigMap on ``rjob_names``."""
+    return {
+        "manager": SDK_MANAGER,
+        "trainingRuntimeSpec": {
+            "template": {
+                "spec": {
+                    "replicatedJobs": [
+                        {
+                            "name": rjob,
+                            "template": {
+                                "spec": {
+                                    "template": {
+                                        "spec": {
+                                            "volumes": [
+                                                {
+                                                    "name": "kubeflow-workspace",
+                                                    "configMap": {
+                                                        "name": config_map_name,
+                                                        "items": [
+                                                            {
+                                                                "key": "workspace.tar.gz",
+                                                                "path": "workspace.tar.gz",
+                                                            }
+                                                        ],
+                                                        "defaultMode": 0o444,
+                                                    },
+                                                }
+                                            ],
+                                            "containers": [
+                                                {
+                                                    "name": "node",
+                                                    "volumeMounts": [
+                                                        {
+                                                            "name": "kubeflow-workspace",
+                                                            "mountPath": "/workspace/.snapshot",
+                                                            "readOnly": True,
+                                                        }
+                                                    ],
+                                                }
+                                            ],
+                                        }
+                                    }
+                                }
+                            },
+                        }
+                        for rjob in rjob_names
+                    ]
+                }
+            }
+        },
+    }
+
+
+def created_config_map_name(backend: KubernetesBackend) -> str:
+    """Return the name of the snapshot ConfigMap that ``backend`` created."""
+    return backend.core_api.create_namespaced_config_map.call_args.kwargs["body"].metadata.name
+
+
+@pytest.fixture
+def workspace_backend(kubernetes_backend):
+    """A KubernetesBackend whose API calls are recorded in order."""
+    calls = []
+
+    def record(call_name, result=None):
+        def side_effect(*args, **kwargs):
+            calls.append(call_name)
+            return result
+
+        return side_effect
+
+    custom_api = kubernetes_backend.custom_api
+    core_api = kubernetes_backend.core_api
+    custom_api.create_namespaced_custom_object.side_effect = record(
+        "create trainjob", {"metadata": {"name": WORKSPACE_JOB, "uid": WORKSPACE_JOB_UID}}
+    )
+    core_api.create_namespaced_config_map.side_effect = record("create configmap")
+    core_api.patch_namespaced_config_map.side_effect = record("patch configmap")
+    core_api.delete_namespaced_config_map.side_effect = record("delete configmap")
+    kubernetes_backend.calls = calls
+    return kubernetes_backend
+
+
+@pytest.mark.parametrize(
+    "test_case",
+    [
+        TestCase(
+            name="torch CustomTrainer",
+            config={"trainer": types.CustomTrainer(func=sample_train_func)},
+            expected_output={
+                "rjobs": ["node"],
+                "workdir": "/workspace/code",
+                "entrypoint": 'torchrun "/workspace/backend_test.py"',
+            },
+        ),
+        TestCase(
+            name="MPI runtime mounts the launcher and the nodes",
+            config={
+                "trainer": types.CustomTrainer(func=sample_train_func),
+                "runtime": mpi_runtime(),
+            },
+            expected_output={
+                "rjobs": ["launcher", "node"],
+                "workdir": "/home/mpiuser/workspace",
+                "entrypoint": 'python "/home/mpiuser/backend_test.py"',
+            },
+        ),
+        TestCase(
+            name="extraction directory from the trainer env",
+            config={
+                "trainer": types.CustomTrainer(
+                    func=sample_train_func, env={"KUBEFLOW_WORKSPACE_DIR": "/data/run/code"}
+                ),
+            },
+            expected_output={
+                "rjobs": ["node"],
+                "workdir": "/data/run/code",
+                "entrypoint": 'torchrun "/data/run/backend_test.py"',
+            },
+        ),
+    ],
+)
+def test_train_with_workspace(workspace_backend, tmp_path, test_case):
+    """The snapshot is stored, mounted, restored and recorded, in that order."""
+    print("Executing test:", test_case.name)
+    project = workspace_project(tmp_path)
+    expected_sha256 = packager.pack(project).sha256
+
+    name = workspace_backend.train(
+        runtime=test_case.config.get("runtime", create_runtime_type(name=TORCH_RUNTIME)),
+        trainer=test_case.config["trainer"],
+        options=[Name(name=WORKSPACE_JOB), Workspace(path=project)],
+    )
+
+    assert name == WORKSPACE_JOB
+    # The ConfigMap exists before the TrainJob, which then owns it.
+    assert workspace_backend.calls == ["create configmap", "create trainjob", "patch configmap"]
+    owner = workspace_backend.core_api.patch_namespaced_config_map.call_args.kwargs["body"]
+    assert owner["metadata"]["ownerReferences"][0]["uid"] == WORKSPACE_JOB_UID
+
+    config_map_name = created_config_map_name(workspace_backend)
+    assert config_map_name.startswith(f"{WORKSPACE_JOB}-workspace")
+    body = workspace_backend.custom_api.create_namespaced_custom_object.call_args.args[4]
+    assert body["metadata"]["annotations"] == {
+        "trainer.kubeflow.org/workspace-sha256": expected_sha256,
+        "trainer.kubeflow.org/workspace-store": "configmap",
+        "trainer.kubeflow.org/workspace-ref": config_map_name,
+    }
+    assert body["spec"]["runtimePatches"] == [
+        workspace_mount_patch(test_case.expected_output["rjobs"], config_map_name)
+    ]
+    assert {"name": "KUBEFLOW_WORKSPACE_SHA256", "value": expected_sha256} in body["spec"][
+        "trainer"
+    ]["env"]
+
+    # The restore runs first, then the training script, written outside the restored tree.
+    script = body["spec"]["trainer"]["command"][-1]
+    submission = created_config_map_name(workspace_backend).rsplit("-", 1)[1]
+    restore = script.index(f'"{expected_sha256}" "{submission}")')
+    assert f':-{test_case.expected_output["workdir"]}}}"' in script[:restore]
+    assert script.index("read -r -d '' SCRIPT") > restore
+    assert script.endswith(test_case.expected_output["entrypoint"])
+    print("test execution complete")
+
+
+def test_train_with_workspace_merges_runtime_patch(workspace_backend, tmp_path):
+    """The workspace joins the user's RuntimePatch: the API allows one patch per manager."""
+    user_patch = RuntimePatch(
+        training_runtime_spec=TrainingRuntimeSpecPatch(
+            template=JobSetTemplatePatch(
+                spec=JobSetSpecPatch(
+                    replicated_jobs=[
+                        ReplicatedJobPatch(
+                            name="node",
+                            template=JobTemplatePatch(
+                                spec=JobSpecPatch(
+                                    template=PodTemplatePatch(
+                                        spec=PodSpecPatch(node_selector={"pool": "gpu"})
+                                    )
+                                )
+                            ),
+                        )
+                    ]
+                )
+            )
+        )
+    )
+    workspace_backend.train(
+        runtime=create_runtime_type(name=TORCH_RUNTIME),
+        trainer=types.CustomTrainer(func=sample_train_func),
+        options=[Name(name=WORKSPACE_JOB), user_patch, Workspace(path=workspace_project(tmp_path))],
+    )
+
+    body = workspace_backend.custom_api.create_namespaced_custom_object.call_args.args[4]
+    expected = workspace_mount_patch(["node"], created_config_map_name(workspace_backend))
+    pod_spec = expected["trainingRuntimeSpec"]["template"]["spec"]["replicatedJobs"][0]["template"][
+        "spec"
+    ]["template"]["spec"]
+    expected["trainingRuntimeSpec"]["template"]["spec"]["replicatedJobs"][0]["template"]["spec"][
+        "template"
+    ]["spec"] = {"nodeSelector": {"pool": "gpu"}, **pod_spec}
+    assert body["spec"]["runtimePatches"] == [expected]
+
+
+def test_train_with_workspace_wraps_container_command(workspace_backend, tmp_path):
+    workspace_backend.train(
+        runtime=create_runtime_type(name=TORCH_RUNTIME),
+        trainer=types.CustomTrainerContainer(image="example.com/trainer:latest"),
+        options=[
+            Name(name=WORKSPACE_JOB),
+            Workspace(path=workspace_project(tmp_path)),
+            TrainerCommand(command=["python", "train.py", "--lr", "0.1"]),
+        ],
+    )
+
+    command = workspace_backend.custom_api.create_namespaced_custom_object.call_args.args[4][
+        "spec"
+    ]["trainer"]["command"]
+    assert command[:2] == ["bash", "-c"]
+    assert command[2].startswith("# Restore the Kubeflow workspace snapshot")
+    assert command[2].endswith('exec "$@"')
+    assert command[3:] == ["kubeflow-workspace", "python", "train.py", "--lr", "0.1"]
+
+
+@pytest.mark.parametrize(
+    "test_case",
+    [
+        TestCase(
+            name="CustomTrainerContainer without TrainerCommand",
+            expected_status=FAILED,
+            config={"trainer": types.CustomTrainerContainer(image="example.com/trainer:latest")},
+            expected_error=ValueError,
+        ),
+        TestCase(
+            name="BuiltinTrainer",
+            expected_status=FAILED,
+            config={"trainer": types.BuiltinTrainer(config=types.TorchTuneConfig())},
+            expected_error=ValueError,
+        ),
+        TestCase(
+            name="annotation reserved for the workspace",
+            expected_status=FAILED,
+            config={
+                "options": [Annotations({"trainer.kubeflow.org/workspace-sha256": "abc"})],
+            },
+            expected_error=ValueError,
+        ),
+        TestCase(
+            name="volume name reserved for the workspace",
+            expected_status=FAILED,
+            config={
+                "options": [
+                    RuntimePatch(
+                        training_runtime_spec=TrainingRuntimeSpecPatch(
+                            template=JobSetTemplatePatch(
+                                spec=JobSetSpecPatch(
+                                    replicated_jobs=[
+                                        ReplicatedJobPatch(
+                                            name="node",
+                                            template=JobTemplatePatch(
+                                                spec=JobSpecPatch(
+                                                    template=PodTemplatePatch(
+                                                        spec=PodSpecPatch(
+                                                            volumes=[
+                                                                {
+                                                                    "name": "kubeflow-workspace",
+                                                                    "emptyDir": {},
+                                                                }
+                                                            ]
+                                                        )
+                                                    )
+                                                )
+                                            ),
+                                        )
+                                    ]
+                                )
+                            )
+                        )
+                    )
+                ],
+            },
+            expected_error=ValueError,
+        ),
+        TestCase(
+            name="invalid extraction directory",
+            expected_status=FAILED,
+            config={
+                "trainer": types.CustomTrainer(
+                    func=sample_train_func, env={"KUBEFLOW_WORKSPACE_DIR": "relative/dir"}
+                ),
+            },
+            expected_error=ValueError,
+        ),
+        TestCase(
+            name="env variable reserved for the workspace",
+            expected_status=FAILED,
+            config={
+                "trainer": types.CustomTrainer(
+                    func=sample_train_func, env={"KUBEFLOW_WORKSPACE_SHA256": "abc"}
+                ),
+            },
+            expected_error=ValueError,
+        ),
+        TestCase(
+            name="CustomTrainer on a BuiltinTrainer runtime",
+            expected_status=FAILED,
+            config={"runtime": create_runtime_type(name=TORCH_TUNE_RUNTIME)},
+            expected_error=ValueError,
+        ),
+    ],
+)
+def test_train_with_workspace_validates_before_upload(workspace_backend, tmp_path, test_case):
+    """Invalid jobs fail before the snapshot is stored, leaving nothing behind."""
+    print("Executing test:", test_case.name)
+    runtime = test_case.config.get("runtime", create_runtime_type(name=TORCH_RUNTIME))
+    if runtime.name == TORCH_TUNE_RUNTIME:
+        runtime.trainer.trainer_type = types.TrainerType.BUILTIN_TRAINER
+    with pytest.raises(test_case.expected_error):
+        workspace_backend.train(
+            runtime=runtime,
+            trainer=test_case.config.get("trainer", types.CustomTrainer(func=sample_train_func)),
+            options=[
+                Name(name=WORKSPACE_JOB),
+                *test_case.config.get("options", []),
+                Workspace(path=workspace_project(tmp_path)),
+            ],
+        )
+    assert workspace_backend.calls == []
+    print("test execution complete")
+
+
+@pytest.mark.parametrize(
+    "test_case",
+    [
+        TestCase(
+            name="rejected TrainJob deletes the snapshot",
+            config={"error": client.ApiException(status=422)},
+            expected_output=["create configmap", "create trainjob", "delete configmap"],
+            expected_error=RuntimeError,
+        ),
+        TestCase(
+            name="TrainJob of another submission deletes the snapshot",
+            config={"error": client.ApiException(status=503), "existing": "other"},
+            expected_output=[
+                "create configmap",
+                "create trainjob",
+                "read trainjob",
+                "delete configmap",
+            ],
+            expected_error=RuntimeError,
+        ),
+        TestCase(
+            name="timeout and TrainJob not found keeps the snapshot",
+            config={"error": multiprocessing.TimeoutError(), "existing": "not found"},
+            expected_output=["create configmap", "create trainjob", "read trainjob"],
+            expected_error=TimeoutError,
+        ),
+        TestCase(
+            name="failed read-back keeps the snapshot",
+            config={"error": client.ApiException(status=500), "existing": "read error"},
+            expected_output=["create configmap", "create trainjob", "read trainjob"],
+            expected_error=RuntimeError,
+        ),
+        TestCase(
+            name="lost connection but the TrainJob exists with this snapshot",
+            config={"error": ConnectionResetError(), "existing": "ours"},
+            expected_output=[
+                "create configmap",
+                "create trainjob",
+                "read trainjob",
+                "patch configmap",
+            ],
+        ),
+    ],
+)
+def test_train_with_workspace_creation_outcome(workspace_backend, tmp_path, test_case):
+    """The snapshot is deleted only when the TrainJob is known not to use it."""
+    print("Executing test:", test_case.name)
+    calls = workspace_backend.calls
+
+    def create_trainjob(*args, **kwargs):
+        calls.append("create trainjob")
+        raise test_case.config["error"]
+
+    def read_trainjob(*args, **kwargs):
+        calls.append("read trainjob")
+        existing = test_case.config["existing"]
+        if existing == "not found":
+            raise client.ApiException(status=404)
+        if existing == "read error":
+            raise client.ApiException(status=500)
+        ref = created_config_map_name(workspace_backend) if existing == "ours" else "other"
+        return {
+            "metadata": {
+                "name": WORKSPACE_JOB,
+                "uid": WORKSPACE_JOB_UID,
+                "annotations": {"trainer.kubeflow.org/workspace-ref": ref},
+            }
+        }
+
+    workspace_backend.custom_api.create_namespaced_custom_object.side_effect = create_trainjob
+    workspace_backend.custom_api.get_namespaced_custom_object.side_effect = read_trainjob
+
+    options = [Name(name=WORKSPACE_JOB), Workspace(path=workspace_project(tmp_path))]
+    trainer = types.CustomTrainer(func=sample_train_func)
+    runtime = create_runtime_type(name=TORCH_RUNTIME)
+    if test_case.expected_error is None:
+        assert workspace_backend.train(runtime=runtime, trainer=trainer, options=options)
+    else:
+        with pytest.raises(test_case.expected_error) as error:
+            workspace_backend.train(runtime=runtime, trainer=trainer, options=options)
+        # A kept snapshot is named, so that the user can find it.
+        kept = "delete configmap" not in test_case.expected_output
+        assert (created_config_map_name(workspace_backend) in str(error.value)) == kept
+    assert calls == test_case.expected_output
+    print("test execution complete")
+
+
+def test_train_with_workspace_submit_deadline(workspace_backend, tmp_path):
+    """No TrainJob is sent once the submit deadline after the upload has passed."""
+    with (
+        patch.object(k8s_workspace, "WORKSPACE_SUBMIT_DEADLINE_SECONDS", -1),
+        pytest.raises(TimeoutError),
+    ):
+        workspace_backend.train(
+            runtime=create_runtime_type(name=TORCH_RUNTIME),
+            trainer=types.CustomTrainer(func=sample_train_func),
+            options=[Name(name=WORKSPACE_JOB), Workspace(path=workspace_project(tmp_path))],
+        )
+    assert workspace_backend.calls == ["create configmap", "delete configmap"]
+
+
+def test_train_with_workspace_without_owner_uid(workspace_backend, tmp_path, caplog):
+    workspace_backend.custom_api.create_namespaced_custom_object.side_effect = None
+    workspace_backend.custom_api.create_namespaced_custom_object.return_value = {}
+    with caplog.at_level(logging.WARNING):
+        workspace_backend.train(
+            runtime=create_runtime_type(name=TORCH_RUNTIME),
+            trainer=types.CustomTrainer(func=sample_train_func),
+            options=[Name(name=WORKSPACE_JOB), Workspace(path=workspace_project(tmp_path))],
+        )
+    workspace_backend.core_api.patch_namespaced_config_map.assert_not_called()
+    assert "deleted by delete_job()" in caplog.text
+
+
+def stored_workspace(project: pathlib.Path) -> tuple[str, client.V1ConfigMap]:
+    snapshot = packager.pack(project)
+    return snapshot.sha256, client.V1ConfigMap(
+        metadata=client.V1ObjectMeta(name=WORKSPACE_CONFIG_MAP),
+        binary_data={"workspace.tar.gz": base64.b64encode(snapshot.archive).decode("ascii")},
+    )
+
+
+@pytest.mark.parametrize(
+    "test_case",
+    [
+        TestCase(name="restores the snapshot", config={}),
+        TestCase(name="into an existing empty directory", config={"mkdir": True}),
+        TestCase(
+            name="TrainJob without a workspace",
+            expected_status=FAILED,
+            config={"annotations": {}},
+            expected_error=ValueError,
+        ),
+        TestCase(
+            name="unknown store",
+            expected_status=FAILED,
+            config={"store": "oci"},
+            expected_error=ValueError,
+        ),
+        TestCase(
+            name="directory not empty",
+            expected_status=FAILED,
+            config={"mkdir": True, "existing_file": True},
+            expected_error=ValueError,
+        ),
+        TestCase(
+            name="stored snapshot does not match the TrainJob",
+            expected_status=FAILED,
+            config={"sha256": "0" * 64},
+            expected_error=WorkspaceError,
+        ),
+    ],
+)
+def test_get_job_workspace(workspace_backend, tmp_path, test_case):
+    print("Executing test:", test_case.name)
+    project = workspace_project(tmp_path / "project")
+    sha256, config_map = stored_workspace(project)
+    annotations = test_case.config.get(
+        "annotations",
+        {
+            "trainer.kubeflow.org/workspace-sha256": test_case.config.get("sha256", sha256),
+            "trainer.kubeflow.org/workspace-store": test_case.config.get("store", "configmap"),
+            "trainer.kubeflow.org/workspace-ref": WORKSPACE_CONFIG_MAP,
+        },
+    )
+    thread = Mock()
+    thread.get.return_value = {"metadata": {"name": WORKSPACE_JOB, "annotations": annotations}}
+    workspace_backend.custom_api.get_namespaced_custom_object.side_effect = None
+    workspace_backend.custom_api.get_namespaced_custom_object.return_value = thread
+    workspace_backend.core_api.read_namespaced_config_map.side_effect = None
+    workspace_backend.core_api.read_namespaced_config_map.return_value = config_map
+
+    dest = tmp_path / "restored"
+    if test_case.config.get("mkdir"):
+        dest.mkdir()
+    if test_case.config.get("existing_file"):
+        (dest / "notes.txt").write_text("keep me")
+
+    try:
+        snapshot = workspace_backend.get_job_workspace(WORKSPACE_JOB, dest)
+        assert test_case.expected_status == SUCCESS
+        assert snapshot.sha256 == sha256
+        assert snapshot.files == ["configs/params.yaml", "helpers.py"]
+        for file in snapshot.files:
+            assert (dest / file).read_bytes() == (project / file).read_bytes()
+    except Exception as e:
+        assert test_case.expected_status == FAILED
+        assert type(e) is test_case.expected_error
+    if test_case.config.get("existing_file"):
+        assert (dest / "notes.txt").read_text() == "keep me"
+    print("test execution complete")
+
+
+def test_get_job_exposes_workspace(kubernetes_backend):
+    train_job = add_status(create_train_job(train_job_name=WORKSPACE_JOB))
+    train_job.metadata.annotations = {
+        "trainer.kubeflow.org/workspace-sha256": "a" * 64,
+        "trainer.kubeflow.org/workspace-store": "configmap",
+        "trainer.kubeflow.org/workspace-ref": WORKSPACE_CONFIG_MAP,
+    }
+
+    def get_object(*args, **kwargs):
+        if args[3] != constants.TRAINJOB_PLURAL:
+            return get_namespaced_custom_object_response(*args, **kwargs)
+        return Mock(get=Mock(return_value=train_job))
+
+    kubernetes_backend.custom_api.get_namespaced_custom_object.side_effect = get_object
+
+    job = kubernetes_backend.get_job(WORKSPACE_JOB)
+
+    assert job.workspace == WorkspaceRef(
+        store="configmap",
+        sha256="a" * 64,
+        location=WORKSPACE_CONFIG_MAP,
+        extra={"submission": "a1b2c"},
+    )
+
+
+@pytest.mark.parametrize(
+    "test_case",
+    [
+        TestCase(
+            name="deletes the snapshot named by the TrainJob",
+            config={"workspace_ref": WORKSPACE_CONFIG_MAP},
+            expected_output=["delete trainjob", "delete configmap"],
+        ),
+        TestCase(
+            name="TrainJob without a workspace",
+            config={},
+            expected_output=["delete trainjob"],
+        ),
+        TestCase(
+            name="a failed cleanup only warns",
+            config={
+                "workspace_ref": WORKSPACE_CONFIG_MAP,
+                "error": client.ApiException(status=403),
+            },
+            expected_output=["delete trainjob", "delete configmap"],
+        ),
+        TestCase(
+            name="TrainJob that cannot be read",
+            config={"read_error": client.ApiException(status=404)},
+            expected_output=["delete trainjob"],
+        ),
+    ],
+)
+def test_delete_job_deletes_its_workspace(kubernetes_backend, caplog, test_case):
+    """Only the snapshot named by the TrainJob is deleted, never others with its labels."""
+    print("Executing test:", test_case.name)
+    calls = []
+    annotations = {}
+    if "workspace_ref" in test_case.config:
+        annotations = {
+            "trainer.kubeflow.org/workspace-sha256": "a" * 64,
+            "trainer.kubeflow.org/workspace-store": "configmap",
+            "trainer.kubeflow.org/workspace-ref": test_case.config["workspace_ref"],
+        }
+
+    def read_trainjob(*args, **kwargs):
+        if "read_error" in test_case.config:
+            raise test_case.config["read_error"]
+        return {"metadata": {"name": WORKSPACE_JOB, "annotations": annotations}}
+
+    def delete_trainjob(*args, **kwargs):
+        calls.append("delete trainjob")
+
+    def delete_config_map(*args, **kwargs):
+        calls.append("delete configmap")
+        assert kwargs["name"] == test_case.config["workspace_ref"]
+        if "error" in test_case.config:
+            raise test_case.config["error"]
+
+    kubernetes_backend.custom_api.get_namespaced_custom_object.side_effect = read_trainjob
+    kubernetes_backend.custom_api.delete_namespaced_custom_object.side_effect = delete_trainjob
+    kubernetes_backend.core_api.delete_namespaced_config_map.side_effect = delete_config_map
+
+    with caplog.at_level(logging.WARNING):
+        kubernetes_backend.delete_job(WORKSPACE_JOB)
+
+    assert calls == test_case.expected_output
+    kubernetes_backend.core_api.delete_collection_namespaced_config_map.assert_not_called()
+    assert ("kubectl delete configmap" in caplog.text) == ("error" in test_case.config)
     print("test execution complete")
