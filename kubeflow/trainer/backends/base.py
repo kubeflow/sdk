@@ -85,3 +85,10 @@ class RuntimeBackend(abc.ABC):
     @abc.abstractmethod
     def delete_job(self, name: str):
         raise NotImplementedError()
+
+    # suspend_job and resume_job are not abstract, so backends that predate them keep working.
+    def suspend_job(self, name: str) -> None:
+        raise NotImplementedError(f"{type(self).__name__} does not support suspending TrainJobs")
+
+    def resume_job(self, name: str) -> None:
+        raise NotImplementedError(f"{type(self).__name__} does not support resuming TrainJobs")

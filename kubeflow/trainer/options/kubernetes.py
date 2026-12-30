@@ -601,3 +601,42 @@ class ActiveDeadlineSeconds:
 
         spec = job_spec.setdefault("spec", {})
         spec["activeDeadlineSeconds"] = self.seconds
+
+
+@dataclass
+class Suspend:
+    """Create the TrainJob in a suspended state (.spec.suspend).
+
+    A suspended TrainJob creates no Pods until it is resumed with
+    ``TrainerClient.resume_job()``. Use it to submit a TrainJob now and start it later.
+
+    Supported backends:
+        - Kubernetes
+    """
+
+    def __call__(
+        self,
+        job_spec: dict[str, Any],
+        trainer: CustomTrainer | BuiltinTrainer | None,
+        backend: RuntimeBackend,
+    ) -> None:
+        """Apply suspend to the job specification.
+
+        Args:
+            job_spec: Job specification dictionary to modify.
+            trainer: Optional trainer instance for context.
+            backend: Backend instance for validation.
+
+        Raises:
+            ValueError: If backend does not support suspend.
+        """
+        from kubeflow.trainer.backends.kubernetes.backend import KubernetesBackend
+
+        if not isinstance(backend, KubernetesBackend):
+            raise ValueError(
+                f"Suspend option is not compatible with {type(backend).__name__}. "
+                f"Supported backends: KubernetesBackend"
+            )
+
+        spec = job_spec.setdefault("spec", {})
+        spec["suspend"] = True

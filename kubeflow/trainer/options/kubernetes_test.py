@@ -32,6 +32,7 @@ from kubeflow.trainer.options import (
     PodTemplatePatch,
     ReplicatedJobPatch,
     RuntimePatch,
+    Suspend,
     TrainerArgs,
     TrainerCommand,
     TrainingRuntimeSpecPatch,
@@ -71,6 +72,7 @@ class TestKubernetesOptionBackendValidation:
             (TrainerCommand, ["python", "train.py"]),
             (TrainerArgs, ["--epochs", "10"]),
             (ActiveDeadlineSeconds, 3600),
+            (Suspend, None),
         ],
     )
     def test_kubernetes_options_reject_wrong_backend(
@@ -83,6 +85,8 @@ class TestKubernetesOptionBackendValidation:
             option = option_class(args=option_args)
         elif option_class == ActiveDeadlineSeconds:
             option = option_class(seconds=option_args)
+        elif option_class == Suspend:
+            option = option_class()
         else:
             option = option_class(option_args)
 
@@ -138,6 +142,7 @@ class TestKubernetesOptionApplication:
                 3600,
                 {"spec": {"activeDeadlineSeconds": 3600}},
             ),
+            (Suspend, None, {"spec": {"suspend": True}}),
         ],
     )
     def test_option_application(
@@ -150,6 +155,8 @@ class TestKubernetesOptionApplication:
             option = option_class(args=option_args)
         elif option_class == ActiveDeadlineSeconds:
             option = option_class(seconds=option_args)
+        elif option_class == Suspend:
+            option = option_class()
         else:
             option = option_class(option_args)
 
