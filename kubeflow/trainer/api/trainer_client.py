@@ -267,6 +267,8 @@ class TrainerClient:
         This provides additional clarity about the state of the TrainJob
         when logs alone are not sufficient. Events include information about
         pod state changes, errors, and other significant occurrences.
+        After a TrainJob name is reused, direct TrainJob events with a UID
+        that identifies an earlier run are excluded.
 
         Args:
             name: Name of the TrainJob.
