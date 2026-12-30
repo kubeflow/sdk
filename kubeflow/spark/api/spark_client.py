@@ -110,7 +110,7 @@ class SparkClient:
             Server port defaults to 15002 (Spark Connect gRPC). PySpark and server Spark
             major.minor should match; see constants and pyproject.toml [spark].
         """
-        if base_url:
+        if base_url is not None:
             validate_spark_connect_url(base_url)
             if token:
                 base_url = add_spark_connect_token(base_url, token)
