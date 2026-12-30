@@ -16,6 +16,7 @@ from collections.abc import Callable, Iterator
 import copy
 import logging
 import multiprocessing
+import os
 import random
 import re
 import string
@@ -31,8 +32,13 @@ from kubeflow.common.types import KubernetesBackendConfig
 import kubeflow.common.utils as common_utils
 from kubeflow.trainer.backends.base import RuntimeBackend
 import kubeflow.trainer.backends.kubernetes.utils as utils
+import kubeflow.trainer.backends.kubernetes.workspace as k8s_workspace
 from kubeflow.trainer.constants import constants
+from kubeflow.trainer.options.common import WORKSPACE_KEY, Workspace
 from kubeflow.trainer.types import types
+from kubeflow.trainer.workspace import constants as workspace_constants, packager
+from kubeflow.trainer.workspace.stores import ConfigMapStore, WorkspaceStore
+from kubeflow.trainer.workspace.types import WorkspaceRef, WorkspaceSnapshot
 
 logger = logging.getLogger(__name__)
 
@@ -334,6 +340,21 @@ class KubernetesBackend(RuntimeBackend):
             + uuid.uuid4().hex[: constants.JOB_NAME_UUID_LENGTH]
         )
 
+        workspace: Workspace | None = job_spec.get(WORKSPACE_KEY)
+        if workspace is not None:
+            return self._train_with_workspace(
+                workspace,
+                train_job_name,
+                runtime=runtime,
+                trainer=trainer,
+                labels=labels,
+                annotations=annotations,
+                initializer=initializer,
+                trainer_overrides=trainer_overrides,
+                runtime_patches=runtime_patches,
+                active_deadline_seconds=active_deadline_seconds,
+            )
+
         # Build the TrainJob spec using the common _get_trainjob_spec method
         trainjob_spec = self._get_trainjob_spec(
             runtime=runtime,
@@ -355,8 +376,182 @@ class KubernetesBackend(RuntimeBackend):
         )
 
         # Create the TrainJob.
+        self._create_trainjob(train_job)
+
+        logger.debug(
+            f"{constants.TRAINJOB_KIND} {self.namespace}/{train_job_name} has been created"
+        )
+
+        return train_job_name
+
+    def _train_with_workspace(
+        self,
+        workspace: Workspace,
+        train_job_name: str,
+        *,
+        runtime: str | types.Runtime | None,
+        trainer: types.CustomTrainer | types.CustomTrainerContainer | types.BuiltinTrainer | None,
+        labels: dict[str, str] | None,
+        annotations: dict[str, str] | None,
+        **spec_args: Any,
+    ) -> str:
+        """Ship the workspace snapshot, then create the TrainJob that restores it.
+
+        The snapshot is stored before the TrainJob exists, so its Pods never wait for a
+        missing volume. Everything that can be checked locally is checked before the
+        upload. The snapshot is deleted when the TrainJob is known not to use it, and kept
+        for the orphan sweep when the outcome of the creation is unknown.
+        """
+        runtime = self._resolve_runtime(runtime)
+        _validate_workspace_job(trainer, spec_args["trainer_overrides"], annotations)
+        if not isinstance(trainer, (types.CustomTrainer, types.CustomTrainerContainer)):
+            raise ValueError("Workspace option requires CustomTrainer or CustomTrainerContainer")
+
+        store = workspace.store or ConfigMapStore(core_api=self.core_api)
+        snapshot = packager.pack(
+            workspace.path,
+            include=workspace.include,
+            exclude=workspace.exclude,
+            max_size_bytes=workspace.size_limit(store),
+        )
+        workdir = k8s_workspace.workspace_dir(runtime, trainer)
+
+        def build_trainjob(ref: WorkspaceRef) -> models.TrainerV1alpha1TrainJob:
+            return models.TrainerV1alpha1TrainJob(
+                apiVersion=constants.API_VERSION,
+                kind=constants.TRAINJOB_KIND,
+                metadata=models.IoK8sApimachineryPkgApisMetaV1ObjectMeta(
+                    name=train_job_name,
+                    labels=labels,
+                    annotations={**(annotations or {}), **k8s_workspace.annotations(ref)},
+                ),
+                spec=self._get_trainjob_spec(
+                    runtime=runtime,
+                    trainer=trainer,
+                    workspace=(store, k8s_workspace.Restore(ref=ref, workdir=workdir)),
+                    **spec_args,
+                ),
+            )
+
+        # Validate the whole TrainJob (runtime and trainer types, reserved volume and mount,
+        # extraction directory) before anything is stored.
+        build_trainjob(
+            WorkspaceRef(
+                store=store.name,
+                sha256=snapshot.sha256,
+                location="",
+                extra={workspace_constants.SUBMISSION_EXTRA_KEY: "validate"},
+            )
+        )
+
+        ref = store.upload(snapshot, job_name=train_job_name, namespace=self.namespace)
+        uploaded_at = time.monotonic()
+        logger.debug(
+            f"Workspace snapshot {snapshot.sha256} ({len(snapshot.files)} files, "
+            f"{snapshot.size_bytes} bytes) stored in {ref.store} {ref.location}"
+        )
+
         try:
-            self.custom_api.create_namespaced_custom_object(
+            train_job = build_trainjob(ref)
+            # Bound how long an unowned snapshot can belong to a live submission, so that the
+            # orphan sweep never deletes one that is still about to be used.
+            elapsed = time.monotonic() - uploaded_at
+            if elapsed > k8s_workspace.WORKSPACE_SUBMIT_DEADLINE_SECONDS:
+                raise TimeoutError(
+                    f"{constants.TRAINJOB_KIND} {self.namespace}/{train_job_name} was not "
+                    f"submitted within {k8s_workspace.WORKSPACE_SUBMIT_DEADLINE_SECONDS}s of "
+                    f"storing its workspace snapshot ({elapsed:.0f}s)"
+                )
+        except Exception:
+            self._delete_workspace(store, ref)
+            raise
+
+        created = self._create_workspace_trainjob(train_job, store, ref)
+        logger.debug(
+            f"{constants.TRAINJOB_KIND} {self.namespace}/{train_job_name} has been created"
+        )
+
+        # Let the TrainJob own the snapshot, so that they are garbage collected together.
+        owner_uid = (created.get("metadata") or {}).get("uid")
+        if owner_uid:
+            store.attach_owner(
+                ref, owner_uid=owner_uid, owner_name=train_job_name, namespace=self.namespace
+            )
+        else:
+            logger.warning(
+                f"Unable to read the UID of {constants.TRAINJOB_KIND} "
+                f"{self.namespace}/{train_job_name}; its workspace snapshot {ref.location} "
+                "is deleted by delete_job() instead of garbage collection"
+            )
+
+        return train_job_name
+
+    def _create_workspace_trainjob(
+        self,
+        train_job: models.TrainerV1alpha1TrainJob,
+        store: WorkspaceStore,
+        ref: WorkspaceRef,
+    ) -> dict[str, Any]:
+        """Create the TrainJob and settle what happens to its snapshot if that fails.
+
+        A rejected TrainJob gets its snapshot deleted. After a timeout, a server error or a
+        lost connection the TrainJob may exist anyway, so it is read back: it is ours only
+        if its ``workspace-ref`` annotation names this snapshot. If it cannot be found, the
+        create may still commit, so the snapshot is kept.
+        """
+        name = (train_job.metadata.name if train_job.metadata else None) or ""
+        try:
+            created = self._create_trainjob(train_job)
+        except (TimeoutError, RuntimeError) as e:
+            cause = e.__cause__
+            if isinstance(cause, client.ApiException) and 400 <= (cause.status or 0) < 500:
+                self._delete_workspace(store, ref)
+                raise
+
+            existing = self._read_trainjob(name)
+            if existing is None:
+                raise type(e)(
+                    f"{e}. The {constants.TRAINJOB_KIND} may still be created, so its "
+                    f"workspace snapshot {self.namespace}/{ref.location} is kept; delete_job() "
+                    "or the orphan sweep deletes it"
+                ) from cause
+
+            recorded = ((existing.get("metadata") or {}).get("annotations") or {}).get(
+                workspace_constants.WORKSPACE_REF_ANNOTATION
+            )
+            if recorded != ref.location:
+                # Another submission created a TrainJob with this name.
+                self._delete_workspace(store, ref)
+                raise
+
+            logger.warning(
+                f"Creating {constants.TRAINJOB_KIND} {self.namespace}/{name} reported an error "
+                f"({cause!r}), but it exists with workspace snapshot {ref.location}; continuing"
+            )
+            return existing
+        return created if isinstance(created, dict) else {}
+
+    def _read_trainjob(self, name: str) -> dict[str, Any] | None:
+        """Return the TrainJob ``name``, or None if it cannot be read."""
+        try:
+            trainjob_cr = self.custom_api.get_namespaced_custom_object(
+                constants.GROUP,
+                constants.VERSION,
+                self.namespace,
+                constants.TRAINJOB_PLURAL,
+                name,
+                _request_timeout=common_constants.DEFAULT_TIMEOUT,
+            )
+        except Exception as e:  # noqa: BLE001
+            logger.debug(f"Failed to read {constants.TRAINJOB_KIND} {self.namespace}/{name}: {e}")
+            return None
+        return trainjob_cr if isinstance(trainjob_cr, dict) else None
+
+    def _create_trainjob(self, train_job: models.TrainerV1alpha1TrainJob) -> dict[str, Any]:
+        """Create the TrainJob and return the created object."""
+        name = train_job.metadata.name if train_job.metadata else None
+        try:
+            return self.custom_api.create_namespaced_custom_object(
                 constants.GROUP,
                 constants.VERSION,
                 self.namespace,
@@ -365,18 +560,30 @@ class KubernetesBackend(RuntimeBackend):
             )
         except multiprocessing.TimeoutError as e:
             raise TimeoutError(
-                f"Timeout to create {constants.TRAINJOB_KIND}: {self.namespace}/{train_job_name}"
+                f"Timeout to create {constants.TRAINJOB_KIND}: {self.namespace}/{name}"
             ) from e
         except Exception as e:
             raise RuntimeError(
-                f"Failed to create {constants.TRAINJOB_KIND}: {self.namespace}/{train_job_name}"
+                f"Failed to create {constants.TRAINJOB_KIND}: {self.namespace}/{name}"
             ) from e
 
-        logger.debug(
-            f"{constants.TRAINJOB_KIND} {self.namespace}/{train_job_name} has been created"
-        )
+    def _resolve_runtime(self, runtime: str | types.Runtime | None) -> types.Runtime:
+        """Return the Runtime object for a runtime name, or the default runtime."""
+        if runtime is None:
+            return self.get_runtime(constants.DEFAULT_TRAINING_RUNTIME)
+        if isinstance(runtime, str):
+            return self.get_runtime(runtime)
+        return runtime
 
-        return train_job_name
+    def _delete_workspace(self, store: WorkspaceStore, ref: WorkspaceRef) -> None:
+        """Delete a snapshot whose TrainJob could not be created, without raising."""
+        try:
+            store.delete(ref, namespace=self.namespace)
+        except Exception as e:  # noqa: BLE001
+            logger.warning(
+                f"Failed to delete the workspace snapshot {ref.location} of a TrainJob "
+                f"that could not be created: {e}"
+            )
 
     def list_jobs(self, runtime: types.Runtime | None = None) -> list[types.TrainJob]:
         result = []
@@ -522,6 +729,15 @@ class KubernetesBackend(RuntimeBackend):
         raise TimeoutError(f"Timeout waiting for TrainJob {name} to reach status: {status} status")
 
     def delete_job(self, name: str):
+        # Read the snapshot of this TrainJob first: a later TrainJob with the same name has
+        # its own snapshot, which must survive.
+        workspace = None
+        trainjob_cr = self._read_trainjob(name)
+        if trainjob_cr is not None:
+            workspace = k8s_workspace.ref_from_annotations(
+                (trainjob_cr.get("metadata") or {}).get("annotations")
+            )
+
         try:
             self.custom_api.delete_namespaced_custom_object(
                 constants.GROUP,
@@ -540,6 +756,62 @@ class KubernetesBackend(RuntimeBackend):
             ) from e
 
         logger.debug(f"{constants.TRAINJOB_KIND} {self.namespace}/{name} has been deleted")
+
+        # The TrainJob owns its snapshot, unless setting the owner failed.
+        if workspace is not None and workspace.store == ConfigMapStore.name:
+            store = ConfigMapStore(core_api=self.core_api)
+            try:
+                store.delete(workspace, namespace=self.namespace)
+            except Exception as e:  # noqa: BLE001
+                logger.warning(
+                    f"Failed to delete the workspace snapshot of {constants.TRAINJOB_KIND} "
+                    f"{self.namespace}/{name}: {e}. Delete it with: kubectl delete configmap "
+                    f"-n {self.namespace} {workspace.location}"
+                )
+
+    def get_job_workspace(self, name: str, path: str | os.PathLike) -> WorkspaceSnapshot:
+        """Download the workspace snapshot of a TrainJob, verify it and extract it into path.
+
+        Raises:
+            ValueError: The TrainJob has no workspace snapshot, or ``path`` is not an empty
+                directory.
+            WorkspaceError: The snapshot cannot be read or does not match its sha256.
+        """
+        if os.path.exists(path) and (not os.path.isdir(path) or os.listdir(path)):
+            raise ValueError(f"path must be a new or empty directory: {os.fspath(path)}")
+
+        try:
+            trainjob_cr = self.custom_api.get_namespaced_custom_object(
+                constants.GROUP,
+                constants.VERSION,
+                self.namespace,
+                constants.TRAINJOB_PLURAL,
+                name,
+                async_req=True,
+            ).get(common_constants.DEFAULT_TIMEOUT)
+        except multiprocessing.TimeoutError as e:
+            raise TimeoutError(
+                f"Timeout to get {constants.TRAINJOB_KIND}: {self.namespace}/{name}"
+            ) from e
+        except Exception as e:
+            raise RuntimeError(
+                f"Failed to get {constants.TRAINJOB_KIND}: {self.namespace}/{name}"
+            ) from e
+
+        ref = k8s_workspace.ref_from_annotations(
+            (trainjob_cr.get("metadata") or {}).get("annotations")
+        )
+        if ref is None:
+            raise ValueError(
+                f"{constants.TRAINJOB_KIND} {self.namespace}/{name} has no workspace snapshot"
+            )
+        if ref.store != ConfigMapStore.name:
+            raise ValueError(f"Workspace store {ref.store!r} is not supported by this SDK")
+
+        store = ConfigMapStore(core_api=self.core_api)
+        archive = store.download(ref, namespace=self.namespace)
+        packager.unpack(archive, path, ref.sha256)
+        return k8s_workspace.snapshot_from_archive(archive, ref.sha256)
 
     def get_job_events(self, name: str) -> list[types.Event]:
         # Get all pod names related to this TrainJob
@@ -687,6 +959,7 @@ class KubernetesBackend(RuntimeBackend):
                 else runtime.trainer.num_nodes
             ),
             status=constants.TRAINJOB_CREATED,  # The default TrainJob status.
+            workspace=k8s_workspace.ref_from_annotations(trainjob_cr.metadata.annotations),
         )
 
         # Add the TrainJob components, e.g. trainer nodes and initializer.
@@ -802,8 +1075,14 @@ class KubernetesBackend(RuntimeBackend):
         trainer_overrides: dict[str, Any] | None = None,
         runtime_patches: list[dict[str, Any]] | None = None,
         active_deadline_seconds: int | None = None,
+        *,
+        workspace: tuple[WorkspaceStore, k8s_workspace.Restore] | None = None,
     ) -> models.TrainerV1alpha1TrainJobSpec:
-        """Get TrainJob spec from the given parameters."""
+        """Get TrainJob spec from the given parameters.
+
+        ``workspace`` is the store of a workspace snapshot and how the trainer containers
+        restore it before the training command runs.
+        """
 
         if runtime is None:
             runtime = self.get_runtime(constants.DEFAULT_TRAINING_RUNTIME)
@@ -818,7 +1097,9 @@ class KubernetesBackend(RuntimeBackend):
             if isinstance(trainer, (types.CustomTrainer, types.CustomTrainerContainer)):
                 if runtime.trainer.trainer_type != types.TrainerType.CUSTOM_TRAINER:
                     raise ValueError(f"CustomTrainer can't be used with {runtime} runtime")
-                trainer_cr = utils.get_trainer_cr_from_custom_trainer(runtime, trainer)
+                trainer_cr = utils.get_trainer_cr_from_custom_trainer(
+                    runtime, trainer, workspace=workspace[1] if workspace else None
+                )
 
             # If users choose to use a builtin trainer for post-training.
             elif isinstance(trainer, types.BuiltinTrainer):
@@ -840,6 +1121,23 @@ class KubernetesBackend(RuntimeBackend):
                 trainer_cr.command = trainer_overrides["command"]
             if "args" in trainer_overrides:
                 trainer_cr.args = trainer_overrides["args"]
+
+        if workspace is not None:
+            store, restore = workspace
+            # CustomTrainer commands restore the workspace themselves; a container command
+            # is wrapped instead.
+            if isinstance(trainer, types.CustomTrainerContainer) and trainer_cr.command:
+                trainer_cr.command = k8s_workspace.wrap_container_command(
+                    trainer_cr.command, restore.bootstrap()
+                )
+            volumes, volume_mounts, env = store.pod_spec(restore.ref)
+            k8s_workspace.add_env(trainer_cr, env)
+            runtime_patches = k8s_workspace.merge_runtime_patches(
+                runtime_patches,
+                k8s_workspace.replicated_jobs(runtime),
+                volumes,
+                volume_mounts,
+            )
 
         # Convert runtime patches dicts to native model objects.
         runtime_patch_models = None
@@ -865,3 +1163,20 @@ class KubernetesBackend(RuntimeBackend):
             )
 
         return trainjob_spec
+
+
+def _validate_workspace_job(
+    trainer: types.CustomTrainer | types.CustomTrainerContainer | types.BuiltinTrainer | None,
+    trainer_overrides: dict[str, Any],
+    annotations: dict[str, str] | None,
+) -> None:
+    """Reject a Workspace job that cannot work before anything is uploaded."""
+    if isinstance(trainer, types.CustomTrainerContainer) and not trainer_overrides.get("command"):
+        raise ValueError(
+            "Workspace option with CustomTrainerContainer requires the TrainerCommand option: "
+            "the SDK runs that command after restoring the workspace, since it cannot see "
+            "the entrypoint of the image."
+        )
+    reserved = sorted(set(annotations or {}) & set(k8s_workspace.ANNOTATION_KEYS))
+    if reserved:
+        raise ValueError(f"Annotations {reserved} are set by the Workspace option")

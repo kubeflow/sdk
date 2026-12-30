@@ -21,7 +21,7 @@ Options self-validate their backend compatibility at runtime.
 Check each option's docstring for supported backends.
 """
 
-from kubeflow.trainer.options.common import Name
+from kubeflow.trainer.options.common import Name, Workspace
 from kubeflow.trainer.options.kubernetes import (
     ActiveDeadlineSeconds,
     Annotations,
@@ -43,6 +43,7 @@ from kubeflow.trainer.options.kubernetes import (
 __all__ = [
     # Common options (all backends)
     "Name",
+    "Workspace",
     # Kubernetes options
     "ActiveDeadlineSeconds",
     "Annotations",

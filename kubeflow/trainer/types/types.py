@@ -20,6 +20,7 @@ from enum import Enum
 
 import kubeflow.common.constants as common_constants
 from kubeflow.trainer.constants import constants
+from kubeflow.trainer.workspace.types import WorkspaceRef
 
 
 # Configuration for the Custom Trainer.
@@ -297,6 +298,8 @@ class TrainJob:
     num_nodes: int
     creation_timestamp: datetime
     status: str = common_constants.UNKNOWN
+    # The workspace snapshot shipped with the TrainJob, if any.
+    workspace: WorkspaceRef | None = None
 
 
 # Representation for TrainJob events.
