@@ -63,6 +63,7 @@ from kubeflow.trainer.options import (
 from kubeflow.trainer.types import types
 
 NOT_FOUND = "not_found"
+RUNTIME_NAME = "torch-distributed"
 FORBIDDEN = "forbidden"
 
 # In all tests runtime name is equal to the framework name.
@@ -1131,6 +1132,112 @@ def test_list_runtimes(kubernetes_backend, test_case):
     else:
         with pytest.raises(test_case.expected_error):
             kubernetes_backend.list_runtimes()
+    print("test execution complete")
+
+
+@pytest.mark.parametrize(
+    "test_case",
+    [
+        TestCase(
+            name="get_runtime: namespaced lookup times out",
+            expected_status=FAILED,
+            config={"method": "get_runtime", "namespaced": TIMEOUT},
+            expected_output=f"Timeout to get TrainingRuntime: {DEFAULT_NAMESPACE}/{RUNTIME_NAME}",
+            expected_error=TimeoutError,
+        ),
+        TestCase(
+            name="get_runtime: namespaced lookup is forbidden",
+            expected_status=FAILED,
+            config={"method": "get_runtime", "namespaced": client.ApiException(status=403)},
+            expected_output=f"Failed to get TrainingRuntime: {DEFAULT_NAMESPACE}/{RUNTIME_NAME}",
+            expected_error=RuntimeError,
+        ),
+        TestCase(
+            name="get_runtime: namespaced lookup fails unexpectedly",
+            expected_status=FAILED,
+            config={"method": "get_runtime", "namespaced": RUNTIME},
+            expected_output=f"Failed to get TrainingRuntime: {DEFAULT_NAMESPACE}/{RUNTIME_NAME}",
+            expected_error=RuntimeError,
+        ),
+        TestCase(
+            name="get_runtime: cluster lookup times out after namespaced 404",
+            expected_status=FAILED,
+            config={
+                "method": "get_runtime",
+                "namespaced": client.ApiException(status=404),
+                "cluster": TIMEOUT,
+            },
+            expected_output=f"Timeout to get ClusterTrainingRuntime: {RUNTIME_NAME}",
+            expected_error=TimeoutError,
+        ),
+        TestCase(
+            name="list_runtimes: namespaced list times out",
+            expected_status=FAILED,
+            config={"method": "list_runtimes", "namespaced": TIMEOUT},
+            expected_output="Timeout to list TrainingRuntimes",
+            expected_error=TimeoutError,
+        ),
+        TestCase(
+            name="list_runtimes: namespaced list is forbidden",
+            expected_status=FAILED,
+            config={"method": "list_runtimes", "namespaced": client.ApiException(status=403)},
+            expected_output="Failed to list TrainingRuntimes",
+            expected_error=RuntimeError,
+        ),
+        TestCase(
+            name="list_runtimes: namespaced list fails unexpectedly",
+            expected_status=FAILED,
+            config={"method": "list_runtimes", "namespaced": RUNTIME},
+            expected_output="Failed to list TrainingRuntimes",
+            expected_error=RuntimeError,
+        ),
+        TestCase(
+            name="list_runtimes: cluster list times out",
+            expected_status=FAILED,
+            config={
+                "method": "list_runtimes",
+                "namespaced": client.ApiException(status=404),
+                "cluster": TIMEOUT,
+            },
+            expected_output="Timeout to list ClusterTrainingRuntimes",
+            expected_error=TimeoutError,
+        ),
+        TestCase(
+            name="list_runtimes: cluster list fails",
+            expected_status=FAILED,
+            config={
+                "method": "list_runtimes",
+                "namespaced": client.ApiException(status=404),
+                "cluster": RUNTIME,
+            },
+            expected_output="Failed to list ClusterTrainingRuntimes",
+            expected_error=RuntimeError,
+        ),
+    ],
+)
+def test_runtime_error_messages(kubernetes_backend, test_case):
+    """Runtime errors name the runtime kind by its value, e.g. TrainingRuntime."""
+    print("Executing test:", test_case.name)
+    kubernetes_backend.namespace = DEFAULT_NAMESPACE
+    api = kubernetes_backend.custom_api
+    method = test_case.config["method"]
+
+    namespaced_thread = make_error_thread(test_case.config["namespaced"])
+    cluster_thread = make_error_thread(test_case.config.get("cluster", RUNTIME))
+    if method == "get_runtime":
+        api.get_namespaced_custom_object = Mock(return_value=namespaced_thread)
+        api.get_cluster_custom_object = Mock(return_value=cluster_thread)
+    else:
+        api.list_namespaced_custom_object = Mock(return_value=namespaced_thread)
+        api.list_cluster_custom_object = Mock(return_value=cluster_thread)
+
+    with pytest.raises(test_case.expected_error) as exc_info:
+        if method == "get_runtime":
+            kubernetes_backend.get_runtime(RUNTIME_NAME)
+        else:
+            kubernetes_backend.list_runtimes()
+
+    assert str(exc_info.value) == test_case.expected_output
     print("test execution complete")
 
 
