@@ -169,3 +169,32 @@ class TestUnknownAttribute:
 
         with pytest.raises(AttributeError, match="has no attribute"):
             kp.nonexistent_thing  # noqa: B018
+
+
+class TestModuleDir:
+    """Test that dir(kubeflow.pipelines) lists all lazily exported symbols."""
+
+    def test_dir_includes_all_exports(self):
+        import kubeflow.pipelines as kp
+
+        module_dir = dir(kp)
+        for name in kp.__all__:
+            assert name in module_dir, f"{name} missing from dir(kubeflow.pipelines)"
+
+    def test_dir_without_kfp(self, monkeypatch):
+        for mod_name in list(sys.modules):
+            if (
+                mod_name == "kfp"
+                or mod_name.startswith("kfp.")
+                or mod_name == "kubeflow.pipelines"
+                or mod_name.startswith("kubeflow.pipelines.")
+            ):
+                monkeypatch.delitem(sys.modules, mod_name, raising=False)
+        monkeypatch.setattr("builtins.__import__", _block_kfp_import)
+
+        mod = importlib.import_module("kubeflow.pipelines")
+        module_dir = dir(mod)
+
+        for name in mod.__all__:
+            assert name in module_dir, f"{name} missing from dir(kubeflow.pipelines)"
+        assert "kfp" not in sys.modules
