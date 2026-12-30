@@ -195,6 +195,7 @@ def get_trainjob_node_step(
     trainjob_runtime: types.Runtime,
     replicated_job_name: str,
     job_index: int,
+    replicated_job_index: int = 0,
 ) -> types.Step:
     """
     Get the TrainJob trainer node step from the given Pod name, spec, and status.
@@ -220,7 +221,12 @@ def get_trainjob_node_step(
         # TODO (andreyvelich): We should also override the device_count
         # based on OMPI_MCA_orte_set_default_slots value. Right now, it is hard to do
         # since we inject this env only to the Launcher Pod.
-        step.name = f"{constants.NODE}-{job_index + 1}"
+        job_index += 1
+
+    if replicated_job_index > 0:
+        step.name = f"{constants.NODE}-{replicated_job_index}-{job_index}"
+    else:
+        step.name = f"{constants.NODE}-{job_index}"
 
     if container.env:
         for env in container.env:

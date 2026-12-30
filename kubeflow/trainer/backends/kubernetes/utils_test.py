@@ -1756,3 +1756,81 @@ def test_get_tpu_num_nodes(test_case: TestCase):
         assert test_case.expected_status == FAILED
         assert isinstance(e, test_case.expected_error)
     print("test execution complete")
+
+
+@pytest.mark.parametrize(
+    "test_case",
+    [
+        TestCase(
+            name="single-slice node uses node-job_index",
+            expected_status=SUCCESS,
+            config={
+                "command": constants.DEFAULT_COMMAND,
+                "replicated_job_name": constants.NODE,
+                "job_index": 0,
+            },
+            expected_output="node-0",
+        ),
+        TestCase(
+            name="multi-slice node uses node-replica_index-job_index",
+            expected_status=SUCCESS,
+            config={
+                "command": constants.DEFAULT_COMMAND,
+                "replicated_job_name": constants.NODE,
+                "job_index": 1,
+                "replicated_job_index": 2,
+            },
+            expected_output="node-2-1",
+        ),
+        TestCase(
+            name="multi-slice mpi launcher keeps node-replica_index-0",
+            expected_status=SUCCESS,
+            config={
+                "command": ["mpirun", "-np", "4"],
+                "replicated_job_name": constants.LAUNCHER,
+                "job_index": 0,
+                "replicated_job_index": 1,
+            },
+            expected_output="node-1-0",
+        ),
+        TestCase(
+            name="multi-slice mpi worker shifts job_index by 1",
+            expected_status=SUCCESS,
+            config={
+                "command": ["mpirun", "-np", "4"],
+                "replicated_job_name": constants.NODE,
+                "job_index": 0,
+                "replicated_job_index": 1,
+            },
+            expected_output="node-1-1",
+        ),
+    ],
+)
+def test_get_trainjob_node_step(test_case: TestCase):
+    print("Executing test:", test_case.name)
+    runtime = _build_runtime()
+    runtime.trainer.set_command(test_case.config["command"])
+    pod_spec = models.IoK8sApiCoreV1PodSpec(
+        containers=[
+            models.IoK8sApiCoreV1Container(
+                name=constants.NODE,
+                image="example.com/image",
+            )
+        ]
+    )
+    pod_status = models.IoK8sApiCoreV1PodStatus(phase="Running")
+    kwargs = {}
+    if "replicated_job_index" in test_case.config:
+        kwargs["replicated_job_index"] = test_case.config["replicated_job_index"]
+
+    step = utils.get_trainjob_node_step(
+        pod_name="trainjob-node-pod",
+        pod_spec=pod_spec,
+        pod_status=pod_status,
+        trainjob_runtime=runtime,
+        replicated_job_name=test_case.config["replicated_job_name"],
+        job_index=test_case.config["job_index"],
+        **kwargs,
+    )
+    assert step.name == test_case.expected_output
+    print("test execution complete")
