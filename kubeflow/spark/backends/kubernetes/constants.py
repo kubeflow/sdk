@@ -37,6 +37,14 @@ SPARK_APPLICATION_VERSION = "v1beta2"
 SPARK_APPLICATION_PLURAL = "sparkapplications"
 SPARK_APPLICATION_KIND = "SparkApplication"
 
+# ScheduledSparkApplication CRD
+SCHEDULED_SPARK_APPLICATION_PLURAL = "scheduledsparkapplications"
+SCHEDULED_SPARK_APPLICATION_KIND = "ScheduledSparkApplication"
+
+# Each run is named "<name>-<timestamp>". With the operator's default nanosecond
+# timestamp (19 digits), the run name must still fit in a 63-character label value.
+SCHEDULED_SPARK_JOB_MAX_NAME_LENGTH = 43
+
 # Default values; keep major.minor aligned with pyspark-client in pyproject.toml
 DEFAULT_SPARK_VERSION = "4.2.1"
 DEFAULT_SPARK_IMAGE = "apache/spark:4.2.1"

@@ -37,6 +37,8 @@ from kubeflow.spark.backends.kubernetes.utils import (
     generate_session_name,
     get_command_using_spark_func,
     get_func_job_init_container,
+    get_scheduled_spark_application_cr,
+    get_scheduled_spark_job_from_cr,
     get_spark_application_cr_from_file_job,
     get_spark_application_cr_from_func_job,
     get_spark_application_info_from_cr,
@@ -48,8 +50,10 @@ from kubeflow.spark.backends.kubernetes.utils import (
 )
 from kubeflow.spark.options import Dependencies, DynamicAllocation, Labels
 from kubeflow.spark.types.types import (
+    ConcurrencyPolicy,
     Driver,
     Executor,
+    ScheduledSparkJob,
     SparkConnectInfo,
     SparkConnectState,
     SparkJobStatus,
@@ -2267,5 +2271,267 @@ def test_get_spark_application_info_from_cr(
         assert job.driver_pod_name == "test-driver"
         assert job.creation_timestamp == creation_timestamp
         assert job.num_executors == 5
+
+    print("test execution complete")
+
+
+# --------------------------
+# Scheduled Spark job utilities
+# --------------------------
+
+
+def _scheduled_template_application() -> models.SparkV1beta2SparkApplication:
+    """Build a SparkApplication used as the template of a scheduled job."""
+    return models.SparkV1beta2SparkApplication(
+        api_version=f"{constants.SPARK_APPLICATION_GROUP}/{constants.SPARK_APPLICATION_VERSION}",
+        kind=constants.SPARK_APPLICATION_KIND,
+        metadata=models.IoK8sApimachineryPkgApisMetaV1ObjectMeta(
+            name="nightly-etl",
+            namespace="spark",
+            labels={"team": "ml"},
+            annotations={"owner": "data"},
+        ),
+        spec=models.SparkV1beta2SparkApplicationSpec(
+            type="Python",
+            mode="cluster",
+            main_application_file="local:///opt/spark/examples/src/main/python/pi.py",
+            spark_version="4.2.1",
+            driver=models.SparkV1beta2DriverSpec(),
+            executor=models.SparkV1beta2ExecutorSpec(instances=2),
+        ),
+    )
+
+
+@pytest.mark.parametrize(
+    "test_case",
+    [
+        TestCase(
+            name="schedule only sends Allow explicitly",
+            expected_status=SUCCESS,
+            config={"schedule": "0 2 * * *"},
+            expected_output={
+                "schedule": "0 2 * * *",
+                "timeZone": None,
+                "concurrencyPolicy": "Allow",
+                "suspend": None,
+            },
+        ),
+        TestCase(
+            name="all schedule fields with enum policy",
+            expected_status=SUCCESS,
+            config={
+                "schedule": "@every 5m",
+                "time_zone": "UTC",
+                "concurrency_policy": ConcurrencyPolicy.FORBID,
+                "suspend": True,
+            },
+            expected_output={
+                "schedule": "@every 5m",
+                "timeZone": "UTC",
+                "concurrencyPolicy": "Forbid",
+                "suspend": True,
+            },
+        ),
+        TestCase(
+            name="valid string policy is accepted",
+            expected_status=SUCCESS,
+            config={"schedule": "0 * * * *", "concurrency_policy": "Replace"},
+            expected_output={
+                "schedule": "0 * * * *",
+                "timeZone": None,
+                "concurrencyPolicy": "Replace",
+                "suspend": None,
+            },
+        ),
+    ],
+)
+def test_get_scheduled_spark_application_cr(test_case: TestCase) -> None:
+    """Test wrapping a SparkApplication into a ScheduledSparkApplication."""
+    print("Executing test:", test_case.name)
+
+    spark_application = _scheduled_template_application()
+
+    cr = get_scheduled_spark_application_cr(
+        spark_application=spark_application,
+        schedule=test_case.config["schedule"],
+        time_zone=test_case.config.get("time_zone"),
+        concurrency_policy=test_case.config.get("concurrency_policy"),
+        suspend=test_case.config.get("suspend"),
+    )
+    body = cr.to_dict()
+
+    assert body["kind"] == constants.SCHEDULED_SPARK_APPLICATION_KIND
+    assert body["apiVersion"] == (
+        f"{constants.SPARK_APPLICATION_GROUP}/{constants.SPARK_APPLICATION_VERSION}"
+    )
+    assert body["metadata"] == {
+        "name": "nightly-etl",
+        "namespace": "spark",
+        "labels": {"team": "ml"},
+        "annotations": {"owner": "data"},
+    }
+    for key, value in test_case.expected_output.items():
+        assert body["spec"].get(key) == value
+    assert body["spec"]["template"] == spark_application.spec.to_dict()
+
+    print("test execution complete")
+
+
+@pytest.mark.parametrize(
+    "test_case",
+    [
+        TestCase(
+            name="unknown policy",
+            expected_status=FAILED,
+            config={"concurrency_policy": "forbid"},
+            expected_error=ValueError,
+            expected_output="Invalid concurrency_policy: 'forbid'",
+        ),
+        TestCase(
+            name="name at the limit",
+            expected_status=SUCCESS,
+            config={"name": "a" * constants.SCHEDULED_SPARK_JOB_MAX_NAME_LENGTH},
+        ),
+        TestCase(
+            name="name over the limit",
+            expected_status=FAILED,
+            config={"name": "a" * (constants.SCHEDULED_SPARK_JOB_MAX_NAME_LENGTH + 1)},
+            expected_error=ValueError,
+            expected_output="must be at most 43 characters",
+        ),
+    ],
+)
+def test_get_scheduled_spark_application_cr_validation(test_case: TestCase) -> None:
+    """Test the policy and name checks of get_scheduled_spark_application_cr."""
+    print("Executing test:", test_case.name)
+
+    spark_application = _scheduled_template_application()
+    if "name" in test_case.config:
+        spark_application.metadata.name = test_case.config["name"]
+
+    try:
+        cr = get_scheduled_spark_application_cr(
+            spark_application=spark_application,
+            schedule="0 2 * * *",
+            concurrency_policy=test_case.config.get("concurrency_policy"),
+        )
+        assert test_case.expected_status == SUCCESS
+        assert cr.metadata.name == test_case.config["name"]
+
+    except Exception as e:
+        assert type(e) is test_case.expected_error
+        assert test_case.expected_output in str(e)
+
+    print("test execution complete")
+
+
+def test_get_scheduled_spark_application_cr_warns_on_annotations(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Annotations are not copied to runs by the operator, so the user is warned."""
+    spark_application = _scheduled_template_application()
+
+    with caplog.at_level("WARNING", logger="kubeflow.spark.backends.kubernetes.utils"):
+        get_scheduled_spark_application_cr(spark_application, schedule="0 2 * * *")
+    assert "does not copy them to its runs" in caplog.text
+
+    caplog.clear()
+    spark_application.metadata.annotations = None
+    with caplog.at_level("WARNING", logger="kubeflow.spark.backends.kubernetes.utils"):
+        get_scheduled_spark_application_cr(spark_application, schedule="0 2 * * *")
+    assert caplog.text == ""
+
+
+@pytest.mark.parametrize(
+    "test_case",
+    [
+        TestCase(
+            name="with status",
+            expected_status=SUCCESS,
+            config={
+                "status": models.SparkV1beta2ScheduledSparkApplicationStatus(
+                    schedule_state="Scheduled",
+                    last_run_name="nightly-etl-1798000000",
+                    last_run=datetime(2026, 12, 20, 2, 0, 0),
+                    next_run=datetime(2026, 12, 21, 2, 0, 0),
+                ),
+            },
+            expected_output=ScheduledSparkJob(
+                name="nightly-etl",
+                namespace="spark",
+                schedule="0 2 * * *",
+                time_zone="UTC",
+                concurrency_policy="Forbid",
+                suspend=False,
+                schedule_state="Scheduled",
+                last_run_name="nightly-etl-1798000000",
+                last_run=datetime(2026, 12, 20, 2, 0, 0),
+                next_run=datetime(2026, 12, 21, 2, 0, 0),
+            ),
+        ),
+        TestCase(
+            name="failed validation surfaces reason",
+            expected_status=SUCCESS,
+            config={
+                "status": models.SparkV1beta2ScheduledSparkApplicationStatus(
+                    schedule_state="FailedValidation",
+                    reason="failed to parse schedule",
+                ),
+            },
+            expected_output=ScheduledSparkJob(
+                name="nightly-etl",
+                namespace="spark",
+                schedule="0 2 * * *",
+                time_zone="UTC",
+                concurrency_policy="Forbid",
+                schedule_state="FailedValidation",
+                reason="failed to parse schedule",
+            ),
+        ),
+        TestCase(
+            name="without status",
+            expected_status=SUCCESS,
+            config={"status": None},
+            expected_output=ScheduledSparkJob(
+                name="nightly-etl",
+                namespace="spark",
+                schedule="0 2 * * *",
+                time_zone="UTC",
+                concurrency_policy="Forbid",
+                schedule_state=common_constants.UNKNOWN,
+            ),
+        ),
+        TestCase(
+            name="metadata without name",
+            expected_status=FAILED,
+            config={"invalid_metadata": True},
+            expected_error=ValueError,
+        ),
+    ],
+)
+def test_get_scheduled_spark_job_from_cr(test_case: TestCase) -> None:
+    """Test converting a ScheduledSparkApplication CR to ScheduledSparkJob."""
+    print("Executing test:", test_case.name)
+
+    cr = get_scheduled_spark_application_cr(
+        spark_application=_scheduled_template_application(),
+        schedule="0 2 * * *",
+        time_zone="UTC",
+        concurrency_policy=ConcurrencyPolicy.FORBID,
+    )
+
+    try:
+        if test_case.config.get("invalid_metadata"):
+            cr.metadata.name = None
+        else:
+            cr.status = test_case.config["status"]
+
+        scheduled_job = get_scheduled_spark_job_from_cr(cr)
+
+        assert test_case.expected_status == SUCCESS
+        assert scheduled_job == test_case.expected_output
+
+    except Exception as e:
+        assert type(e) is test_case.expected_error
 
     print("test execution complete")

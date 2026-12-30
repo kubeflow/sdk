@@ -26,10 +26,12 @@ from kubeflow.spark.backends.kubernetes.utils import (
     validate_spark_connect_url,
 )
 from kubeflow.spark.types.types import (
+    ConcurrencyPolicy,
     Driver,
     Executor,
     FileJob,
     FuncJob,
+    ScheduledSparkJob,
     SparkConnectInfo,
     SparkJob,
     SparkJobStatus,
@@ -316,3 +318,120 @@ class SparkClient:
             name=name,
             follow=follow,
         )
+
+    # ------------------------------------------------------------------
+    # Scheduled Spark batch jobs
+    # ------------------------------------------------------------------
+
+    def schedule_job(
+        self,
+        job: FileJob | FuncJob,
+        schedule: str,
+        time_zone: str | None = None,
+        concurrency_policy: ConcurrencyPolicy | str | None = None,
+        suspend: bool | None = None,
+        num_executors: int | None = None,
+        resources_per_executor: dict | None = None,
+        spark_conf: dict[str, str] | None = None,
+        options: list | None = None,
+    ) -> str:
+        """Run a batch Spark job on a cron schedule.
+
+        The job is created as a ``ScheduledSparkApplication``. Each run is a regular
+        Spark job, so it can be inspected with ``get_job()``, ``get_job_logs()`` and
+        ``wait_for_job_status()``. The name of the most recent run is available as
+        ``get_scheduled_job(name).last_run_name``.
+
+        The schedule and time zone are validated by the Spark Operator. If they are
+        invalid, ``get_scheduled_job()`` returns a ``schedule_state`` of
+        ``FailedValidation`` with the error in ``reason``.
+
+        The name, from the ``Name`` option or generated, must be at most 43 characters,
+        because each run is named ``<name>-<timestamp>``. Annotations set through options
+        stay on the schedule and are not copied to its runs; use ``Labels`` for metadata
+        that runs need.
+
+        Args:
+            job:
+                Job definition describing the workload to execute on each run.
+                Supports either ``FileJob`` or ``FuncJob``.
+
+            schedule:
+                Cron schedule on which the job runs, for example ``"0 2 * * *"``.
+
+            time_zone:
+                Time zone in which the schedule is interpreted, for example ``"UTC"``.
+                If not set, the Spark Operator default (``Local``) is used.
+
+            concurrency_policy:
+                What to do when a run is due while the previous run is still running.
+                One of ``ConcurrencyPolicy.ALLOW``, ``FORBID`` or ``REPLACE``.
+                Defaults to ``ALLOW``.
+
+            suspend:
+                Whether subsequent runs are suspended.
+
+            num_executors:
+                Number of executor instances.
+
+            resources_per_executor:
+                Resource requirements per executor.
+                Format: ``{"cpu": "5", "memory": "10Gi"}``.
+
+            spark_conf:
+                Spark configuration properties.
+
+            options:
+                List of additional Spark configuration options.
+
+        Returns:
+            Name of the scheduled Spark job.
+
+        Raises:
+            ValueError:
+                If the job definition or concurrency policy is invalid, or the name is
+                longer than 43 characters.
+
+            TypeError:
+                If the job type is invalid.
+        """
+        return self.backend.schedule_job(
+            job=job,
+            schedule=schedule,
+            time_zone=time_zone,
+            concurrency_policy=concurrency_policy,
+            suspend=suspend,
+            num_executors=num_executors,
+            resources_per_executor=resources_per_executor,
+            options=options,
+            spark_conf=spark_conf,
+        ).name
+
+    def get_scheduled_job(self, name: str) -> ScheduledSparkJob:
+        """Get information about a scheduled Spark job.
+
+        Args:
+            name:
+                Name of the scheduled Spark job.
+
+        Returns:
+            ScheduledSparkJob with the schedule, its state and the last and next runs.
+        """
+        return self.backend.get_scheduled_job(name)
+
+    def list_scheduled_jobs(self) -> list[ScheduledSparkJob]:
+        """List scheduled Spark jobs.
+
+        Returns:
+            List of ScheduledSparkJob objects.
+        """
+        return self.backend.list_scheduled_jobs()
+
+    def delete_scheduled_job(self, name: str) -> None:
+        """Delete a scheduled Spark job.
+
+        Args:
+            name:
+                Name of the scheduled Spark job to delete.
+        """
+        self.backend.delete_scheduled_job(name)

@@ -243,3 +243,48 @@ class FuncJob:
 
     func: Callable
     func_args: dict[str, Any] | None = None
+
+
+class ConcurrencyPolicy(str, Enum):
+    """How a scheduled Spark job handles a new run while the previous one is still running."""
+
+    ALLOW = "Allow"
+    FORBID = "Forbid"
+    REPLACE = "Replace"
+
+
+@dataclass
+class ScheduledSparkJob:
+    """Information about a scheduled Spark batch job.
+
+    Each run of a scheduled job is a regular SparkApplication, so runs can be
+    inspected with ``get_job()``, ``list_jobs()`` and ``get_job_logs()``.
+
+    Args:
+        name: Name of the ScheduledSparkApplication.
+        namespace: Kubernetes namespace containing the ScheduledSparkApplication.
+        schedule: Cron schedule on which the job runs.
+        time_zone: Time zone in which the schedule is interpreted, if set.
+        concurrency_policy: Policy for concurrent runs, if set.
+        suspend: Whether subsequent runs are suspended.
+        schedule_state: Current scheduling state reported by the Spark Operator.
+        reason: Why the job is in its current schedule state, for example the
+            validation error when the state is ``FailedValidation``.
+        last_run_name: Name of the SparkApplication created by the most recent run.
+        last_run: Timestamp of the most recent run.
+        next_run: Timestamp of the next scheduled run.
+        creation_timestamp: Timestamp when the ScheduledSparkApplication was created.
+    """
+
+    name: str
+    namespace: str
+    schedule: str
+    time_zone: str | None = None
+    concurrency_policy: str | None = None
+    suspend: bool = False
+    schedule_state: str = common_constants.UNKNOWN
+    reason: str | None = None
+    last_run_name: str | None = None
+    last_run: datetime | None = None
+    next_run: datetime | None = None
+    creation_timestamp: datetime | None = None

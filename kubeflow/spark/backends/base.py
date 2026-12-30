@@ -20,10 +20,12 @@ from collections.abc import Iterator
 from pyspark.sql import SparkSession
 
 from kubeflow.spark.types.types import (
+    ConcurrencyPolicy,
     Driver,
     Executor,
     FileJob,
     FuncJob,
+    ScheduledSparkJob,
     SparkConnectInfo,
     SparkJob,
     SparkJobStatus,
@@ -247,5 +249,70 @@ class RuntimeBackend(abc.ABC):
 
         Returns:
             Iterator over log lines.
+        """
+        raise NotImplementedError()
+
+    # ------------------------------------------------------------------
+    # Scheduled Spark batch jobs
+    # ------------------------------------------------------------------
+
+    @abc.abstractmethod
+    def schedule_job(
+        self,
+        job: FileJob | FuncJob,
+        schedule: str,
+        time_zone: str | None = None,
+        concurrency_policy: ConcurrencyPolicy | str | None = None,
+        suspend: bool | None = None,
+        num_executors: int | None = None,
+        resources_per_executor: dict[str, str] | None = None,
+        options: list | None = None,
+        spark_conf: dict[str, str] | None = None,
+    ) -> ScheduledSparkJob:
+        """Create a Spark batch job that runs on a cron schedule.
+
+        Args:
+            job: Spark application to execute on each run.
+            schedule: Cron schedule on which the job runs.
+            time_zone: Time zone in which the schedule is interpreted.
+            concurrency_policy: Policy for concurrent runs.
+            suspend: Whether subsequent runs are suspended.
+            num_executors: Number of executor instances.
+            resources_per_executor: Resource requirements for each executor.
+            options: List of configuration options. Use the Name option for a custom name.
+            spark_conf: Spark configuration properties to set on each run.
+
+        Returns:
+            Scheduled Spark job information.
+        """
+        raise NotImplementedError()
+
+    @abc.abstractmethod
+    def get_scheduled_job(self, name: str) -> ScheduledSparkJob:
+        """Get a scheduled Spark job.
+
+        Args:
+            name: Name of the scheduled Spark job.
+
+        Returns:
+            Scheduled Spark job information.
+        """
+        raise NotImplementedError()
+
+    @abc.abstractmethod
+    def list_scheduled_jobs(self) -> list[ScheduledSparkJob]:
+        """List scheduled Spark jobs.
+
+        Returns:
+            List of scheduled Spark jobs.
+        """
+        raise NotImplementedError()
+
+    @abc.abstractmethod
+    def delete_scheduled_job(self, name: str) -> None:
+        """Delete a scheduled Spark job.
+
+        Args:
+            name: Name of the scheduled Spark job to delete.
         """
         raise NotImplementedError()
