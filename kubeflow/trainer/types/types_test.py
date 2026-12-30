@@ -179,3 +179,142 @@ def test_hugging_face_dataset_initializer(test_case: TestCase):
         assert test_case.expected_status == FAILED
         assert type(e) is test_case.expected_error
     print("test execution complete")
+
+
+@pytest.mark.parametrize(
+    "test_case",
+    [
+        TestCase(
+            name="HuggingFaceDatasetInitializer with secret_ref only",
+            expected_status=SUCCESS,
+            config={
+                "cls": types.HuggingFaceDatasetInitializer,
+                "kwargs": {"storage_uri": "hf://user/dataset", "secret_ref": "hf-secret"},
+            },
+        ),
+        TestCase(
+            name="HuggingFaceModelInitializer with secret_ref only",
+            expected_status=SUCCESS,
+            config={
+                "cls": types.HuggingFaceModelInitializer,
+                "kwargs": {"storage_uri": "hf://user/model", "secret_ref": "hf-secret"},
+            },
+        ),
+        TestCase(
+            name="S3DatasetInitializer with secret_ref only",
+            expected_status=SUCCESS,
+            config={
+                "cls": types.S3DatasetInitializer,
+                "kwargs": {"storage_uri": "s3://bucket/data", "secret_ref": "s3-secret"},
+            },
+        ),
+        TestCase(
+            name="S3ModelInitializer with secret_ref only",
+            expected_status=SUCCESS,
+            config={
+                "cls": types.S3ModelInitializer,
+                "kwargs": {"storage_uri": "s3://bucket/model", "secret_ref": "s3-secret"},
+            },
+        ),
+        TestCase(
+            name="S3ModelInitializer with secret_ref and role_arn",
+            expected_status=SUCCESS,
+            config={
+                "cls": types.S3ModelInitializer,
+                "kwargs": {
+                    "storage_uri": "s3://bucket/model",
+                    "secret_ref": "s3-secret",
+                    "role_arn": "arn:aws:iam::123456789012:role/test-role",
+                },
+            },
+        ),
+        TestCase(
+            name="HuggingFaceModelInitializer with empty secret_ref",
+            expected_status=FAILED,
+            config={
+                "cls": types.HuggingFaceModelInitializer,
+                "kwargs": {"storage_uri": "hf://user/model", "secret_ref": ""},
+            },
+            expected_error=ValueError,
+        ),
+        TestCase(
+            name="HuggingFaceDatasetInitializer with secret_ref and access_token",
+            expected_status=FAILED,
+            config={
+                "cls": types.HuggingFaceDatasetInitializer,
+                "kwargs": {
+                    "storage_uri": "hf://user/dataset",
+                    "secret_ref": "hf-secret",
+                    "access_token": "hf_token",
+                },
+            },
+            expected_error=ValueError,
+        ),
+        TestCase(
+            name="HuggingFaceModelInitializer with secret_ref and access_token",
+            expected_status=FAILED,
+            config={
+                "cls": types.HuggingFaceModelInitializer,
+                "kwargs": {
+                    "storage_uri": "hf://user/model",
+                    "secret_ref": "hf-secret",
+                    "access_token": "hf_token",
+                },
+            },
+            expected_error=ValueError,
+        ),
+        TestCase(
+            name="S3DatasetInitializer with secret_ref and secret_access_key",
+            expected_status=FAILED,
+            config={
+                "cls": types.S3DatasetInitializer,
+                "kwargs": {
+                    "storage_uri": "s3://bucket/data",
+                    "secret_ref": "s3-secret",
+                    "secret_access_key": "key",
+                },
+            },
+            expected_error=ValueError,
+        ),
+        TestCase(
+            name="S3ModelInitializer with secret_ref and access_key_id",
+            expected_status=FAILED,
+            config={
+                "cls": types.S3ModelInitializer,
+                "kwargs": {
+                    "storage_uri": "s3://bucket/model",
+                    "secret_ref": "s3-secret",
+                    "access_key_id": "id",
+                },
+            },
+            expected_error=ValueError,
+        ),
+    ],
+)
+def test_initializer_secret_ref_validation(test_case: TestCase) -> None:
+    """Test secret_ref validation: non-empty and not combined with inline credentials."""
+    print("Executing test:", test_case.name)
+
+    try:
+        initializer = test_case.config["cls"](**test_case.config["kwargs"])
+
+        assert test_case.expected_status == SUCCESS
+        assert initializer.secret_ref == test_case.config["kwargs"]["secret_ref"]
+
+    except Exception as e:
+        assert test_case.expected_status == FAILED
+        assert type(e) is test_case.expected_error
+        assert "secret_ref" in str(e)
+    print("test execution complete")
+
+
+def test_initializer_credentials_hidden_from_repr() -> None:
+    """Test that inline credentials don't show up in repr()."""
+    hf = types.HuggingFaceModelInitializer(storage_uri="hf://user/model", access_token="hf_secret")
+    s3 = types.S3DatasetInitializer(
+        storage_uri="s3://bucket/data", access_key_id="id_secret", secret_access_key="key_secret"
+    )
+
+    assert "hf_secret" not in repr(hf)
+    assert "id_secret" not in repr(s3)
+    assert "key_secret" not in repr(s3)

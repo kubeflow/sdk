@@ -255,8 +255,17 @@ def get_optional_initializer_envs(
 
     Returns:
         Dictionary of environment variables.
+
+    Raises:
+        ValueError: If the initializer sets `secret_ref`, which needs a Kubernetes Secret.
     """
     from dataclasses import fields
+
+    if getattr(initializer, "secret_ref", None) is not None:
+        raise ValueError(
+            "secret_ref is only supported by the Kubernetes backend. "
+            "Pass the credentials inline for the container backend."
+        )
 
     env = {}
     for f in fields(initializer):

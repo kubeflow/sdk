@@ -671,6 +671,37 @@ def test_get_command_using_train_func(test_case: TestCase):
             },
         ),
         TestCase(
+            name="HuggingFaceDatasetInitializer with secret_ref",
+            expected_status=SUCCESS,
+            config={
+                "initializer": types.HuggingFaceDatasetInitializer(
+                    storage_uri="hf://datasets/private-dataset",
+                    secret_ref="hf-secret",
+                ),
+            },
+            expected_output={
+                "storage_uri": "hf://datasets/private-dataset",
+                "env": {},
+                "secret_ref": "hf-secret",
+            },
+        ),
+        TestCase(
+            name="S3DatasetInitializer with secret_ref and endpoint",
+            expected_status=SUCCESS,
+            config={
+                "initializer": types.S3DatasetInitializer(
+                    storage_uri="s3://my-bucket/datasets/train",
+                    endpoint="https://s3.custom.com",
+                    secret_ref="s3-secret",
+                ),
+            },
+            expected_output={
+                "storage_uri": "s3://my-bucket/datasets/train",
+                "env": {"ENDPOINT": "https://s3.custom.com"},
+                "secret_ref": "s3-secret",
+            },
+        ),
+        TestCase(
             name="Invalid dataset type",
             expected_status=FAILED,
             config={
@@ -696,6 +727,11 @@ def test_get_dataset_initializer(test_case):
             env_var.name: env_var.value for env_var in getattr(dataset_initializer, "env", [])
         }
         assert env_dict == expected_env, f"Expected env {expected_env}, got {env_dict}"
+
+        secret_ref = dataset_initializer.secret_ref
+        assert (secret_ref.name if secret_ref else None) == test_case.expected_output.get(
+            "secret_ref"
+        )
 
     except Exception as e:
         assert type(e) is test_case.expected_error
@@ -765,6 +801,39 @@ def test_get_dataset_initializer(test_case):
             },
         ),
         TestCase(
+            name="HuggingFaceModelInitializer with secret_ref",
+            expected_status=SUCCESS,
+            config={
+                "initializer": types.HuggingFaceModelInitializer(
+                    storage_uri="hf://meta-llama/Llama-3.2-1B",
+                    ignore_patterns=["*.bin"],
+                    secret_ref="hf-secret",
+                ),
+            },
+            expected_output={
+                "storage_uri": "hf://meta-llama/Llama-3.2-1B",
+                "env": {"IGNORE_PATTERNS": "*.bin"},
+                "secret_ref": "hf-secret",
+            },
+        ),
+        TestCase(
+            name="S3ModelInitializer with secret_ref",
+            expected_status=SUCCESS,
+            config={
+                "initializer": types.S3ModelInitializer(
+                    storage_uri="s3://my-bucket/models/llama",
+                    ignore_patterns=["*.bin"],
+                    region="us-west-2",
+                    secret_ref="s3-secret",
+                ),
+            },
+            expected_output={
+                "storage_uri": "s3://my-bucket/models/llama",
+                "env": {"IGNORE_PATTERNS": "*.bin", "REGION": "us-west-2"},
+                "secret_ref": "s3-secret",
+            },
+        ),
+        TestCase(
             name="Invalid model type",
             expected_status=FAILED,
             config={
@@ -790,6 +859,11 @@ def test_get_model_initializer(test_case):
             env_var.name: env_var.value for env_var in getattr(model_initializer, "env", [])
         }
         assert env_dict == expected_env, f"Expected env {expected_env}, got {env_dict}"
+
+        secret_ref = model_initializer.secret_ref
+        assert (secret_ref.name if secret_ref else None) == test_case.expected_output.get(
+            "secret_ref"
+        )
 
     except Exception as e:
         assert type(e) is test_case.expected_error
