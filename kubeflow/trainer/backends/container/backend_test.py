@@ -345,6 +345,27 @@ def test_backend_initialization(test_case):
     print("test execution complete")
 
 
+def test_initializer_pull_failure_does_not_start_containers(
+    container_backend: ContainerBackend,
+) -> None:
+    initializer = types.Initializer(
+        dataset=types.HuggingFaceDatasetInitializer(storage_uri="example/dataset"),
+        model=types.HuggingFaceModelInitializer(storage_uri="example/model"),
+    )
+    with (
+        patch.object(container_backend, "_run_single_initializer") as run_initializer,
+        patch(
+            "kubeflow.trainer.backends.container.utils.maybe_pull_image",
+            side_effect=[None, RuntimeError("model image pull failed")],
+        ) as pull_image,
+        pytest.raises(RuntimeError, match="model image pull failed"),
+    ):
+        container_backend._run_initializers("job", initializer, "/workspace", "network")
+
+    assert pull_image.call_count == 2
+    run_initializer.assert_not_called()
+
+
 def test_list_runtimes(container_backend):
     """Test listing available local runtimes."""
     print("Executing test: list_runtimes")
