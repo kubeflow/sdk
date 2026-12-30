@@ -65,9 +65,15 @@ The fastest option for quick testing. Runs training directly as Python processes
    for log_line in client.get_job_logs(name=job_name, follow=True):
        print(log_line)
 
+Each job runs in its own temporary virtualenv, created under the system temp
+directory when the job starts. ``LocalProcessBackendConfig(cleanup_venv=False)``
+keeps that directory after the job ends, which is useful for inspecting the
+environment a job ran in.
+
 **Limitations:**
 
-- Single-node only (no distributed training)
+- Single-node only (no distributed training). ``num_nodes`` is accepted but
+  ignored: the job always runs as a single local process.
 - No container isolation
 
 Container Backend (Docker/Podman)
