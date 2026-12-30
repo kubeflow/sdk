@@ -492,14 +492,21 @@ class TrainJobTemplate:
             Defaults to the torch-distributed runtime if not provided.
         initializer (`Optional[Initializer]`): Optional configuration for the dataset and model
             initializers.
+        options (`Optional[list]`): Optional list of options from `kubeflow.trainer.options`,
+            with the same rules as `TrainerClient.train(options=...)`. When the template is
+            used by `OptimizerClient.optimize()`, they apply to every Trial TrainJob. The `Name`
+            option is not allowed there, because each Trial is named by the OptimizationJob.
+            `TrainerCommand` and `TrainerArgs` are not supported either, because they require a
+            CustomTrainerContainer and Trials run a CustomTrainer.
     """
 
     trainer: CustomTrainer
     runtime: str | Runtime | None = None
     initializer: Initializer | None = None
+    options: list | None = field(default=None, kw_only=True)
 
     def keys(self):
-        return ["trainer", "runtime", "initializer"]
+        return ["trainer", "runtime", "initializer", "options"]
 
     def __getitem__(self, key):
         return getattr(self, key)

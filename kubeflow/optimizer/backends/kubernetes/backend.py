@@ -40,7 +40,10 @@ from kubeflow.optimizer.types.optimization_types import (
     Trial,
     TrialConfig,
 )
-from kubeflow.trainer.backends.kubernetes.backend import KubernetesBackend as TrainerBackend
+from kubeflow.trainer.backends.kubernetes.backend import (
+    KubernetesBackend as TrainerBackend,
+    ResolvedOptions,
+)
 import kubeflow.trainer.constants.constants as trainer_constants
 from kubeflow.trainer.types.types import Event, TrainJobTemplate
 
@@ -78,6 +81,16 @@ class KubernetesBackend(RuntimeBackend):
     ) -> str:
         # Generate unique name for the OptimizationJob.
         optimization_job_name = random.choice(string.ascii_lowercase) + uuid.uuid4().hex[:11]
+
+        # Resolve the Trainer options once: every Trial TrainJob is built from the same spec.
+        trial_options = self.trainer_backend._resolve_options(
+            trial_template.options, trial_template.trainer
+        )
+        if trial_options.name is not None:
+            raise ValueError(
+                "The Name option can't be used in a trial template, because each Trial "
+                f"TrainJob is named by the {constants.OPTIMIZATION_JOB_KIND}."
+            )
 
         # Validate search_space
         if not search_space:
@@ -124,15 +137,7 @@ class KubernetesBackend(RuntimeBackend):
                     retain=True,
                     primaryContainerName=trainer_constants.NODE,
                     trialParameters=trial_parameters,
-                    trialSpec={
-                        "apiVersion": trainer_constants.API_VERSION,
-                        "kind": trainer_constants.TRAINJOB_KIND,
-                        "spec": self.trainer_backend._get_trainjob_spec(
-                            runtime=trial_template.runtime,
-                            trainer=trial_template.trainer,
-                            initializer=trial_template.initializer,
-                        ).to_dict(),
-                    },
+                    trialSpec=self._get_trial_spec(trial_template, trial_options),
                 ),
                 parameters=parameters_spec,
                 # Trial Configs.
@@ -178,6 +183,34 @@ class KubernetesBackend(RuntimeBackend):
         )
 
         return optimization_job_name
+
+    def _get_trial_spec(
+        self, trial_template: TrainJobTemplate, trial_options: ResolvedOptions
+    ) -> dict[str, Any]:
+        """Build the TrainJob that Katib creates for every Trial."""
+        trial_spec: dict[str, Any] = {
+            "apiVersion": trainer_constants.API_VERSION,
+            "kind": trainer_constants.TRAINJOB_KIND,
+        }
+
+        metadata = {}
+        if trial_options.labels:
+            metadata["labels"] = trial_options.labels
+        if trial_options.annotations:
+            metadata["annotations"] = trial_options.annotations
+        if metadata:
+            trial_spec["metadata"] = metadata
+
+        trial_spec["spec"] = self.trainer_backend._get_trainjob_spec(
+            runtime=trial_template.runtime,
+            trainer=trial_template.trainer,
+            initializer=trial_template.initializer,
+            trainer_overrides=trial_options.trainer_overrides,
+            runtime_patches=trial_options.runtime_patches,
+            active_deadline_seconds=trial_options.active_deadline_seconds,
+        ).to_dict()
+
+        return trial_spec
 
     def list_jobs(self) -> list[OptimizationJob]:
         """List of the created OptimizationJobs"""

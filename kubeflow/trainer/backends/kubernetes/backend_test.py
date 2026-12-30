@@ -42,7 +42,7 @@ from kubeflow.test.common import (
     TIMEOUT,
     TestCase,
 )
-from kubeflow.trainer.backends.kubernetes.backend import KubernetesBackend
+from kubeflow.trainer.backends.kubernetes.backend import KubernetesBackend, ResolvedOptions
 import kubeflow.trainer.backends.kubernetes.utils as utils
 from kubeflow.trainer.constants import constants
 from kubeflow.trainer.options import (
@@ -54,10 +54,13 @@ from kubeflow.trainer.options import (
     JobSpecPatch,
     JobTemplatePatch,
     Labels,
+    Name,
     PodSpecPatch,
     PodTemplatePatch,
     ReplicatedJobPatch,
     RuntimePatch,
+    TrainerArgs,
+    TrainerCommand,
     TrainingRuntimeSpecPatch,
 )
 from kubeflow.trainer.types import types
@@ -1656,6 +1659,109 @@ def test_train(kubernetes_backend, test_case):
     except Exception as e:
         assert type(e) is test_case.expected_error
     print("test execution complete")
+
+
+@pytest.mark.parametrize(
+    "test_case",
+    [
+        TestCase(
+            name="no options",
+            expected_status=SUCCESS,
+            config={"options": None},
+            expected_output=ResolvedOptions(),
+        ),
+        TestCase(
+            name="name, labels and annotations",
+            expected_status=SUCCESS,
+            config={
+                "options": [
+                    Name("custom-job"),
+                    Labels({"team": "ml-platform"}),
+                    Annotations({"created-by": "sdk"}),
+                ],
+            },
+            expected_output=ResolvedOptions(
+                name="custom-job",
+                labels={"team": "ml-platform"},
+                annotations={"created-by": "sdk"},
+            ),
+        ),
+        TestCase(
+            name="runtime patch and active deadline seconds",
+            expected_status=SUCCESS,
+            config={
+                "options": [
+                    RuntimePatch(
+                        training_runtime_spec=TrainingRuntimeSpecPatch(
+                            template=JobSetTemplatePatch(metadata={"labels": {"app": "training"}}),
+                        ),
+                    ),
+                    ActiveDeadlineSeconds(seconds=3600),
+                ],
+            },
+            expected_output=ResolvedOptions(
+                runtime_patches=[
+                    {
+                        "trainingRuntimeSpec": {
+                            "template": {"metadata": {"labels": {"app": "training"}}},
+                        },
+                        "manager": "trainer.kubeflow.org/kubeflow-sdk",
+                    }
+                ],
+                active_deadline_seconds=3600,
+            ),
+        ),
+        TestCase(
+            name="trainer command and args with custom trainer container",
+            expected_status=SUCCESS,
+            config={
+                "trainer": types.CustomTrainerContainer(image="example.com/my-image"),
+                "options": [
+                    TrainerCommand(command=["python", "train.py"]),
+                    TrainerArgs(args=["--epochs", "3"]),
+                ],
+            },
+            expected_output=ResolvedOptions(
+                trainer_overrides={"command": ["python", "train.py"], "args": ["--epochs", "3"]},
+            ),
+        ),
+        TestCase(
+            name="option rejects the trainer type",
+            expected_status=FAILED,
+            config={
+                "trainer": types.CustomTrainer(func=sample_train_func),
+                "options": [TrainerCommand(command=["python", "train.py"])],
+            },
+            expected_error=ValueError,
+        ),
+    ],
+)
+def test_resolve_options(kubernetes_backend: KubernetesBackend, test_case: TestCase) -> None:
+    """Test KubernetesBackend._resolve_options, shared by TrainJobs and Trial TrainJobs."""
+    print("Executing test:", test_case.name)
+    try:
+        resolved = kubernetes_backend._resolve_options(
+            test_case.config["options"], test_case.config.get("trainer")
+        )
+
+        assert test_case.expected_status == SUCCESS
+        assert resolved == test_case.expected_output
+
+    except Exception as e:
+        assert type(e) is test_case.expected_error
+    print("test execution complete")
+
+
+def test_train_with_name_option(kubernetes_backend: KubernetesBackend) -> None:
+    """Test that the Name option sets the TrainJob name in train()."""
+    train_job_name = kubernetes_backend.train(
+        runtime=kubernetes_backend.get_runtime(TORCH_RUNTIME),
+        options=[Name("custom-job")],
+    )
+
+    assert train_job_name == "custom-job"
+    payload = kubernetes_backend.custom_api.create_namespaced_custom_object.call_args[0][4]
+    assert payload["metadata"]["name"] == "custom-job"
 
 
 @pytest.mark.parametrize(
