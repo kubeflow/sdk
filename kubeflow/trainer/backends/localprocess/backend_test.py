@@ -471,6 +471,71 @@ def test_wait_for_job_status(local_backend, test_case):
             local_backend.wait_for_job_status(**test_case.config)
 
 
+def test_wait_for_job_status_honors_deadline_and_monotonic_clock(
+    local_backend, mock_train_environment, monkeypatch
+):
+    """Test wait_for_job_status uses monotonic clock and checks at the exact deadline."""
+    import time
+
+    runtime = local_backend.get_runtime(constants.DEFAULT_TRAINING_RUNTIME)
+    job_name = local_backend.train(runtime=runtime, trainer=types.CustomTrainer(func=lambda: None))
+
+    fake_clock = [0.0]
+    polls = 0
+
+    def fake_monotonic():
+        return fake_clock[0]
+
+    def fake_sleep(seconds):
+        fake_clock[0] += seconds
+
+    def get_job_running(name):
+        nonlocal polls
+        polls += 1
+        return types.TrainJob(
+            name=name,
+            creation_timestamp="2025-01-01T00:00:00Z",
+            runtime=runtime,
+            steps=[],
+            num_nodes=1,
+            status=constants.TRAINJOB_RUNNING,
+        )
+
+    monkeypatch.setattr(time, "monotonic", fake_monotonic)
+    monkeypatch.setattr(time, "sleep", fake_sleep)
+    monkeypatch.setattr(local_backend, "get_job", get_job_running)
+
+    # timeout=5, polling_interval=2 -> must poll at t=0, 2, 4, 5 and not oversleep past t=5.
+    with pytest.raises(TimeoutError):
+        local_backend.wait_for_job_status(job_name, timeout=5, polling_interval=2)
+
+    assert polls == 4
+    assert fake_clock[0] == 5.0
+
+    # Job completes on the final check at t=5.
+    fake_clock[0] = 0.0
+    polls = 0
+
+    def get_job_completing_at_deadline(name):
+        nonlocal polls
+        polls += 1
+        job_status = constants.TRAINJOB_COMPLETE if polls == 4 else constants.TRAINJOB_RUNNING
+        return types.TrainJob(
+            name=name,
+            creation_timestamp="2025-01-01T00:00:00Z",
+            runtime=runtime,
+            steps=[],
+            num_nodes=1,
+            status=job_status,
+        )
+
+    monkeypatch.setattr(local_backend, "get_job", get_job_completing_at_deadline)
+    result = local_backend.wait_for_job_status(job_name, timeout=5, polling_interval=2)
+    assert result.status == constants.TRAINJOB_COMPLETE
+    assert polls == 4
+    assert fake_clock[0] == 5.0
+
+
 @pytest.mark.parametrize(
     "test_case",
     [

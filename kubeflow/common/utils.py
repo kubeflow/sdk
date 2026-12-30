@@ -16,10 +16,14 @@ from collections.abc import Callable
 import inspect
 import os
 import textwrap
+import time
+from typing import TypeVar
 
 from kubernetes import config
 
 from kubeflow.common import constants
+
+_T = TypeVar("_T")
 
 
 def is_running_in_k8s() -> bool:
@@ -65,6 +69,43 @@ def validate_wait_for_job_status(polling_interval: int, timeout: int) -> None:
             "Polling interval must be strictly less than timeout. "
             f"Received polling_interval={polling_interval}, timeout={timeout}"
         )
+
+
+def poll_until_status(
+    get_job: Callable[[], _T],
+    status_matches: Callable[[_T], bool],
+    timeout: int,
+    polling_interval: int,
+    timeout_error: str,
+    callbacks: list[Callable[[_T], None]] | None = None,
+    on_poll: Callable[[_T], None] | None = None,
+    check_failed: Callable[[_T], None] | None = None,
+) -> _T:
+    """Poll ``get_job`` using a monotonic deadline until ``status_matches`` returns True.
+
+    Sleeps are clamped to the remaining time so a final status check runs once at the
+    deadline boundary instead of stopping early due to ``round(timeout / polling_interval)``
+    or oversleeping past ``timeout``.
+    """
+    end = time.monotonic() + timeout
+    while True:
+        job = get_job()
+        if on_poll:
+            on_poll(job)
+        if callbacks:
+            for callback in callbacks:
+                callback(job)
+        if check_failed:
+            check_failed(job)
+        if status_matches(job):
+            return job
+
+        remaining = end - time.monotonic()
+        if remaining <= 0:
+            break
+        time.sleep(min(polling_interval, remaining))
+
+    raise TimeoutError(timeout_error)
 
 
 def validate_python_function(func: Callable) -> None:

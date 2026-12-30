@@ -19,7 +19,6 @@ import multiprocessing
 import random
 import re
 import string
-import time
 from typing import Any
 import uuid
 
@@ -496,30 +495,23 @@ class KubernetesBackend(RuntimeBackend):
                 f"Received polling_interval={polling_interval}, timeout={timeout}"
             )
 
-        for _ in range(round(timeout / polling_interval)):
-            # Check the status after event is generated for the TrainJob's Pods.
-            trainjob = self.get_job(name)
-            logger.debug(f"TrainJob {name}, status {trainjob.status}")
-
-            # Invoke callbacks if provided
-            if callbacks:
-                for callback in callbacks:
-                    callback(trainjob)
-
-            # Raise an error if TrainJob is Failed and it is not the expected status.
+        def _check_failed(trainjob: types.TrainJob) -> None:
             if (
                 constants.TRAINJOB_FAILED not in status
                 and trainjob.status == constants.TRAINJOB_FAILED
             ):
                 raise RuntimeError(f"TrainJob {name} is Failed")
 
-            # Return the TrainJob if it reaches the expected status.
-            if trainjob.status in status:
-                return trainjob
-
-            time.sleep(polling_interval)
-
-        raise TimeoutError(f"Timeout waiting for TrainJob {name} to reach status: {status} status")
+        return common_utils.poll_until_status(
+            get_job=lambda: self.get_job(name),
+            status_matches=lambda trainjob: trainjob.status in status,
+            timeout=timeout,
+            polling_interval=polling_interval,
+            timeout_error=f"Timeout waiting for TrainJob {name} to reach status: {status} status",
+            callbacks=callbacks,
+            on_poll=lambda trainjob: logger.debug(f"TrainJob {name}, status {trainjob.status}"),
+            check_failed=_check_failed,
+        )
 
     def delete_job(self, name: str):
         try:

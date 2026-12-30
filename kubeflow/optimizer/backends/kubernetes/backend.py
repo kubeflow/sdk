@@ -18,7 +18,6 @@ import logging
 import multiprocessing
 import random
 import string
-import time
 from typing import Any
 import uuid
 
@@ -294,31 +293,29 @@ class KubernetesBackend(RuntimeBackend):
                 f"Received polling_interval={polling_interval}, timeout={timeout}"
             )
 
-        for _ in range(round(timeout / polling_interval)):
-            optimization_job = self.get_job(name)
-            logger.debug(
-                f"{constants.OPTIMIZATION_JOB_KIND} {name}, status {optimization_job.status}"
-            )
+        from kubeflow.common.utils import poll_until_status
 
-            # Invoke callbacks if provided
-            if callbacks:
-                for callback in callbacks:
-                    callback(optimization_job)
-
+        def _check_failed(optimization_job) -> None:
             if (
                 constants.OPTIMIZATION_JOB_FAILED not in status
                 and optimization_job.status == constants.OPTIMIZATION_JOB_FAILED
             ):
                 raise RuntimeError(f"{constants.OPTIMIZATION_JOB_KIND} {name} is Failed")
 
-            if optimization_job.status in status:
-                return optimization_job
-
-            time.sleep(polling_interval)
-
-        raise TimeoutError(
-            f"Timeout waiting for {constants.OPTIMIZATION_JOB_KIND} {name} to reach status: "
-            f"{status}"
+        return poll_until_status(
+            get_job=lambda: self.get_job(name),
+            status_matches=lambda optimization_job: optimization_job.status in status,
+            timeout=timeout,
+            polling_interval=polling_interval,
+            timeout_error=(
+                f"Timeout waiting for {constants.OPTIMIZATION_JOB_KIND} {name} to reach status: "
+                f"{status}"
+            ),
+            callbacks=callbacks,
+            on_poll=lambda optimization_job: logger.debug(
+                f"{constants.OPTIMIZATION_JOB_KIND} {name}, status {optimization_job.status}"
+            ),
+            check_failed=_check_failed,
         )
 
     def delete_job(self, name: str):
