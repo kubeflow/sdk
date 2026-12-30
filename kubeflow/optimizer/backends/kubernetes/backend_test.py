@@ -516,6 +516,20 @@ def test_optimize(optimizer_backend, test_case):
     print("test execution complete")
 
 
+def test_optimize_shared_search_object(optimizer_backend):
+    """Test that one Search object used for two hyperparameters yields two parameters."""
+    shared = Search.uniform(min=0.0, max=0.5)
+
+    optimizer_backend.optimize(
+        trial_template=TrainJobTemplate(trainer=CustomTrainer(func=lambda: None, num_nodes=1)),
+        search_space={"dropout": shared, "attn_dropout": shared},
+    )
+
+    payload = optimizer_backend.custom_api.create_namespaced_custom_object.call_args[0][4]
+    assert [p["name"] for p in payload["spec"]["parameters"]] == ["dropout", "attn_dropout"]
+    assert shared.name is None
+
+
 @pytest.mark.parametrize(
     "test_case",
     [
