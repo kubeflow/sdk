@@ -24,6 +24,7 @@ import shlex
 
 from kubeflow.common.constants import UNKNOWN
 from kubeflow.common.utils import validate_python_function
+from kubeflow.trainer.backends.container.types import normalize_pull_policy
 from kubeflow.trainer.constants import constants
 from kubeflow.trainer.types import types
 
@@ -42,11 +43,16 @@ def create_workdir(job_name: str) -> str:
     Returns:
         Absolute path to the working directory.
     """
-    home_base = Path.home() / ".kubeflow" / "trainer" / "containers"
-    home_base.mkdir(parents=True, exist_ok=True)
-    workdir = str((home_base / f"{job_name}").resolve())
+    workdir = workdir_path(job_name)
     os.makedirs(workdir, exist_ok=True)
     return workdir
+
+
+def workdir_path(job_name: str) -> str:
+    """Return the host working directory a job with this name uses."""
+    home_base = Path.home() / ".kubeflow" / "trainer" / "containers"
+    home_base.mkdir(parents=True, exist_ok=True)
+    return str((home_base / f"{job_name}").resolve())
 
 
 def get_training_script_code(trainer: types.CustomTrainer) -> str:
@@ -179,7 +185,7 @@ def maybe_pull_image(adapter, image: str, pull_policy: str):
     Raises:
         RuntimeError: If image is not found or pull fails.
     """
-    policy = pull_policy.lower()
+    policy = normalize_pull_policy(pull_policy).casefold()
     try:
         if policy == "never":
             if not adapter.image_exists(image):

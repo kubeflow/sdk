@@ -288,12 +288,20 @@ class ContainerBackend(RuntimeBackend):
         )
 
         logger.debug(f"Starting training job: {trainjob_name}")
+        # Reject an invalid policy before any resource exists: a use-time refusal
+        # must not leave a half-prepared attempt whose cleanup can reach a
+        # directory this attempt did not create.
+        container_utils.normalize_pull_policy(self.cfg.pull_policy)
         # Track created resources so a failure at any setup step can clean them up.
         workdir: str | None = None
+        workdir_preexisted = False
         network_id: str | None = None
         container_ids: list[str] = []
         try:
             # Create per-job working directory on host (for outputs, checkpoints, etc.)
+            # A directory of the same name may already hold an earlier run's
+            # outputs, so remember whether this attempt is the one that created it.
+            workdir_preexisted = os.path.isdir(container_utils.workdir_path(trainjob_name))
             workdir = container_utils.create_workdir(trainjob_name)
             logger.debug(f"Created working directory: {workdir}")
 
@@ -473,8 +481,10 @@ class ContainerBackend(RuntimeBackend):
                     stop_timeout=5,
                 )
 
-                # Remove working directory if it was created
-                if workdir and os.path.isdir(workdir):
+                # Remove the working directory only if this attempt created it:
+                # an existing directory under the same name belongs to an earlier
+                # run, and its outputs and checkpoints are not ours to delete.
+                if workdir and not workdir_preexisted and os.path.isdir(workdir):
                     shutil.rmtree(workdir, ignore_errors=True)
 
             except Exception as cleanup_error:
