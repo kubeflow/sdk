@@ -821,7 +821,7 @@ def test_get_job_logs(optimizer_backend, test_case):
     "test_case",
     [
         TestCase(
-            name="best trial available",
+            name="best result available after the trial TrainJob is deleted",
             expected_status=SUCCESS,
             config={"name": BASIC_OPTIMIZATION_JOB_NAME, "has_best_trial": True},
             expected_output=Result(
@@ -881,6 +881,9 @@ def test_get_best_results(optimizer_backend, test_case):
             return original_handler(*args, **kwargs)
 
         optimizer_backend.custom_api.get_namespaced_custom_object.side_effect = patched_get
+        optimizer_backend.trainer_backend.get_job = Mock(
+            side_effect=RuntimeError("Winning TrainJob has been deleted")
+        )
 
     try:
         result = optimizer_backend.get_best_results(name=test_case.config["name"])
