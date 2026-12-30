@@ -39,18 +39,18 @@ def simple_train_func():
             expected_status=SUCCESS,
             config={"packages": ["torchvision"]},
             expected_output=(
-                "if PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_BREAK_SYSTEM_PACKAGES=1"
-                " python -m pip install --no-warn-script-location"
-                " --index-url https://pypi.org/simple "
-                " --user torchvision >/tmp/pip_install.log 2>&1; then"
-                ' echo "Successfully installed Python packages (user): torchvision";'
+                "PACKAGES=(torchvision);"
+                " PIP_OPTS=(--index-url https://pypi.org/simple);"
+                " if PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_BREAK_SYSTEM_PACKAGES=1"
+                ' python -m pip install --no-warn-script-location "${PIP_OPTS[@]}"'
+                ' --user "${PACKAGES[@]}" >/tmp/pip_install.log 2>&1; then'
+                ' echo "Successfully installed Python packages (user): ${PACKAGES[*]}";'
                 " elif PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_BREAK_SYSTEM_PACKAGES=1"
-                " python -m pip install --no-warn-script-location"
-                " --index-url https://pypi.org/simple "
-                " torchvision >>/tmp/pip_install.log 2>&1; then"
-                ' echo "Successfully installed Python packages (system-wide): torchvision";'
+                ' python -m pip install --no-warn-script-location "${PIP_OPTS[@]}"'
+                ' "${PACKAGES[@]}" >>/tmp/pip_install.log 2>&1; then'
+                ' echo "Successfully installed Python packages (system-wide): ${PACKAGES[*]}";'
                 " else"
-                ' echo "ERROR: Failed to install Python packages: torchvision" >&2;'
+                ' echo "ERROR: Failed to install Python packages: ${PACKAGES[*]}" >&2;'
                 " cat /tmp/pip_install.log >&2; exit 1;"
                 " fi && "
             ),
@@ -66,25 +66,103 @@ def simple_train_func():
                 ],
             },
             expected_output=(
-                "if PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_BREAK_SYSTEM_PACKAGES=1"
-                " python -m pip install --no-warn-script-location"
-                " --index-url https://pypi.org/simple"
-                " --extra-index-url https://download.pytorch.org/whl/cpu"
-                " --user torchvision 'transformers[torch]'"
-                " >/tmp/pip_install.log 2>&1; then"
-                ' echo "Successfully installed Python packages (user):'
-                " torchvision 'transformers[torch]'\";"
+                "PACKAGES=(torchvision 'transformers[torch]');"
+                " PIP_OPTS=(--index-url https://pypi.org/simple"
+                " --extra-index-url https://download.pytorch.org/whl/cpu);"
+                " if PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_BREAK_SYSTEM_PACKAGES=1"
+                ' python -m pip install --no-warn-script-location "${PIP_OPTS[@]}"'
+                ' --user "${PACKAGES[@]}" >/tmp/pip_install.log 2>&1; then'
+                ' echo "Successfully installed Python packages (user): ${PACKAGES[*]}";'
                 " elif PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_BREAK_SYSTEM_PACKAGES=1"
-                " python -m pip install --no-warn-script-location"
-                " --index-url https://pypi.org/simple"
-                " --extra-index-url https://download.pytorch.org/whl/cpu"
-                " torchvision 'transformers[torch]'"
-                " >>/tmp/pip_install.log 2>&1; then"
-                ' echo "Successfully installed Python packages (system-wide):'
-                " torchvision 'transformers[torch]'\";"
+                ' python -m pip install --no-warn-script-location "${PIP_OPTS[@]}"'
+                ' "${PACKAGES[@]}" >>/tmp/pip_install.log 2>&1; then'
+                ' echo "Successfully installed Python packages (system-wide): ${PACKAGES[*]}";'
                 " else"
-                ' echo "ERROR: Failed to install Python packages:'
-                " torchvision 'transformers[torch]'\" >&2;"
+                ' echo "ERROR: Failed to install Python packages: ${PACKAGES[*]}" >&2;'
+                " cat /tmp/pip_install.log >&2; exit 1;"
+                " fi && "
+            ),
+        ),
+        TestCase(
+            name="package with double quote and semicolon is shlex-quoted in array",
+            expected_status=SUCCESS,
+            config={"packages": ['pkg"; echo injected; #']},
+            expected_output=(
+                """PACKAGES=('pkg"; echo injected; #');"""
+                " PIP_OPTS=(--index-url https://pypi.org/simple);"
+                " if PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_BREAK_SYSTEM_PACKAGES=1"
+                ' python -m pip install --no-warn-script-location "${PIP_OPTS[@]}"'
+                ' --user "${PACKAGES[@]}" >/tmp/pip_install.log 2>&1; then'
+                ' echo "Successfully installed Python packages (user): ${PACKAGES[*]}";'
+                " elif PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_BREAK_SYSTEM_PACKAGES=1"
+                ' python -m pip install --no-warn-script-location "${PIP_OPTS[@]}"'
+                ' "${PACKAGES[@]}" >>/tmp/pip_install.log 2>&1; then'
+                ' echo "Successfully installed Python packages (system-wide): ${PACKAGES[*]}";'
+                " else"
+                ' echo "ERROR: Failed to install Python packages: ${PACKAGES[*]}" >&2;'
+                " cat /tmp/pip_install.log >&2; exit 1;"
+                " fi && "
+            ),
+        ),
+        TestCase(
+            name="package with env variable is shlex-quoted in array",
+            expected_status=SUCCESS,
+            config={"packages": ["pkg$HOME"]},
+            expected_output=(
+                "PACKAGES=('pkg$HOME');"
+                " PIP_OPTS=(--index-url https://pypi.org/simple);"
+                " if PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_BREAK_SYSTEM_PACKAGES=1"
+                ' python -m pip install --no-warn-script-location "${PIP_OPTS[@]}"'
+                ' --user "${PACKAGES[@]}" >/tmp/pip_install.log 2>&1; then'
+                ' echo "Successfully installed Python packages (user): ${PACKAGES[*]}";'
+                " elif PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_BREAK_SYSTEM_PACKAGES=1"
+                ' python -m pip install --no-warn-script-location "${PIP_OPTS[@]}"'
+                ' "${PACKAGES[@]}" >>/tmp/pip_install.log 2>&1; then'
+                ' echo "Successfully installed Python packages (system-wide): ${PACKAGES[*]}";'
+                " else"
+                ' echo "ERROR: Failed to install Python packages: ${PACKAGES[*]}" >&2;'
+                " cat /tmp/pip_install.log >&2; exit 1;"
+                " fi && "
+            ),
+        ),
+        TestCase(
+            name="package with command substitution is shlex-quoted in array",
+            expected_status=SUCCESS,
+            config={"packages": ["pkg$(echo injected)"]},
+            expected_output=(
+                "PACKAGES=('pkg$(echo injected)');"
+                " PIP_OPTS=(--index-url https://pypi.org/simple);"
+                " if PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_BREAK_SYSTEM_PACKAGES=1"
+                ' python -m pip install --no-warn-script-location "${PIP_OPTS[@]}"'
+                ' --user "${PACKAGES[@]}" >/tmp/pip_install.log 2>&1; then'
+                ' echo "Successfully installed Python packages (user): ${PACKAGES[*]}";'
+                " elif PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_BREAK_SYSTEM_PACKAGES=1"
+                ' python -m pip install --no-warn-script-location "${PIP_OPTS[@]}"'
+                ' "${PACKAGES[@]}" >>/tmp/pip_install.log 2>&1; then'
+                ' echo "Successfully installed Python packages (system-wide): ${PACKAGES[*]}";'
+                " else"
+                ' echo "ERROR: Failed to install Python packages: ${PACKAGES[*]}" >&2;'
+                " cat /tmp/pip_install.log >&2; exit 1;"
+                " fi && "
+            ),
+        ),
+        TestCase(
+            name="package with backticks is shlex-quoted in array",
+            expected_status=SUCCESS,
+            config={"packages": ["pkg`echo injected`"]},
+            expected_output=(
+                "PACKAGES=('pkg`echo injected`');"
+                " PIP_OPTS=(--index-url https://pypi.org/simple);"
+                " if PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_BREAK_SYSTEM_PACKAGES=1"
+                ' python -m pip install --no-warn-script-location "${PIP_OPTS[@]}"'
+                ' --user "${PACKAGES[@]}" >/tmp/pip_install.log 2>&1; then'
+                ' echo "Successfully installed Python packages (user): ${PACKAGES[*]}";'
+                " elif PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_BREAK_SYSTEM_PACKAGES=1"
+                ' python -m pip install --no-warn-script-location "${PIP_OPTS[@]}"'
+                ' "${PACKAGES[@]}" >>/tmp/pip_install.log 2>&1; then'
+                ' echo "Successfully installed Python packages (system-wide): ${PACKAGES[*]}";'
+                " else"
+                ' echo "ERROR: Failed to install Python packages: ${PACKAGES[*]}" >&2;'
                 " cat /tmp/pip_install.log >&2; exit 1;"
                 " fi && "
             ),
