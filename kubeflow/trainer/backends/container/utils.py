@@ -44,7 +44,11 @@ def create_workdir(job_name: str) -> str:
     """
     home_base = Path.home() / ".kubeflow" / "trainer" / "containers"
     home_base.mkdir(parents=True, exist_ok=True)
-    workdir = str((home_base / f"{job_name}").resolve())
+    workdir_path = (home_base / job_name).resolve()
+    home_base = home_base.resolve()
+    if workdir_path == home_base or not workdir_path.is_relative_to(home_base):
+        raise ValueError(f"Invalid job name: {job_name!r}")
+    workdir = str(workdir_path)
     os.makedirs(workdir, exist_ok=True)
     return workdir
 
