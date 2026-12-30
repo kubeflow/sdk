@@ -532,11 +532,19 @@ class KubernetesBackend(RuntimeBackend):
             if not trial_list:
                 return result
 
+            # Trial name is equal to the TrainJob name.
+            # Get all TrainJobs at once, so Runtime and Pod requests don't grow with Trials.
+            trial_names = [
+                t.metadata.name for t in trial_list.items if t.metadata and t.metadata.name
+            ]
+            trainjobs = dict(
+                zip(trial_names, self.trainer_backend._get_jobs(trial_names), strict=True)
+            )
+
             for t in trial_list.items:
                 if not (t.metadata and t.metadata.name and t.spec and t.spec.parameter_assignments):
                     raise ValueError(f"{constants.TRIAL_KIND} CR is invalid: {t}")
 
-                # Trial name is equal to the TrainJob name.
                 trial = Trial(
                     name=t.metadata.name,
                     parameters={
@@ -544,7 +552,7 @@ class KubernetesBackend(RuntimeBackend):
                         for pa in t.spec.parameter_assignments
                         if pa.name is not None and pa.value is not None
                     },
-                    trainjob=self.trainer_backend.get_job(name=t.metadata.name),
+                    trainjob=trainjobs[t.metadata.name],
                 )
                 if t.status and t.status.observation and t.status.observation.metrics:
                     trial.metrics = [
