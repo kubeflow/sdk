@@ -391,20 +391,33 @@ class ContainerBackend(RuntimeBackend):
                         f"done; "
                     )
 
+                # Without torchrun nothing starts a rendezvous, so a multi-node job
+                # cannot work: fail fast instead of letting workers wait for a
+                # master port that never opens.
+                if num_nodes > 1:
+                    fallback_cmd = (
+                        f"echo 'torchrun was not found in image {image}. "
+                        f"Multi-node training (num_nodes={num_nodes}) requires torchrun; "
+                        "use an image with PyTorch installed or set num_nodes=1.' >&2; "
+                        "exit 1; "
+                    )
+                else:
+                    fallback_cmd = "  python /tmp/train.py; "
+
                 # Embed training script inline using heredoc (no file I/O on host)
                 entry_cmd = (
                     f"{pre_install_cmd}"
-                    f"{wait_for_master}"
                     f"cat > /tmp/train.py << 'TRAINING_SCRIPT_EOF'\n"
                     f"{training_script_code}\n"
                     f"TRAINING_SCRIPT_EOF\n"
                     "if command -v torchrun >/dev/null 2>&1; then "
+                    f"{wait_for_master}"
                     f"  torchrun --nproc_per_node={nproc_per_node} --nnodes={num_nodes} "
                     f"  --node-rank={rank} --rdzv-backend=static "
                     f"  --rdzv-endpoint={master_addr}:{master_port} "
                     f"  /tmp/train.py; "
                     "else "
-                    f"  python /tmp/train.py; "
+                    f"{fallback_cmd}"
                     "fi"
                 )
 

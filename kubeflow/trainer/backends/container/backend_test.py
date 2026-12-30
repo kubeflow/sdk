@@ -23,6 +23,7 @@ from contextlib import nullcontext
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import tempfile
 from unittest.mock import Mock, patch
 
@@ -763,6 +764,70 @@ def test_train(container_backend, monkeypatch, tmp_path, test_case):
             assert sorted(adapter.containers_removed) == sorted(created_container_ids)
             assert adapter.networks_deleted == [n["id"] for n in adapter.networks_created]
             assert not workdir.exists()
+    print("test execution complete")
+
+
+@pytest.mark.parametrize(
+    "test_case",
+    [
+        TestCase(
+            name="single node falls back to python when torchrun is missing",
+            expected_status=SUCCESS,
+            config={"num_nodes": 1},
+        ),
+        TestCase(
+            name="multi-node fails fast when torchrun is missing",
+            expected_status=SUCCESS,
+            config={"num_nodes": 2},
+        ),
+        TestCase(
+            name="multi-node with three nodes fails fast when torchrun is missing",
+            expected_status=SUCCESS,
+            config={"num_nodes": 3},
+        ),
+    ],
+)
+def test_train_entry_command_without_torchrun(container_backend, monkeypatch, tmp_path, test_case):
+    """Test the torchrun fallback in the generated entry command of each node."""
+    print("Executing test:", test_case.name)
+    monkeypatch.setattr(
+        "kubeflow.trainer.backends.container.utils.create_workdir",
+        lambda job_name: str(tmp_path),
+    )
+    num_nodes = test_case.config["num_nodes"]
+    trainer = types.CustomTrainer(func=simple_train_func, num_nodes=num_nodes)
+    runtime = container_backend.get_runtime(constants.DEFAULT_TRAINING_RUNTIME)
+
+    container_backend.train(runtime=runtime, trainer=trainer)
+
+    containers = container_backend._adapter.containers_created
+    assert len(containers) == num_nodes
+    for rank, container in enumerate(containers):
+        entry_cmd = container["command"][2]
+        _, _, fallback_branch = entry_cmd.rpartition(" else ")
+
+        # The generated script must be valid bash.
+        subprocess.run(["bash", "-n", "-c", entry_cmd], check=True)
+
+        if num_nodes == 1:
+            assert "python /tmp/train.py" in fallback_branch
+            assert "exit 1" not in fallback_branch
+        else:
+            # Without torchrun no rendezvous exists, so every node must fail
+            # right away with a clear message instead of running the script alone.
+            assert "python /tmp/train.py" not in fallback_branch
+            assert "torchrun was not found" in fallback_branch
+            assert f"num_nodes={num_nodes}" in fallback_branch
+            assert "exit 1" in fallback_branch
+
+        # Workers wait for the master only when torchrun will actually run:
+        # after the torchrun check and before the torchrun launch.
+        if rank > 0:
+            torchrun_check = entry_cmd.index("if command -v torchrun")
+            wait_for_master = entry_cmd.index("Waiting for master node")
+            torchrun_launch = entry_cmd.index("torchrun --nproc_per_node")
+            assert torchrun_check < wait_for_master < torchrun_launch
+        assert "Waiting for master node" not in fallback_branch
     print("test execution complete")
 
 
