@@ -1123,3 +1123,82 @@ def test_dependencies_incompatible_backend(
         assert resource.spec.deps is None
 
     print("test execution complete")
+
+
+@pytest.mark.parametrize(
+    "test_case",
+    [
+        TestCase(
+            name="Exists with a value",
+            expected_status=FAILED,
+            config={"key": "k", "operator": "Exists", "value": "v"},
+        ),
+        TestCase(
+            name="misspelled operator",
+            expected_status=FAILED,
+            config={"key": "k", "operator": "Equalz"},
+        ),
+        TestCase(
+            name="lowercase operator",
+            expected_status=FAILED,
+            config={"key": "k", "operator": "exists"},
+        ),
+        TestCase(
+            name="misspelled effect",
+            expected_status=FAILED,
+            config={"key": "k", "effect": "NoSchedul"},
+        ),
+        TestCase(
+            name="lowercase effect",
+            expected_status=FAILED,
+            config={"key": "k", "effect": "noschedule"},
+        ),
+        TestCase(
+            name="empty key with Equal",
+            expected_status=FAILED,
+            config={"key": ""},
+        ),
+    ],
+)
+def test_toleration_rejects_invalid_fields(test_case: TestCase):
+    """Tolerations Kubernetes would reject fail when the option is built."""
+    with pytest.raises(ValueError):
+        Toleration(**test_case.config)
+
+
+@pytest.mark.parametrize(
+    "test_case",
+    [
+        TestCase(
+            name="Equal with a value",
+            config={
+                "key": "k",
+                "operator": "Equal",
+                "value": "v",
+                "effect": "NoSchedule",
+            },
+        ),
+        TestCase(
+            name="Exists with an empty value",
+            config={
+                "key": "k",
+                "operator": "Exists",
+                "value": "",
+                "effect": "NoExecute",
+            },
+        ),
+        TestCase(
+            name="Exists with an empty effect",
+            config={"key": "k", "operator": "Exists", "effect": ""},
+        ),
+        TestCase(
+            name="empty key with Exists",
+            config={"key": "", "operator": "Exists"},
+        ),
+    ],
+)
+def test_toleration_accepts_valid_fields(test_case: TestCase):
+    """Valid tolerations are still built."""
+    option = Toleration(**test_case.config)
+
+    assert option.operator == test_case.config["operator"]
