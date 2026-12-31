@@ -232,3 +232,31 @@ def test_get_component_namespace(test_case, monkeypatch):
             assert len(recorded_warnings) == 0
 
     assert ns == expected_ns
+
+
+def test_get_default_target_namespace_contexts():
+    """Test namespace resolution for known, unknown, and current contexts."""
+    from unittest.mock import patch
+
+    contexts = [
+        {"name": "known", "context": {"namespace": "team-a"}},
+        {"name": "no-namespace", "context": {}},
+    ]
+    current = {"name": "known", "context": {"namespace": "team-a"}}
+
+    with (
+        patch.object(utils, "is_running_in_cluster", return_value=False),
+        patch.object(
+            utils.config,
+            "list_kube_config_contexts",
+            return_value=(contexts, current),
+        ),
+    ):
+        assert utils.get_default_target_namespace("known") == "team-a"
+        assert (
+            utils.get_default_target_namespace("no-namespace")
+            == constants.DEFAULT_NAMESPACE
+        )
+        assert utils.get_default_target_namespace(None) == "team-a"
+        with pytest.raises(ValueError, match="not found in kubeconfig"):
+            utils.get_default_target_namespace("missing")
