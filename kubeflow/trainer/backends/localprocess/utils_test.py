@@ -13,6 +13,7 @@
 # limitations under the License.
 
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -81,8 +82,18 @@ def train_with_unicode() -> None:
         ),
     ],
 )
-def test_get_command_using_train_func(test_case: TestCase, tmp_path: Path) -> None:
+def test_get_command_using_train_func(
+    test_case: TestCase, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     runtime = _build_runtime()
+    real_open = open
+
+    def _open_ascii_default(file: Any, mode: str = "r", *args: Any, **kwargs: Any) -> Any:
+        if "b" not in mode and "encoding" not in kwargs and len(args) < 2:
+            kwargs["encoding"] = "ascii"
+        return real_open(file, mode, *args, **kwargs)
+
+    monkeypatch.setattr(utils, "open", _open_ascii_default, raising=False)
 
     utils.get_command_using_train_func(
         runtime=runtime,
@@ -118,6 +129,34 @@ def test_get_command_using_train_func(test_case: TestCase, tmp_path: Path) -> No
             expected_output={
                 "must_contain": ["--quiet", '"numpy"'],
                 "must_not_contain": ["--index-url", "--extra-index-url"],
+            },
+        ),
+        TestCase(
+            name="blank pip_index_urls entries are ignored",
+            expected_status=SUCCESS,
+            config={
+                "runtime_packages": [],
+                "pip_index_urls": ["", "   "],
+                "trainer_packages": ["numpy"],
+                "quiet": True,
+            },
+            expected_output={
+                "must_contain": ["--quiet", '"numpy"'],
+                "must_not_contain": ["--index-url", "--extra-index-url"],
+            },
+        ),
+        TestCase(
+            name="blank extra pip_index_url entries are skipped",
+            expected_status=SUCCESS,
+            config={
+                "runtime_packages": [],
+                "pip_index_urls": ["https://pypi.org/simple", ""],
+                "trainer_packages": ["numpy"],
+                "quiet": True,
+            },
+            expected_output={
+                "must_contain": ["--quiet", "--index-url https://pypi.org/simple", '"numpy"'],
+                "must_not_contain": ["--extra-index-url"],
             },
         ),
         TestCase(

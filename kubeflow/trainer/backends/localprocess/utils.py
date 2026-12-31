@@ -177,11 +177,10 @@ def get_dependencies_command(
     )
 
     options = []
-    if pip_index_urls:
-        options.append(f"--index-url {pip_index_urls[0]}")
-        options.extend(
-            f"--extra-index-url {extra_index_url}" for extra_index_url in pip_index_urls[1:]
-        )
+    index_urls = [url.strip() for url in (pip_index_urls or []) if url and url.strip()]
+    if index_urls:
+        options.append(f"--index-url {index_urls[0]}")
+        options.extend(f"--extra-index-url {extra_index_url}" for extra_index_url in index_urls[1:])
 
     """
            PIP_DISABLE_PIP_VERSION_CHECK=1 pip install $QUIET $AS_USER \
