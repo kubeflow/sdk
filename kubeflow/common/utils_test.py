@@ -85,6 +85,48 @@ def sample_decorated_function() -> None:
             expected_error=ValueError,
             expected_output="Polling interval must be strictly less than timeout",
         ),
+        TestCase(
+            name="timeout is nan",
+            expected_status=SUCCESS,
+            config={"polling_interval": 10, "timeout": float("nan")},
+            expected_error=ValueError,
+            expected_output="Timeout must be a finite positive number",
+        ),
+        TestCase(
+            name="timeout is positive infinity",
+            expected_status=SUCCESS,
+            config={"polling_interval": 10, "timeout": float("inf")},
+            expected_error=ValueError,
+            expected_output="Timeout must be a finite positive number",
+        ),
+        TestCase(
+            name="timeout is negative infinity",
+            expected_status=SUCCESS,
+            config={"polling_interval": 10, "timeout": float("-inf")},
+            expected_error=ValueError,
+            expected_output="Timeout must be a finite positive number",
+        ),
+        TestCase(
+            name="polling_interval is nan",
+            expected_status=SUCCESS,
+            config={"polling_interval": float("nan"), "timeout": 600},
+            expected_error=ValueError,
+            expected_output="Polling interval must be a finite positive number",
+        ),
+        TestCase(
+            name="polling_interval is positive infinity",
+            expected_status=SUCCESS,
+            config={"polling_interval": float("inf"), "timeout": 600},
+            expected_error=ValueError,
+            expected_output="Polling interval must be a finite positive number",
+        ),
+        TestCase(
+            name="polling_interval is negative infinity",
+            expected_status=SUCCESS,
+            config={"polling_interval": float("-inf"), "timeout": 600},
+            expected_error=ValueError,
+            expected_output="Polling interval must be a finite positive number",
+        ),
     ],
 )
 def test_validate_wait_for_job_status(test_case):
