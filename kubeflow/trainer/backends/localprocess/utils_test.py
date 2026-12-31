@@ -13,6 +13,7 @@
 # limitations under the License.
 
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -45,6 +46,10 @@ def train_with_no_args() -> None:
     print("Training with no arguments")
 
 
+def train_with_unicode() -> None:
+    print("Training progress: ██ 100%")
+
+
 @pytest.mark.parametrize(
     "test_case",
     [
@@ -66,10 +71,29 @@ def train_with_no_args() -> None:
             },
             expected_output=f"{train_with_no_args.__name__}()",
         ),
+        TestCase(
+            name="train func with unicode characters is written as utf-8",
+            expected_status=SUCCESS,
+            config={
+                "train_func": train_with_unicode,
+                "train_func_parameters": None,
+            },
+            expected_output="Training progress: ██ 100%",
+        ),
     ],
 )
-def test_get_command_using_train_func(test_case: TestCase, tmp_path: Path) -> None:
+def test_get_command_using_train_func(
+    test_case: TestCase, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     runtime = _build_runtime()
+    real_open = open
+
+    def _open_ascii_default(file: Any, mode: str = "r", *args: Any, **kwargs: Any) -> Any:
+        if "b" not in mode and "encoding" not in kwargs and len(args) < 2:
+            kwargs["encoding"] = "ascii"
+        return real_open(file, mode, *args, **kwargs)
+
+    monkeypatch.setattr(utils, "open", _open_ascii_default, raising=False)
 
     utils.get_command_using_train_func(
         runtime=runtime,
@@ -80,7 +104,7 @@ def test_get_command_using_train_func(test_case: TestCase, tmp_path: Path) -> No
     )
 
     func_file = tmp_path / "train_test-job.py"
-    generated_code = func_file.read_text()
+    generated_code = func_file.read_text(encoding="utf-8")
 
     assert test_case.expected_output in generated_code
     # The generated call must be valid Python that we can actually compile and execute,
@@ -88,3 +112,121 @@ def test_get_command_using_train_func(test_case: TestCase, tmp_path: Path) -> No
     # than as a single positional dict.
     namespace: dict = {}
     exec(generated_code, namespace)
+
+
+@pytest.mark.parametrize(
+    "test_case",
+    [
+        TestCase(
+            name="empty pip_index_urls omits index-url flags",
+            expected_status=SUCCESS,
+            config={
+                "runtime_packages": [],
+                "pip_index_urls": [],
+                "trainer_packages": ["numpy"],
+                "quiet": True,
+            },
+            expected_output={
+                "must_contain": ["--quiet", '"numpy"'],
+                "must_not_contain": ["--index-url", "--extra-index-url"],
+            },
+        ),
+        TestCase(
+            name="blank pip_index_urls entries are ignored",
+            expected_status=SUCCESS,
+            config={
+                "runtime_packages": [],
+                "pip_index_urls": ["", "   "],
+                "trainer_packages": ["numpy"],
+                "quiet": True,
+            },
+            expected_output={
+                "must_contain": ["--quiet", '"numpy"'],
+                "must_not_contain": ["--index-url", "--extra-index-url"],
+            },
+        ),
+        TestCase(
+            name="blank extra pip_index_url entries are skipped",
+            expected_status=SUCCESS,
+            config={
+                "runtime_packages": [],
+                "pip_index_urls": ["https://pypi.org/simple", ""],
+                "trainer_packages": ["numpy"],
+                "quiet": True,
+            },
+            expected_output={
+                "must_contain": ["--quiet", "--index-url https://pypi.org/simple", '"numpy"'],
+                "must_not_contain": ["--extra-index-url"],
+            },
+        ),
+        TestCase(
+            name="single pip_index_url sets --index-url",
+            expected_status=SUCCESS,
+            config={
+                "runtime_packages": ["torch"],
+                "pip_index_urls": ["https://pypi.org/simple"],
+                "trainer_packages": ["numpy"],
+                "quiet": True,
+            },
+            expected_output={
+                "must_contain": [
+                    "--quiet",
+                    "--index-url https://pypi.org/simple",
+                    '"torch" "numpy"',
+                ],
+                "must_not_contain": ["--extra-index-url"],
+            },
+        ),
+        TestCase(
+            name="multiple pip_index_urls set --index-url and --extra-index-url",
+            expected_status=SUCCESS,
+            config={
+                "runtime_packages": [],
+                "pip_index_urls": [
+                    "https://pypi.org/simple",
+                    "https://extra.example.com/simple",
+                ],
+                "trainer_packages": ["numpy"],
+                "quiet": False,
+            },
+            expected_output={
+                "must_contain": [
+                    "--index-url https://pypi.org/simple",
+                    "--extra-index-url https://extra.example.com/simple",
+                    '"numpy"',
+                ],
+                "must_not_contain": ["--quiet"],
+            },
+        ),
+    ],
+)
+def test_get_dependencies_command(test_case: TestCase) -> None:
+    cmd = utils.get_dependencies_command(**test_case.config)
+
+    for expected in test_case.expected_output["must_contain"]:
+        assert expected in cmd
+    for unexpected in test_case.expected_output["must_not_contain"]:
+        assert unexpected not in cmd
+
+
+def test_get_local_train_job_script_invalid_runtime_trainer(tmp_path: Path) -> None:
+    invalid_runtime = types.Runtime(
+        name="invalid-runtime",
+        trainer=types.RuntimeTrainer(
+            trainer_type=types.TrainerType.CUSTOM_TRAINER,
+            framework="torch",
+            image="python:3.12",
+        ),
+        kind=types.RuntimeKind.TRAINING_RUNTIME,
+    )
+    trainer = types.CustomTrainer(func=train_with_no_args)
+
+    with pytest.raises(
+        ValueError, match=r"Invalid Runtime Trainer type: <class .*RuntimeTrainer'>"
+    ):
+        utils.get_local_train_job_script(
+            train_job_name="test-job",
+            venv_dir=str(tmp_path),
+            trainer=trainer,
+            runtime=invalid_runtime,
+        )
