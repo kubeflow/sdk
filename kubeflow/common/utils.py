@@ -35,8 +35,12 @@ def get_default_target_namespace(context: str | None = None) -> str:
                 for c in all_contexts:
                     if isinstance(c, dict) and c.get("name") == context:
                         return c["context"]["namespace"]
+            if context:
+                raise ValueError(f"Context '{context}' not found in kubeconfig")
             # Otherwise, try to get namespace from the current context.
             return current_context["context"]["namespace"]
+        except ValueError:
+            raise
         except Exception:
             return constants.DEFAULT_NAMESPACE
     with open("/var/run/secrets/kubernetes.io/serviceaccount/namespace") as f:
@@ -132,3 +136,4 @@ def get_component_namespace(component_env_var: str, default: str = "kubeflow-sys
         return os.environ[constants.KUBEFLOW_SYSTEM_NAMESPACE_ENV_VAR]
 
     return default
+                
