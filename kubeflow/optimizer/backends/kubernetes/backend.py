@@ -200,7 +200,25 @@ class KubernetesBackend(RuntimeBackend):
                 return result
 
             for optimization_job in optimization_job_list.items:
-                result.append(self.__get_optimization_job_from_cr(optimization_job))
+                name = optimization_job.metadata.name if optimization_job.metadata else None
+                trial_template = (
+                    optimization_job.spec.trial_template if optimization_job.spec else None
+                )
+                trial_spec = (trial_template.trial_spec if trial_template else None) or {}
+                if trial_spec.get("kind") != trainer_constants.TRAINJOB_KIND:
+                    logger.debug(
+                        f"Skipping {constants.EXPERIMENT_KIND} {self.namespace}/{name}: "
+                        f"its Trials do not run a {trainer_constants.TRAINJOB_KIND}"
+                    )
+                    continue
+                try:
+                    result.append(self.__get_optimization_job_from_cr(optimization_job))
+                except multiprocessing.TimeoutError:
+                    raise
+                except Exception as e:
+                    logger.debug(
+                        f"Skipping {constants.EXPERIMENT_KIND} {self.namespace}/{name}: {e}"
+                    )
 
         except multiprocessing.TimeoutError as e:
             raise TimeoutError(

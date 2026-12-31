@@ -262,6 +262,8 @@ def create_experiment_cr(
     namespace: str = DEFAULT_NAMESPACE,
     status_conditions: list[models.V1beta1ExperimentCondition] | None = None,
     best_trial: models.V1beta1OptimalTrial | None = None,
+    trial_kind: str = trainer_constants.TRAINJOB_KIND,
+    max_trial_count: int | None = 10,
 ) -> models.V1beta1Experiment:
     """Create a mock Experiment CR."""
     status = None
@@ -280,6 +282,9 @@ def create_experiment_cr(
             creationTimestamp=datetime.datetime(2025, 6, 1, 10, 30, 0),
         ),
         spec=models.V1beta1ExperimentSpec(
+            trialTemplate=models.V1beta1TrialTemplate(
+                trialSpec={"apiVersion": trainer_constants.API_VERSION, "kind": trial_kind},
+            ),
             parameters=[
                 models.V1beta1ParameterSpec(
                     name="lr",
@@ -298,7 +303,7 @@ def create_experiment_cr(
             algorithm=models.V1beta1AlgorithmSpec(
                 algorithmName="random",
             ),
-            maxTrialCount=10,
+            maxTrialCount=max_trial_count,
             parallelTrialCount=1,
         ),
         status=status,
@@ -692,6 +697,34 @@ def test_list_jobs(optimizer_backend, test_case):
         assert test_case.expected_status != SUCCESS
         assert type(e) is test_case.expected_error
     print("test execution complete")
+
+
+def test_list_jobs_skips_experiments_it_cannot_represent(optimizer_backend):
+    """list_jobs skips Experiments not created by the SDK instead of failing (#1257)."""
+    experiments = [
+        create_experiment_cr(name="opt-job-1"),
+        # Trials run a batch Job, not a TrainJob (e.g. a Katib example Experiment).
+        create_experiment_cr(name="katib-job-experiment", trial_kind="Job"),
+        # Katib allows Experiments without maxTrialCount.
+        create_experiment_cr(name="no-max-trial-count", max_trial_count=None),
+        create_experiment_cr(name="opt-job-2"),
+    ]
+
+    def patched_list(*args, **kwargs):
+        if args[3] == constants.EXPERIMENT_PLURAL:
+            mock_thread = Mock()
+            mock_thread.get.return_value = normalize_model(
+                models.V1beta1ExperimentList(items=experiments),
+                models.V1beta1ExperimentList,
+            )
+            return mock_thread
+        return list_namespaced_custom_object_response(*args, **kwargs)
+
+    optimizer_backend.custom_api.list_namespaced_custom_object.side_effect = patched_list
+
+    jobs = optimizer_backend.list_jobs()
+
+    assert [j.name for j in jobs] == ["opt-job-1", "opt-job-2"]
 
 
 @pytest.mark.parametrize(
