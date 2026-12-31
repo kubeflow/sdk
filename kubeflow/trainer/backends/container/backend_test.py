@@ -338,7 +338,8 @@ def test_backend_initialization(test_case):
                 mock_podman_instance.ping.side_effect = Exception("Podman not available")
                 mock_podman.return_value = mock_podman_instance
 
-                ContainerBackend(ContainerBackendConfig())
+                with pytest.raises(test_case.expected_error):
+                    ContainerBackend(ContainerBackendConfig())
 
     except Exception as e:
         assert type(e) is test_case.expected_error
