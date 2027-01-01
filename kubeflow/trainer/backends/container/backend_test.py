@@ -19,17 +19,20 @@ Tests the ContainerBackend class with mocked container adapters.
 """
 
 from collections.abc import Iterator
+import concurrent.futures
 from contextlib import nullcontext
 import os
 from pathlib import Path
 import shutil
 import tempfile
+import threading
+from typing import Any
 from unittest.mock import Mock, patch
 
 import pytest
 
 from kubeflow.test.common import FAILED, SUCCESS, TestCase
-from kubeflow.trainer.backends.container import runtime_loader
+from kubeflow.trainer.backends.container import backend, runtime_loader
 from kubeflow.trainer.backends.container.adapters.base import (
     BaseContainerClientAdapter,
 )
@@ -1229,3 +1232,155 @@ def test_create_adapter_error_message_format():
         # Guard the patch target: the failure must come from the mocked adapter, not from
         # a genuinely unavailable Docker daemon.
         assert mock_docker.called
+
+
+@pytest.fixture
+def both_initializers() -> types.Initializer:
+    return types.Initializer(
+        dataset=types.HuggingFaceDatasetInitializer(storage_uri="hf://username/dataset-repo"),
+        model=types.HuggingFaceModelInitializer(storage_uri="hf://username/model-repo"),
+    )
+
+
+@pytest.mark.parametrize(
+    "test_case",
+    [
+        TestCase(name="both succeed"),
+        TestCase(name="dataset fails", config={"failed": "dataset"}),
+        TestCase(name="model fails", config={"failed": "model"}),
+        TestCase(name="concurrent failures", config={"failed": "both"}),
+        TestCase(name="cleanup fails", config={"failed": "dataset", "cleanup_error": True}),
+    ],
+    ids=lambda case: case.name,
+)
+def test_initializer_cancellation(
+    container_backend: ContainerBackend,
+    both_initializers: types.Initializer,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    test_case: TestCase,
+) -> None:
+    monkeypatch.setattr(
+        "kubeflow.trainer.backends.container.utils.create_workdir", lambda job: str(tmp_path)
+    )
+    adapter = container_backend._adapter
+    waiting = threading.Barrier(2, timeout=2)
+    stopped = threading.Event()
+    wait_expired = threading.Event()
+    failed = test_case.config.get("failed")
+    original_error = RuntimeError("initializer failed")
+    stop = adapter.stop_container
+    cleanup = container_backend._cleanup_container_resources
+
+    def create(**kwargs: Any) -> str:
+        assert kwargs["name"].endswith("-initializer")
+        return kwargs["name"].split("-")[-2]
+
+    def wait(container_id: str, timeout: int) -> int:
+        waiting.wait()
+        if failed in (container_id, "both"):
+            raise original_error if failed != "both" else RuntimeError(container_id)
+        if failed:
+            if not stopped.wait(2):
+                wait_expired.set()
+            return 137
+        return 0
+
+    def stop_container(container_id: str, timeout: int) -> None:
+        stop(container_id, timeout)
+        if container_id != failed:
+            stopped.set()
+
+    def fail_cleanup(**kwargs: Any) -> None:
+        cleanup(**kwargs)
+        raise OSError("cleanup failed")
+
+    if test_case.config.get("cleanup_error"):
+        monkeypatch.setattr(container_backend, "_cleanup_container_resources", fail_cleanup)
+    monkeypatch.setattr(adapter, "create_and_start_container", create)
+    monkeypatch.setattr(adapter, "wait_for_container", wait)
+    monkeypatch.setattr(adapter, "stop_container", stop_container)
+    if failed:
+        with pytest.raises(RuntimeError) as error:
+            container_backend.train(
+                initializer=both_initializers, trainer=types.CustomTrainer(func=simple_train_func)
+            )
+        if failed != "both":
+            assert error.value is original_error
+        else:
+            assert str(error.value) in {"dataset", "model"}
+    else:
+        container_backend._run_initializers("job", both_initializers, "/work", "network")
+
+    assert sorted(adapter.containers_stopped) == ["dataset", "model"]
+    assert sorted(adapter.containers_removed) == ["dataset", "model"]
+    assert not wait_expired.is_set(), "sibling was still waiting during executor shutdown"
+
+
+@pytest.mark.parametrize(
+    "test_case",
+    [
+        TestCase(name="during creation"),
+        TestCase(name="after registration", config={"registered": True}),
+    ],
+    ids=lambda case: case.name,
+)
+def test_initializer_cancellation_before_wait(
+    container_backend: ContainerBackend,
+    both_initializers: types.Initializer,
+    monkeypatch: pytest.MonkeyPatch,
+    test_case: TestCase,
+) -> None:
+    adapter = container_backend._adapter
+    state = backend._InitializerState()
+    monkeypatch.setattr(backend, "_InitializerState", lambda: state)
+    ready = threading.Event()
+    cancellation_observed = threading.Event()
+    register = state.register
+
+    def pause_until_cancelled() -> None:
+        ready.set()
+        if state.cancelled.wait(2):
+            cancellation_observed.set()
+
+    def create(**kwargs: Any) -> str:
+        if kwargs["name"] == "job-dataset-initializer":
+            assert ready.wait(2)
+            raise RuntimeError("creation failed")
+        if not test_case.config.get("registered"):
+            pause_until_cancelled()
+        return "model"
+
+    def register_and_pause(container_id: str) -> bool:
+        registered = register(container_id)
+        if test_case.config.get("registered"):
+            pause_until_cancelled()
+        return registered
+
+    wait = Mock()
+    monkeypatch.setattr(state, "register", register_and_pause)
+    monkeypatch.setattr(adapter, "create_and_start_container", create)
+    monkeypatch.setattr(adapter, "wait_for_container", wait)
+    with pytest.raises(RuntimeError, match="creation failed"):
+        container_backend._run_initializers("job", both_initializers, "/work", "network")
+
+    assert cancellation_observed.is_set()
+    wait.assert_not_called()
+    assert adapter.containers_stopped == ["model"]
+    assert adapter.containers_removed == ["model"]
+
+
+def test_initializer_submission_failure(
+    container_backend: ContainerBackend,
+    both_initializers: types.Initializer,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    pending: concurrent.futures.Future[None] = concurrent.futures.Future()
+    submit = Mock(side_effect=[pending, RuntimeError("submission failed")])
+    monkeypatch.setattr(concurrent.futures.ThreadPoolExecutor, "submit", submit)
+
+    with pytest.raises(RuntimeError, match="submission failed"):
+        container_backend._run_initializers("job", both_initializers, "/work", "network")
+
+    assert pending.cancelled()
+    assert not container_backend._adapter.containers_created

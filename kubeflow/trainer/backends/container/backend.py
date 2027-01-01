@@ -39,12 +39,14 @@ Key behaviors:
 
 from collections.abc import Callable, Iterator
 import concurrent.futures
+from dataclasses import dataclass, field
 from datetime import datetime
 import logging
 import os
 import random
 import shutil
 import string
+import threading
 import uuid
 
 from kubeflow.trainer.backends.base import RuntimeBackend
@@ -63,6 +65,31 @@ from kubeflow.trainer.constants import constants
 from kubeflow.trainer.types import types
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass
+class _InitializerState:
+    """Coordinate cleanup ownership for one invocation of _run_initializers."""
+
+    cancelled: threading.Event = field(default_factory=threading.Event)
+    lock: threading.Lock = field(default_factory=threading.Lock)
+    active: set[str] = field(default_factory=set)
+
+    def register(self, container_id: str) -> bool:
+        """Return False if the worker must clean up a late container itself."""
+        with self.lock:
+            if self.cancelled.is_set():
+                return False
+            self.active.add(container_id)
+            return True
+
+    def cancel(self) -> list[str]:
+        """Take ownership of all registered containers before releasing the lock."""
+        with self.lock:
+            self.cancelled.set()
+            containers = list(self.active)
+            self.active.clear()
+            return containers
 
 
 class ContainerBackend(RuntimeBackend):
@@ -539,24 +566,47 @@ class ContainerBackend(RuntimeBackend):
         with concurrent.futures.ThreadPoolExecutor(
             max_workers=len(initializer_configs) or 1
         ) as executor:
-            for name, init in initializer_configs:
-                container_utils.maybe_pull_image(self._adapter, init.image, self.cfg.pull_policy)
-                logger.debug("Queueing %s initializer", name)
-                future = executor.submit(
-                    self._run_single_initializer,
-                    job_name=job_name,
-                    container_init=init,
-                    workdir=workdir,
-                    network_id=network_id,
-                )
-                futures[future] = name
+            state = _InitializerState()
+            try:
+                for name, init in initializer_configs:
+                    container_utils.maybe_pull_image(
+                        self._adapter, init.image, self.cfg.pull_policy
+                    )
+                    logger.debug("Queueing %s initializer", name)
+                    future = executor.submit(
+                        self._run_single_initializer,
+                        job_name=job_name,
+                        container_init=init,
+                        workdir=workdir,
+                        network_id=network_id,
+                        state=state,
+                    )
+                    futures[future] = name
 
-            # Wait for all initializers to complete and raise exceptions if any failed
-            for future in concurrent.futures.as_completed(futures):
-                future.result()
+                # Wait for all initializers to complete and raise exceptions if any failed
+                for future in concurrent.futures.as_completed(futures):
+                    future.result()
+
+            except Exception:
+                # Stop siblings before the executor joins workers blocked in wait.
+                containers = state.cancel()
+                for future in futures:
+                    future.cancel()
+                self._cleanup_initializers(containers, stop_timeout=0)
+                raise
 
         completed = [futures[f] for f in futures]
         logger.debug("Initializers completed in parallel: %s", completed)
+
+    def _cleanup_initializers(self, container_ids: list[str], stop_timeout: int) -> None:
+        """Keep cleanup errors from replacing the original initializer failure."""
+        if container_ids:
+            try:
+                self._cleanup_container_resources(
+                    container_ids=container_ids, stop_timeout=stop_timeout
+                )
+            except Exception:
+                logger.exception("Error cleaning up initializers")
 
     def _run_single_initializer(
         self,
@@ -564,7 +614,8 @@ class ContainerBackend(RuntimeBackend):
         container_init: container_utils.ContainerInitializer,
         workdir: str,
         network_id: str,
-    ):
+        state: _InitializerState,
+    ) -> None:
         """
         Run a single initializer container and wait for completion.
 
@@ -573,6 +624,7 @@ class ContainerBackend(RuntimeBackend):
             container_init: ContainerInitializer with name, image, command, and env.
             workdir: Working directory path on host.
             network_id: Network ID for containers.
+            state: Cancellation and cleanup state shared by this job's initializers.
 
         Raises:
             RuntimeError: If initializer fails.
@@ -599,6 +651,8 @@ class ContainerBackend(RuntimeBackend):
         # Create and start the initializer container
         # The initializer images use /app as their working directory
         # See: https://github.com/kubeflow/trainer/blob/master/cmd/initializers/dataset/Dockerfile
+        if state.cancelled.is_set():
+            return
         container_id = self._adapter.create_and_start_container(
             image=container_init.image,
             command=container_init.command,
@@ -610,19 +664,26 @@ class ContainerBackend(RuntimeBackend):
             working_dir="/app",
         )
 
-        logger.debug(f"Initializer container started: {container_id[:12]}")
+        if not state.register(container_id):
+            self._cleanup_initializers([container_id], stop_timeout=0)
+            return
 
-        # Wait for the initializer to complete
+        stop_timeout = 5
         try:
+            logger.debug(f"Initializer container started: {container_id[:12]}")
+            if state.cancelled.is_set():
+                return
+
             # Use the wait API for efficient waiting
             exit_code = self._adapter.wait_for_container(
                 container_id, timeout=self.cfg.initializer_timeout
             )
 
+            if state.cancelled.is_set():
+                return
             if exit_code == 0:
                 logger.debug(f"{container_init.name} completed successfully")
-                # Clean up the successful container
-                self._cleanup_container_resources(container_ids=[container_id], stop_timeout=0)
+                stop_timeout = 0
                 return
             else:
                 # Get logs for debugging
@@ -638,15 +699,17 @@ class ContainerBackend(RuntimeBackend):
                 f"{container_init.name} did not complete within "
                 f"{self.cfg.initializer_timeout} seconds"
             )
-            # Clean up the timed-out container
-            self._cleanup_container_resources(container_ids=[container_id], stop_timeout=5)
             raise
 
         except Exception as e:
             logger.error(f"Error running {container_init.name}: {e}")
-            # Clean up the failed container
-            self._cleanup_container_resources(container_ids=[container_id], stop_timeout=5)
             raise
+        finally:
+            with state.lock:
+                owns_cleanup = container_id in state.active
+                state.active.discard(container_id)
+            if owns_cleanup:
+                self._cleanup_initializers([container_id], stop_timeout=stop_timeout)
 
     def __get_trainjob_from_containers(
         self, job_name: str, containers: list[dict]
