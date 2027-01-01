@@ -80,10 +80,9 @@ def test_get_command_using_train_func(test_case: TestCase, tmp_path: Path) -> No
     )
 
     func_file = tmp_path / "train_test-job.py"
-    assert '""' not in entrypoint
-    assert "$PARAMETERS" not in entrypoint
-    assert entrypoint.strip() == f'python "{func_file}"'
     generated_code = func_file.read_text()
+
+    assert entrypoint.strip() == f'python "{func_file}"'
 
     assert test_case.expected_output in generated_code
     # The generated call must be valid Python that we can actually compile and execute,

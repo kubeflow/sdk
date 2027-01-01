@@ -236,7 +236,6 @@ def get_command_using_train_func(
 
     t = Template(local_exec_constants.LOCAL_EXEC_ENTRYPOINT)
     mapping = {
-        "PYENV_LOCATION": venv_dir,
         "ENTRYPOINT": " ".join(runtime.trainer.command),
         "FUNC_FILE": func_file,
     }
