@@ -252,6 +252,13 @@ def test_memory_kubernetes_to_spark(test_case: TestCase) -> None:
     assert _memory_kubernetes_to_spark(test_case.config["k8s_memory"]) == test_case.expected_output
 
 
+@pytest.mark.parametrize("k8s_memory", ["0Gi", "0Mi", "0M", "0.0Gi", "0k"])
+def test_memory_kubernetes_to_spark_rejects_zero(k8s_memory: str) -> None:
+    """Tests that zero suffixed memory quantities raise ValueError."""
+    with pytest.raises(ValueError, match="must be greater than zero"):
+        _memory_kubernetes_to_spark(k8s_memory)
+
+
 @pytest.mark.parametrize(
     "test_case",
     [

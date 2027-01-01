@@ -254,6 +254,9 @@ def _memory_kubernetes_to_spark(memory: str) -> str:
     scaled_coefficient = int(whole + fraction)
     scale = 10 ** len(fraction)
 
+    if scaled_coefficient <= 0:
+        raise ValueError(f"Invalid memory value '{memory}'. Memory must be greater than zero.")
+
     # Kubernetes decimal SI units (case-sensitive) -> absolute MiB.
     if suffix in {"k", "M", "G", "T", "P", "E"}:
         multiplier = 1000 ** (exponent // 10)
