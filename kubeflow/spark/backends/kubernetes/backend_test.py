@@ -17,6 +17,7 @@
 from datetime import datetime
 import logging
 import multiprocessing
+import sys
 from unittest.mock import MagicMock, Mock, patch
 
 from kubeflow_spark_api import models
@@ -29,6 +30,7 @@ from kubeflow.common.types import KubernetesBackendConfig
 from kubeflow.spark.backends.kubernetes import constants
 from kubeflow.spark.backends.kubernetes.backend import KubernetesBackend
 from kubeflow.spark.backends.kubernetes.utils import (
+    get_command_using_spark_func,
     validate_spark_connect_url,
 )
 from kubeflow.spark.options import Labels, Name
@@ -1309,6 +1311,71 @@ def test_validate_func_job(kubernetes_backend, test_case):
         assert type(e) is test_case.expected_error
 
     print("Test execution complete.")
+
+
+def test_validate_func_job_rejects_circular_args(kubernetes_backend: KubernetesBackend) -> None:
+    values = []
+    values.append({"parent": values})
+    job = FuncJob(func=sample_func_with_args, func_args={"name": "spark", "count": values})
+
+    with pytest.raises(ValueError, match="func_args"):
+        kubernetes_backend._validate_func_job(job)
+
+
+def test_validate_func_job_rejects_deep_cycle(kubernetes_backend: KubernetesBackend) -> None:
+    root: list = []
+    nested = root
+    for _ in range(sys.getrecursionlimit()):
+        nested = [nested]
+    root.append(nested)
+    job = FuncJob(func=sample_func_with_args, func_args={"name": "spark", "count": root})
+
+    with pytest.raises(ValueError, match="func_args"):
+        kubernetes_backend._validate_func_job(job)
+
+
+@pytest.mark.parametrize(
+    "test_case",
+    [
+        TestCase(name="lists", config={"kind": "list"}),
+        TestCase(name="alternating tuples and dicts", config={"kind": "mixed"}),
+        TestCase(name="later list item", config={"kind": "later"}),
+        TestCase(name="later dictionary value", config={"kind": "dict"}),
+        TestCase(name="later tuple item", config={"kind": "tuple"}),
+    ],
+)
+def test_validate_func_job_limits_nesting_for_rendered_call(
+    kubernetes_backend: KubernetesBackend,
+    test_case: TestCase,
+) -> None:
+    nested: object = 1
+    kind = test_case.config["kind"]
+    for depth in range(150):
+        if kind == "mixed":
+            nested = (nested,) if depth % 2 else {"value": nested}
+        elif kind == "later":
+            nested = [0, nested]
+        elif kind == "dict":
+            nested = {"a": 0, "v": nested}
+        elif kind == "tuple":
+            nested = (0, nested)
+        else:
+            nested = [nested]
+    args = {"name": "spark", "count": nested}
+    kubernetes_backend._validate_func_job(FuncJob(func=sample_func_with_args, func_args=args))
+
+    command = get_command_using_spark_func(sample_func_with_args, args)
+    script = command[-1].split(constants.FUNC_JOB_SCRIPT_DELIMITER)[1].split("\n", 1)[1]
+    compile(script, "<spark-func-job>", "exec")
+
+    args["count"] = [nested]
+    with pytest.raises(ValueError, match="func_args"):
+        kubernetes_backend._validate_func_job(FuncJob(func=sample_func_with_args, func_args=args))
+
+
+def test_supported_func_arg_allows_shared_values(kubernetes_backend: KubernetesBackend) -> None:
+    shared = [1, 2]
+    assert kubernetes_backend._is_supported_func_arg({"left": shared, "right": shared})
 
 
 @pytest.mark.parametrize(
