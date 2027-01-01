@@ -899,8 +899,8 @@ class KubernetesBackend(RuntimeBackend):
 
     def _is_supported_func_arg(self, value: Any) -> bool:
         """Return whether a FuncJob argument value is supported."""
-        # CPython allows 200 nested delimiters. The generated call f(**{...})
-        # already uses two for the call and the outer argument dictionary.
+        # CPython limits nesting to 200 (MAXLEVEL in Parser/lexer/state.h).
+        # The call and outer dictionary in f(**{...}) use two of those levels.
         max_depth = 200 - 2
         # Keep only the current path active so siblings can share containers.
         active: set[int] = set()

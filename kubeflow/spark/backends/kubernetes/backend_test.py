@@ -30,6 +30,7 @@ from kubeflow.common.types import KubernetesBackendConfig
 from kubeflow.spark.backends.kubernetes import constants
 from kubeflow.spark.backends.kubernetes.backend import KubernetesBackend
 from kubeflow.spark.backends.kubernetes.utils import (
+    get_command_using_spark_func,
     validate_spark_connect_url,
 )
 from kubeflow.spark.options import Labels, Name
@@ -1333,14 +1334,20 @@ def test_validate_func_job_rejects_deep_cycle(kubernetes_backend: KubernetesBack
         kubernetes_backend._validate_func_job(job)
 
 
+@pytest.mark.parametrize("mixed", [False, True], ids=["lists", "tuples-and-dicts"])
 def test_validate_func_job_limits_nesting_for_rendered_call(
     kubernetes_backend: KubernetesBackend,
+    mixed: bool,
 ) -> None:
     nested: object = 1
-    for _ in range(198):
-        nested = [nested]
+    for _ in range(99):
+        nested = ({"value": nested},) if mixed else [[nested]]
     args = {"name": "spark", "count": nested}
     kubernetes_backend._validate_func_job(FuncJob(func=sample_func_with_args, func_args=args))
+
+    command = get_command_using_spark_func(sample_func_with_args, args)
+    script = command[-1].split(constants.FUNC_JOB_SCRIPT_DELIMITER)[1].split("\n", 1)[1]
+    compile(script, "<spark-func-job>", "exec")
 
     args["count"] = [nested]
     with pytest.raises(ValueError, match="func_args"):
