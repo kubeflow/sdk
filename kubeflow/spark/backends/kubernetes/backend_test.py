@@ -1334,14 +1334,33 @@ def test_validate_func_job_rejects_deep_cycle(kubernetes_backend: KubernetesBack
         kubernetes_backend._validate_func_job(job)
 
 
-@pytest.mark.parametrize("mixed", [False, True], ids=["lists", "tuples-and-dicts"])
+@pytest.mark.parametrize(
+    "test_case",
+    [
+        TestCase(name="lists", config={"kind": "list"}),
+        TestCase(name="alternating tuples and dicts", config={"kind": "mixed"}),
+        TestCase(name="later list item", config={"kind": "later"}),
+        TestCase(name="later dictionary value", config={"kind": "dict"}),
+        TestCase(name="later tuple item", config={"kind": "tuple"}),
+    ],
+)
 def test_validate_func_job_limits_nesting_for_rendered_call(
     kubernetes_backend: KubernetesBackend,
-    mixed: bool,
+    test_case: TestCase,
 ) -> None:
     nested: object = 1
-    for _ in range(99):
-        nested = ({"value": nested},) if mixed else [[nested]]
+    kind = test_case.config["kind"]
+    for depth in range(150):
+        if kind == "mixed":
+            nested = (nested,) if depth % 2 else {"value": nested}
+        elif kind == "later":
+            nested = [0, nested]
+        elif kind == "dict":
+            nested = {"a": 0, "v": nested}
+        elif kind == "tuple":
+            nested = (0, nested)
+        else:
+            nested = [nested]
     args = {"name": "spark", "count": nested}
     kubernetes_backend._validate_func_job(FuncJob(func=sample_func_with_args, func_args=args))
 

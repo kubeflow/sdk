@@ -899,9 +899,9 @@ class KubernetesBackend(RuntimeBackend):
 
     def _is_supported_func_arg(self, value: Any) -> bool:
         """Return whether a FuncJob argument value is supported."""
-        # CPython limits nesting to 200 (MAXLEVEL in Parser/lexer/state.h).
-        # The call and outer dictionary in f(**{...}) use two of those levels.
-        max_depth = 200 - 2
+        # A nested value after a sibling can exhaust the parser stack before
+        # CPython's 200-bracket limit when the driver compiles the rendered call.
+        max_depth = 150
         # Keep only the current path active so siblings can share containers.
         active: set[int] = set()
         stack: list[tuple[int | None, Iterator[Any]]] = [(None, iter((value,)))]
