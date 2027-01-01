@@ -842,7 +842,8 @@ def test_get_job(container_backend, test_case):
             assert len(job.steps) == test_case.config["num_nodes"]
 
         elif test_case.name == "get nonexistent job":
-            container_backend.get_job(test_case.config["job_name"])
+            with pytest.raises(test_case.expected_error):
+                container_backend.get_job(test_case.config["job_name"])
 
     except Exception as e:
         assert type(e) is test_case.expected_error
@@ -1004,12 +1005,13 @@ def test_wait_for_job_status(container_backend, test_case):
             assert completed_job.status == constants.TRAINJOB_COMPLETE
 
         elif test_case.name == "wait timeout":
-            container_backend.wait_for_job_status(
-                job_name,
-                status={test_case.config["wait_status"]},
-                timeout=test_case.config["timeout"],
-                polling_interval=1,
-            )
+            with pytest.raises(test_case.expected_error):
+                container_backend.wait_for_job_status(
+                    job_name,
+                    status={test_case.config["wait_status"]},
+                    timeout=test_case.config["timeout"],
+                    polling_interval=1,
+                )
 
         elif test_case.name == "job fails":
             container_id = container_backend._adapter.containers_created[0]["id"]
@@ -1017,9 +1019,17 @@ def test_wait_for_job_status(container_backend, test_case):
                 container_id, "exited", test_case.config["container_exit_code"]
             )
 
-            container_backend.wait_for_job_status(
-                job_name, status={test_case.config["wait_status"]}, timeout=5, polling_interval=1
-            )
+            with pytest.raises(test_case.expected_error) as exc_info:
+                container_backend.wait_for_job_status(
+                    job_name,
+                    status={test_case.config["wait_status"]},
+                    timeout=5,
+                    polling_interval=1,
+                )
+            msg = str(exc_info.value)
+            assert f"TrainJob {job_name} is Failed" in msg
+            assert "exit_code=1" in msg
+            assert "Last logs:" in msg
 
         elif test_case.name == "unknown node blocks complete":
             node_0, node_1 = container_backend._adapter.containers_created[:2]
@@ -1037,11 +1047,6 @@ def test_wait_for_job_status(container_backend, test_case):
 
     except Exception as e:
         assert type(e) is test_case.expected_error
-        if test_case.name == "job fails":
-            msg = str(e)
-            assert f"TrainJob {job_name} is Failed" in msg
-            assert "exit_code=1" in msg
-            assert "Last logs:" in msg
     print("test execution complete")
 
 
