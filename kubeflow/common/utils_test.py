@@ -105,6 +105,69 @@ def test_validate_wait_for_job_status(test_case):
     "test_case",
     [
         TestCase(
+            name="valid name",
+            expected_status=SUCCESS,
+            config={"name": "spark-job-1"},
+        ),
+        TestCase(
+            name="valid name with dots",
+            expected_status=SUCCESS,
+            config={"name": "etl.v1"},
+        ),
+        TestCase(
+            name="empty name",
+            expected_status=SUCCESS,
+            config={"name": ""},
+            expected_error=ValueError,
+            expected_output="Resource name must identify a single resource",
+        ),
+        TestCase(
+            name="current directory segment",
+            expected_status=SUCCESS,
+            config={"name": "."},
+            expected_error=ValueError,
+            expected_output="Resource name must identify a single resource",
+        ),
+        TestCase(
+            name="parent directory segment",
+            expected_status=SUCCESS,
+            config={"name": ".."},
+            expected_error=ValueError,
+            expected_output="Resource name must identify a single resource",
+        ),
+        TestCase(
+            name="slash",
+            expected_status=SUCCESS,
+            config={"name": "/"},
+            expected_error=ValueError,
+            expected_output="Resource name must identify a single resource",
+        ),
+        TestCase(
+            name="name containing a slash",
+            expected_status=SUCCESS,
+            config={"name": "spark-job-1/status"},
+            expected_error=ValueError,
+            expected_output="Resource name must identify a single resource",
+        ),
+    ],
+)
+def test_validate_resource_name(test_case):
+    """Test validate_resource_name with valid and invalid names."""
+    print("Executing test:", test_case.name)
+
+    name = test_case.config["name"]
+
+    if test_case.expected_error:
+        with pytest.raises(test_case.expected_error, match=test_case.expected_output):
+            utils.validate_resource_name(name)
+    else:
+        utils.validate_resource_name(name)
+
+
+@pytest.mark.parametrize(
+    "test_case",
+    [
+        TestCase(
             name="valid function",
             expected_status=SUCCESS,
             config={"func": sample_function},

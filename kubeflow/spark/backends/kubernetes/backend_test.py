@@ -679,6 +679,36 @@ def test_list_sessions(kubernetes_backend, test_case):
             config={"namespace": RUNTIME, "name": SPARK_CONNECT_READY},
             expected_error=RuntimeError,
         ),
+        TestCase(
+            name="value error for empty name",
+            expected_status=FAILED,
+            config={"name": ""},
+            expected_error=ValueError,
+        ),
+        TestCase(
+            name="value error for current directory name",
+            expected_status=FAILED,
+            config={"name": "."},
+            expected_error=ValueError,
+        ),
+        TestCase(
+            name="value error for parent directory name",
+            expected_status=FAILED,
+            config={"name": ".."},
+            expected_error=ValueError,
+        ),
+        TestCase(
+            name="value error for slash name",
+            expected_status=FAILED,
+            config={"name": "/"},
+            expected_error=ValueError,
+        ),
+        TestCase(
+            name="value error for name containing a slash",
+            expected_status=FAILED,
+            config={"name": "spark-job-1/status"},
+            expected_error=ValueError,
+        ),
     ],
 )
 def test_delete_session(kubernetes_backend, test_case):
@@ -692,6 +722,8 @@ def test_delete_session(kubernetes_backend, test_case):
 
     except Exception as e:
         assert type(e) is test_case.expected_error
+        if test_case.expected_error is ValueError:
+            kubernetes_backend.custom_api.delete_namespaced_custom_object.assert_not_called()
     print("test execution complete")
 
 
@@ -1835,6 +1867,36 @@ def test_list_jobs(kubernetes_backend, test_case):
             },
             expected_error=RuntimeError,
         ),
+        TestCase(
+            name="value error for empty name",
+            expected_status=FAILED,
+            config={"job_name": ""},
+            expected_error=ValueError,
+        ),
+        TestCase(
+            name="value error for current directory name",
+            expected_status=FAILED,
+            config={"job_name": "."},
+            expected_error=ValueError,
+        ),
+        TestCase(
+            name="value error for parent directory name",
+            expected_status=FAILED,
+            config={"job_name": ".."},
+            expected_error=ValueError,
+        ),
+        TestCase(
+            name="value error for slash name",
+            expected_status=FAILED,
+            config={"job_name": "/"},
+            expected_error=ValueError,
+        ),
+        TestCase(
+            name="value error for name containing a slash",
+            expected_status=FAILED,
+            config={"job_name": "spark-job-1/status"},
+            expected_error=ValueError,
+        ),
     ],
 )
 def test_delete_job(kubernetes_backend, test_case):
@@ -1855,6 +1917,8 @@ def test_delete_job(kubernetes_backend, test_case):
 
     except Exception as e:
         assert type(e) is test_case.expected_error
+        if test_case.expected_error is ValueError:
+            kubernetes_backend.custom_api.delete_namespaced_custom_object.assert_not_called()
 
     print("test execution complete")
 

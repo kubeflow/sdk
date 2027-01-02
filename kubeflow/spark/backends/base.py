@@ -113,6 +113,7 @@ class RuntimeBackend(abc.ABC):
             name: Session name.
 
         Raises:
+            ValueError: If the name is empty, "." or "..", or contains "/".
             TimeoutError: If the deletion request times out.
             RuntimeError: If the session is not found or deletion fails.
         """
@@ -205,6 +206,11 @@ class RuntimeBackend(abc.ABC):
 
         Args:
             name: Name of the Spark job to delete.
+
+        Raises:
+            ValueError: If the name is empty, "." or "..", or contains "/".
+            TimeoutError: If the deletion request times out.
+            RuntimeError: If the job is not found or deletion fails.
         """
         raise NotImplementedError()
 

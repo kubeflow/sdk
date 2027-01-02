@@ -153,6 +153,11 @@ class SparkClient:
         Args:
             name:
                 Name of the SparkConnect session to delete.
+
+        Raises:
+            ValueError: If the name is empty, "." or "..", or contains "/".
+            TimeoutError: If the deletion request times out.
+            RuntimeError: If the session is not found or deletion fails.
         """
         self.backend.delete_session(name)
 
@@ -262,6 +267,11 @@ class SparkClient:
         Args:
             name:
                 Name of the Spark job to delete.
+
+        Raises:
+            ValueError: If the name is empty, "." or "..", or contains "/".
+            TimeoutError: If the deletion request times out.
+            RuntimeError: If the job is not found or deletion fails.
         """
         self.backend.delete_job(name)
 

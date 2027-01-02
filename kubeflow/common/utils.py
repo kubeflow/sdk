@@ -67,6 +67,24 @@ def validate_wait_for_job_status(polling_interval: int, timeout: int) -> None:
         )
 
 
+def validate_resource_name(name: str) -> None:
+    """Validate that a name identifies a single Kubernetes resource.
+
+    With an empty name, "." or "/", the request points at the resource collection instead of
+    one resource, so a delete call removes every resource in the namespace. The API server
+    cannot tell this apart from an intended collection delete. With "..", the URL points at
+    the parent path. The name format itself is left to the API server.
+
+    Args:
+        name: The resource name to validate.
+
+    Raises:
+        ValueError: If the name is empty, "." or "..", or contains "/".
+    """
+    if not name or name in {".", ".."} or "/" in name:
+        raise ValueError(f"Resource name must identify a single resource, got name={name!r}")
+
+
 def validate_python_function(func: Callable) -> None:
     """Validate a Python function.
 
