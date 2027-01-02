@@ -370,7 +370,7 @@ def test_run_oneoff_container(
             expected_output=("exited", 3),
         ),
         TestCase(
-            name="exited container with exit code 0 reports success",
+            name="exited container reports exit code 0",
             config={"status": "exited", "attrs": {"State": {"ExitCode": 0}}},
             expected_output=("exited", 0),
         ),
