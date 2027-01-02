@@ -25,8 +25,11 @@ Key differences from Docker:
 """
 
 from collections.abc import Iterator
+import logging
 
 from kubeflow.trainer.backends.container.adapters.base import BaseContainerClientAdapter
+
+logger = logging.getLogger(__name__)
 
 
 class PodmanClientAdapter(BaseContainerClientAdapter):
@@ -153,19 +156,19 @@ class PodmanClientAdapter(BaseContainerClientAdapter):
     def run_oneoff_container(self, image: str, command: list[str]) -> str:
         """Run a short-lived Podman container and return output."""
         try:
-            container = self.client.containers.create(
-                image=image,
-                command=command,
-                detach=False,
-                remove=True,
-            )
-            container.start()
-            container.wait()
-            logs = container.logs()
-
-            if isinstance(logs, (bytes, bytearray)):
-                return logs.decode("utf-8", errors="ignore")
-            return str(logs)
+            # podman-py ignores remove=True in create(), so remove the container explicitly.
+            container = self.client.containers.create(image=image, command=command)
+            try:
+                container.start()
+                container.wait()
+                # podman-py returns an iterator of frames, not bytes.
+                return b"".join(container.logs()).decode("utf-8", errors="ignore")
+            finally:
+                # A failed cleanup must not hide the output or the run error.
+                try:
+                    container.remove(force=True)
+                except Exception as e:
+                    logger.warning("Failed to remove one-off container: %s", e)
         except Exception as e:
             raise RuntimeError(f"One-off container failed to run: {e}") from e
 
