@@ -572,7 +572,7 @@ def mock_list_namespaced_event(*args, **kwargs):
                 ),
                 message="0/3 nodes are available: insufficient nvidia.com/gpu",
                 reason="FailedScheduling",
-                eventTime=datetime.datetime(2025, 6, 1, 10, 32, 0),
+                eventTime=datetime.datetime(2025, 6, 1, 10, 30, 30),
             ),
         ]
     )
@@ -1946,16 +1946,16 @@ def test_delete_job(kubernetes_backend, test_case):
                 types.Event(
                     involved_object_kind="Pod",
                     involved_object_name="node-0-pod",
-                    message="Pod scheduled successfully",
-                    reason="Scheduled",
-                    event_time=datetime.datetime(2025, 6, 1, 10, 31, 0),
+                    message="0/3 nodes are available: insufficient nvidia.com/gpu",
+                    reason="FailedScheduling",
+                    event_time=datetime.datetime(2025, 6, 1, 10, 30, 30),
                 ),
                 types.Event(
                     involved_object_kind="Pod",
                     involved_object_name="node-0-pod",
-                    message="0/3 nodes are available: insufficient nvidia.com/gpu",
-                    reason="FailedScheduling",
-                    event_time=datetime.datetime(2025, 6, 1, 10, 32, 0),
+                    message="Pod scheduled successfully",
+                    reason="Scheduled",
+                    event_time=datetime.datetime(2025, 6, 1, 10, 31, 0),
                 ),
             ],
         ),
