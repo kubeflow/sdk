@@ -598,9 +598,10 @@ def test_wait_for_container(
     if test_case.expected_status == SUCCESS:
         container.wait.return_value = test_case.config["result"]
         assert adapter.wait_for_container("abc", timeout=5) == test_case.expected_output
+        client.containers.get.assert_called_once_with("abc")
         container.wait.assert_called_once_with(timeout=5)
     else:
         container.wait.side_effect = test_case.config["error"]
-        with pytest.raises(test_case.expected_error):
+        with pytest.raises(test_case.expected_error, match=test_case.config["error_message"]):
             adapter.wait_for_container("abc", timeout=5)
     print("test execution complete")
