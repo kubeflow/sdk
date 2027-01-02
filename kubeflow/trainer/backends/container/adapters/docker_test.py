@@ -159,9 +159,10 @@ def test_create_network(
 def test_delete_network(
     test_case: TestCase, adapter: DockerClientAdapter, client: MagicMock
 ) -> None:
-    """Test DockerClientAdapter.delete_network removes the network and ignores lookup errors."""
+    """Test DockerClientAdapter.delete_network removes the network and ignores errors."""
     print("Executing test:", test_case.name)
     network = client.networks.get.return_value
+    network.remove.side_effect = test_case.config.get("remove_error")
     if not test_case.config["network_exists"]:
         client.networks.get.side_effect = Exception("not found")
 
