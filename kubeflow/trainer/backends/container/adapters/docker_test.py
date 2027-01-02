@@ -281,6 +281,7 @@ def test_container_logs(
     output = list(adapter.container_logs("abc", follow=follow))
 
     assert output == test_case.expected_output
+    client.containers.get.assert_called_once_with("abc")
     container.logs.assert_called_once_with(stream=follow, follow=follow)
     print("test execution complete")
 
