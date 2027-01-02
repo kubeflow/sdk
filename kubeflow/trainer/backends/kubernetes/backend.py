@@ -674,7 +674,6 @@ class KubernetesBackend(RuntimeBackend):
         runtime_name = trainjob_cr.spec.runtime_ref.name
         try:
             runtime = self.get_runtime(runtime_name)
-            self._missing_runtimes.discard(runtime_name)
         except RuntimeError as e:
             # The runtime can be deleted while its TrainJobs still exist.
             if not (isinstance(e.__cause__, client.ApiException) and e.__cause__.status == 404):
@@ -704,6 +703,14 @@ class KubernetesBackend(RuntimeBackend):
             status=constants.TRAINJOB_CREATED,  # The default TrainJob status.
         )
 
+        # The status reports every Job of the TrainJob, including Jobs without Pods.
+        jobs_status = trainjob_cr.status.jobs_status if trainjob_cr.status else None
+        jobs_ready = {
+            job.name: bool(job.ready or job.succeeded)
+            for job in jobs_status or []
+            if job.name in {constants.LAUNCHER, constants.NODE}
+        }
+
         # Add the TrainJob components, e.g. trainer nodes and initializer.
         try:
             response = self.core_api.list_namespaced_pod(
@@ -729,13 +736,7 @@ class KubernetesBackend(RuntimeBackend):
             is_mpi = (
                 runtime.trainer.command[0] == "mpirun"
                 if runtime
-                else any(
-                    pod.metadata
-                    and pod.metadata.labels
-                    and pod.metadata.labels.get(constants.JOBSET_RJOB_NAME_LABEL)
-                    == constants.LAUNCHER
-                    for pod in sorted_pods
-                )
+                else constants.LAUNCHER in jobs_ready
             )
             seen_step_keys: set[str] = set()
             for pod in sorted_pods:
@@ -812,7 +813,13 @@ class KubernetesBackend(RuntimeBackend):
                 )
             )
 
-            if trainjob.num_nodes and trainjob.num_nodes == num_running_nodes:
+            # Without num_nodes, a Job is ready once all of its Pods are ready or succeeded.
+            is_running = (
+                trainjob.num_nodes == num_running_nodes
+                if trainjob.num_nodes
+                else bool(jobs_ready) and all(jobs_ready.values())
+            )
+            if is_running:
                 trainjob.status = constants.TRAINJOB_RUNNING
 
         return trainjob

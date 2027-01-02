@@ -76,6 +76,7 @@ BASIC_TRAIN_JOB_NAME = "basic-job"
 JOB_WITH_POD_RESTARTS = "job-with-pod-restarts"
 JOB_WITH_DELETED_RUNTIME = "job-with-deleted-runtime"
 RUNNING_JOB_WITH_DELETED_RUNTIME = "running-job-with-deleted-runtime"
+CREATED_JOB_WITH_DELETED_RUNTIME = "created-job-with-deleted-runtime"
 JOB_WITH_FORBIDDEN_RUNTIME = "job-with-forbidden-runtime"
 DELETED_RUNTIME = "deleted-runtime"
 TRAIN_JOBS = "trainjobs"
@@ -434,9 +435,39 @@ def get_namespaced_custom_object_response(*args, **kwargs):
         raise client.ApiException(status=403)
     if args[3] == TRAIN_JOBS:  # TODO: review this.
         train_job = create_train_job(train_job_name=args[4])
-        if args[4] != RUNNING_JOB_WITH_DELETED_RUNTIME:
+        if args[4] == RUNNING_JOB_WITH_DELETED_RUNTIME:
+            train_job.status = models.TrainerV1alpha1TrainJobStatus(
+                jobsStatus=[
+                    models.TrainerV1alpha1JobStatus(
+                        name=constants.NODE,
+                        active=1,
+                        ready=1,
+                        succeeded=0,
+                        failed=0,
+                        suspended=0,
+                    )
+                ]
+            )
+        elif args[4] == CREATED_JOB_WITH_DELETED_RUNTIME:
+            train_job.status = models.TrainerV1alpha1TrainJobStatus(
+                jobsStatus=[
+                    models.TrainerV1alpha1JobStatus(
+                        name=constants.NODE,
+                        active=1,
+                        ready=0,
+                        succeeded=0,
+                        failed=0,
+                        suspended=0,
+                    )
+                ]
+            )
+        else:
             train_job = add_status(train_job)
-        if args[4] in {JOB_WITH_DELETED_RUNTIME, RUNNING_JOB_WITH_DELETED_RUNTIME}:
+        if args[4] in {
+            JOB_WITH_DELETED_RUNTIME,
+            RUNNING_JOB_WITH_DELETED_RUNTIME,
+            CREATED_JOB_WITH_DELETED_RUNTIME,
+        }:
             train_job.spec.runtime_ref.name = DELETED_RUNTIME
         elif args[4] == JOB_WITH_FORBIDDEN_RUNTIME:
             train_job.spec.runtime_ref.name = FORBIDDEN
@@ -1601,11 +1632,20 @@ def test_train(kubernetes_backend, test_case):
             ),
         ),
         TestCase(
-            name="keeps Created status when num_nodes is unknown and the runtime is deleted",
+            name="reports Running from jobsStatus when the runtime is deleted",
             expected_status=SUCCESS,
             config={"name": RUNNING_JOB_WITH_DELETED_RUNTIME},
             expected_output=get_train_job_with_deleted_runtime_data_type(
                 train_job_name=RUNNING_JOB_WITH_DELETED_RUNTIME,
+                status=constants.TRAINJOB_RUNNING,
+            ),
+        ),
+        TestCase(
+            name="keeps Created status when jobsStatus is not ready and the runtime is deleted",
+            expected_status=SUCCESS,
+            config={"name": CREATED_JOB_WITH_DELETED_RUNTIME},
+            expected_output=get_train_job_with_deleted_runtime_data_type(
+                train_job_name=CREATED_JOB_WITH_DELETED_RUNTIME,
                 status=constants.TRAINJOB_CREATED,
             ),
         ),
