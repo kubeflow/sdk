@@ -76,10 +76,17 @@ BASIC_TRAIN_JOB_NAME = "basic-job"
 JOB_WITH_POD_RESTARTS = "job-with-pod-restarts"
 JOB_WITHOUT_CONDITIONS = "job-without-conditions"
 RESUMED_JOB = "resumed-job"
+RESUMED_COMPLETE_JOB = "resumed-complete-job"
 SUSPENDED_JOB = "suspended-job"
 TRAIN_JOBS = "trainjobs"
 TRAIN_JOB_WITH_BUILT_IN_TRAINER = "train-job-with-built-in-trainer"
 TRAIN_JOB_WITH_CUSTOM_TRAINER = "train-job-with-custom-trainer"
+SINGLE_NODE_JOB_CONDITIONS = {
+    JOB_WITHOUT_CONDITIONS: {},
+    RESUMED_JOB: {"Suspended": "False"},
+    RESUMED_COMPLETE_JOB: {"Suspended": "False", "Complete": "True"},
+    SUSPENDED_JOB: {"Suspended": "True"},
+}
 
 
 # --------------------------
@@ -431,8 +438,8 @@ def get_namespaced_custom_object_response(*args, **kwargs):
         raise client.ApiException(status=403)
     if args[3] == TRAIN_JOBS:  # TODO: review this.
         train_job = create_train_job(train_job_name=args[4])
-        if args[4] in {JOB_WITHOUT_CONDITIONS, RESUMED_JOB, SUSPENDED_JOB}:
-            mock_thread.get.return_value = add_unfinished_status(train_job)
+        if args[4] in SINGLE_NODE_JOB_CONDITIONS:
+            mock_thread.get.return_value = add_single_node_status(train_job)
         else:
             mock_thread.get.return_value = add_status(train_job)
     elif args[3] == constants.TRAINING_RUNTIME_PLURAL:
@@ -467,24 +474,25 @@ def add_status(
     return train_job
 
 
-def add_unfinished_status(
+def add_single_node_status(
     train_job: models.TrainerV1alpha1TrainJob,
 ) -> models.TrainerV1alpha1TrainJob:
-    """Make the train job single-node and unfinished, suspended or resumed based on its name."""
+    """Make the train job single-node and add the conditions for its name."""
+    conditions = SINGLE_NODE_JOB_CONDITIONS[train_job.metadata.name]
     train_job.spec.trainer = models.TrainerV1alpha1Trainer(numNodes=1)
-    train_job.status = models.TrainerV1alpha1TrainJobStatus()
-    if train_job.metadata.name != JOB_WITHOUT_CONDITIONS:
-        suspended = train_job.metadata.name == SUSPENDED_JOB
-        train_job.spec.suspend = suspended
-        train_job.status.conditions = [
+    train_job.spec.suspend = conditions.get("Suspended") == "True"
+    train_job.status = models.TrainerV1alpha1TrainJobStatus(
+        conditions=[
             models.IoK8sApimachineryPkgApisMetaV1Condition(
-                type="Suspended",
-                status=str(suspended),
+                type=condition_type,
+                status=condition_status,
                 lastTransitionTime=datetime.datetime.now(),
-                reason="Suspended" if suspended else "Resumed",
-                message="TrainJob is suspended" if suspended else "TrainJob is resumed",
+                reason=condition_type,
+                message="",
             )
+            for condition_type, condition_status in conditions.items()
         ]
+    )
     return train_job
 
 
@@ -846,12 +854,12 @@ def get_train_job_data_type(
     )
 
 
-def get_unfinished_train_job_data_type(
+def get_single_node_train_job_data_type(
     runtime_name: str,
     train_job_name: str,
     status: str,
 ) -> types.TrainJob:
-    """Create the expected single-node TrainJob that has not finished."""
+    """Create the expected single-node TrainJob with the given status."""
     train_job = get_train_job_data_type(runtime_name, train_job_name)
     train_job.num_nodes = 1
     train_job.status = status
@@ -1608,7 +1616,7 @@ def test_train(kubernetes_backend, test_case):
             name="reports Running when all nodes run and there are no conditions",
             expected_status=SUCCESS,
             config={"name": JOB_WITHOUT_CONDITIONS},
-            expected_output=get_unfinished_train_job_data_type(
+            expected_output=get_single_node_train_job_data_type(
                 runtime_name=TORCH_RUNTIME,
                 train_job_name=JOB_WITHOUT_CONDITIONS,
                 status=constants.TRAINJOB_RUNNING,
@@ -1618,17 +1626,27 @@ def test_train(kubernetes_backend, test_case):
             name="reports Running when all nodes run after a resume",
             expected_status=SUCCESS,
             config={"name": RESUMED_JOB},
-            expected_output=get_unfinished_train_job_data_type(
+            expected_output=get_single_node_train_job_data_type(
                 runtime_name=TORCH_RUNTIME,
                 train_job_name=RESUMED_JOB,
                 status=constants.TRAINJOB_RUNNING,
             ),
         ),
         TestCase(
+            name="keeps Complete after a resume",
+            expected_status=SUCCESS,
+            config={"name": RESUMED_COMPLETE_JOB},
+            expected_output=get_single_node_train_job_data_type(
+                runtime_name=TORCH_RUNTIME,
+                train_job_name=RESUMED_COMPLETE_JOB,
+                status=constants.TRAINJOB_COMPLETE,
+            ),
+        ),
+        TestCase(
             name="keeps Created while the Pods of a suspended job shut down",
             expected_status=SUCCESS,
             config={"name": SUSPENDED_JOB},
-            expected_output=get_unfinished_train_job_data_type(
+            expected_output=get_single_node_train_job_data_type(
                 runtime_name=TORCH_RUNTIME,
                 train_job_name=SUSPENDED_JOB,
                 status=constants.TRAINJOB_CREATED,

@@ -771,9 +771,11 @@ class KubernetesBackend(RuntimeBackend):
                     and c.status == "True"
                 ):
                     trainjob.status = c.type
+
         if trainjob.status == constants.TRAINJOB_CREATED and not trainjob_cr.spec.suspend:
             # The TrainJob running status is defined when all training node (e.g. Pods) are
-            # running or succeeded.
+            # running or succeeded. Pods of a suspended TrainJob can still run while they
+            # shut down, so they are not counted.
             num_running_nodes = sum(
                 1
                 for step in trainjob.steps
