@@ -17,6 +17,7 @@
 from datetime import datetime
 import logging
 import multiprocessing
+import os
 from unittest.mock import MagicMock, Mock, patch
 
 from kubeflow_spark_api import models
@@ -26,7 +27,7 @@ import pytest
 
 from kubeflow.common import constants as common_constants
 from kubeflow.common.types import KubernetesBackendConfig
-from kubeflow.spark.backends.kubernetes import constants
+from kubeflow.spark.backends.kubernetes import backend as backend_module, constants
 from kubeflow.spark.backends.kubernetes.backend import KubernetesBackend
 from kubeflow.spark.backends.kubernetes.utils import (
     validate_spark_connect_url,
@@ -845,6 +846,8 @@ def test_get_connect_url(kubernetes_backend, test_case):
     else:
         mock_popen = Mock()
         mock_popen.poll.return_value = None
+        exited_proc = Mock()
+        exited_proc.poll.return_value = 1
         with (
             patch.dict(
                 "os.environ",
@@ -857,6 +860,7 @@ def test_get_connect_url(kubernetes_backend, test_case):
             ),
             patch("kubeflow.spark.backends.kubernetes.backend.time.sleep"),
             patch.object(kubernetes_backend, "_wait_for_connect_port", return_value=True),
+            patch.object(backend_module, "_port_forwards", [exited_proc]),
         ):
             if test_case.expected_status == FAILED:
                 with pytest.raises(
@@ -868,6 +872,13 @@ def test_get_connect_url(kubernetes_backend, test_case):
                 return
             url, proc = kubernetes_backend.get_connect_url(info)
 
+            # Exited port-forwards are dropped, so their pipes can be closed.
+            assert backend_module._port_forwards == [proc]
+            # The port-forward must not outlive the Python process.
+            backend_module._stop_port_forwards()
+            proc.terminate.assert_called_once_with()
+            proc.wait.assert_called_once()
+
     if "url_contains" in test_case.expected_output:
         assert test_case.expected_output["url_contains"] in url
     else:
@@ -878,6 +889,34 @@ def test_get_connect_url(kubernetes_backend, test_case):
     else:
         assert proc is mock_popen
 
+    print("test execution complete")
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="requires os.fork")
+def test_port_forwards_lock_after_fork() -> None:
+    """A forked child can connect even if the lock was held during the fork."""
+    print("Executing test: the port-forward lock is usable in a forked child")
+    with backend_module._port_forwards_lock:
+        pid = os.fork()
+        if pid == 0:
+            os._exit(0 if backend_module._port_forwards_lock.acquire(timeout=1) else 1)
+    _, status = os.waitpid(pid, 0)
+    assert status == 0
+    print("test execution complete")
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="requires os.fork")
+def test_port_forwards_not_inherited_after_fork() -> None:
+    """A forked child does not stop the parent's port-forwards when it exits."""
+    print("Executing test: a forked child starts with no port-forwards")
+    parent_proc = MagicMock()
+    with patch.object(backend_module, "_port_forwards", [parent_proc]):
+        pid = os.fork()
+        if pid == 0:
+            os._exit(0 if backend_module._port_forwards == [] else 1)
+        _, status = os.waitpid(pid, 0)
+        assert status == 0
+        assert backend_module._port_forwards == [parent_proc]
     print("test execution complete")
 
 

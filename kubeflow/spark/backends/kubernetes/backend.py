@@ -14,6 +14,7 @@
 
 """Kubernetes backend for Spark operations."""
 
+import atexit
 from collections.abc import Iterator
 import contextlib
 import inspect
@@ -84,6 +85,35 @@ def _enable_spark_debug_logging() -> None:
         h = logging.StreamHandler(sys.stderr)
         h.setLevel(logging.INFO)
         root.addHandler(h)
+
+
+_port_forwards: list[subprocess.Popen] = []
+_port_forwards_lock = threading.Lock()
+
+
+@atexit.register
+def _stop_port_forwards() -> None:
+    """Stop running port-forwards, which would otherwise outlive Python and hold their port."""
+    for proc in _port_forwards:
+        proc.terminate()
+    for proc in _port_forwards:
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            proc.wait(timeout=5)
+
+
+def _reset_port_forwards_in_child() -> None:
+    """Reset the registry in a forked child.
+
+    The lock is replaced because a thread that held it does not exist in the child. The list is
+    cleared because its processes belong to the parent, and the child's exit must not stop them.
+    """
+    global _port_forwards_lock
+    _port_forwards_lock = threading.Lock()
+    _port_forwards.clear()
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_reset_port_forwards_in_child)
 
 
 class KubernetesBackend(RuntimeBackend):
@@ -565,6 +595,8 @@ class KubernetesBackend(RuntimeBackend):
                     port,
                     info.namespace,
                 )
+                with _port_forwards_lock:
+                    _port_forwards[:] = [p for p in _port_forwards if p.poll() is None] + [proc]
                 return (url, proc)
             proc.terminate()
             proc.wait(timeout=5)
