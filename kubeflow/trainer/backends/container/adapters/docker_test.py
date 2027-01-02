@@ -573,13 +573,16 @@ def test_get_network(test_case: TestCase, adapter: DockerClientAdapter, client: 
         TestCase(
             name="timeout error is raised as TimeoutError",
             expected_status=FAILED,
-            config={"error": Exception("Read timeout expired")},
+            config={
+                "error": Exception("Read timeout expired"),
+                "error_message": "did not exit within 5 seconds",
+            },
             expected_error=TimeoutError,
         ),
         TestCase(
             name="other errors propagate unchanged",
             expected_status=FAILED,
-            config={"error": ValueError("bad id")},
+            config={"error": ValueError("bad id"), "error_message": "bad id"},
             expected_error=ValueError,
         ),
     ],
