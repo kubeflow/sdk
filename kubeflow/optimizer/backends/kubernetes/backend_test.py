@@ -237,6 +237,20 @@ def mock_list_namespaced_event(*args, **kwargs):
                 reason="Scheduled",
                 firstTimestamp=datetime.datetime(2025, 6, 1, 10, 32, 0),
             ),
+            models.IoK8sApiCoreV1Event(
+                metadata=models.IoK8sApimachineryPkgApisMetaV1ObjectMeta(
+                    name="test-event-4",
+                    namespace=DEFAULT_NAMESPACE,
+                ),
+                involvedObject=models.IoK8sApiCoreV1ObjectReference(
+                    kind=constants.TRIAL_KIND,
+                    name=BASIC_TRIAL_NAME,
+                    namespace=DEFAULT_NAMESPACE,
+                ),
+                message="Trial created",
+                reason="Created",
+                eventTime=datetime.datetime(2025, 6, 1, 10, 30, 30),
+            ),
         ]
     )
     return mock_thread
@@ -1139,6 +1153,13 @@ def test_delete_job(optimizer_backend, test_case):
                     message="Experiment created successfully",
                     reason="Created",
                     event_time=datetime.datetime(2025, 6, 1, 10, 30, 0),
+                ),
+                Event(
+                    involved_object_kind=constants.TRIAL_KIND,
+                    involved_object_name=BASIC_TRIAL_NAME,
+                    message="Trial created",
+                    reason="Created",
+                    event_time=datetime.datetime(2025, 6, 1, 10, 30, 30),
                 ),
                 Event(
                     involved_object_kind=constants.TRIAL_KIND,
