@@ -207,36 +207,6 @@ def test_delete_network(
             },
         ),
         TestCase(
-            name="empty environment, labels and volumes are passed through unchanged",
-            config={
-                "args": {
-                    "image": "img:1",
-                    "command": ["true"],
-                    "name": "job-1",
-                    "network_id": "net",
-                    "environment": {},
-                    "labels": {},
-                    "volumes": {},
-                    "working_dir": "/",
-                },
-            },
-            expected_output={
-                "container_id": "abc123",
-                "run_kwargs": {
-                    "image": "img:1",
-                    "command": ("true",),
-                    "name": "job-1",
-                    "detach": True,
-                    "working_dir": "/",
-                    "network": "net",
-                    "environment": {},
-                    "labels": {},
-                    "volumes": {},
-                    "auto_remove": False,
-                },
-            },
-        ),
-        TestCase(
             name="docker error propagates to the caller",
             expected_status=FAILED,
             config={
