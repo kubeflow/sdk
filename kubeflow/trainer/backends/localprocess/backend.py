@@ -236,7 +236,7 @@ class LocalProcessBackend(RuntimeBackend):
         if _job is None:
             raise ValueError(f"No TrainJob with name {name}")
 
-        end_time = time.monotonic() + timeout
+        end = time.monotonic() + timeout
         while True:
             # Get current job status
             trainjob = self.get_job(name)
@@ -250,7 +250,7 @@ class LocalProcessBackend(RuntimeBackend):
             if trainjob.status in status:
                 return trainjob
 
-            remaining = end_time - time.monotonic()
+            remaining = end - time.monotonic()
             if remaining <= 0:
                 break
             time.sleep(min(polling_interval, remaining))

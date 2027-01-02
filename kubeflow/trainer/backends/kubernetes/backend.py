@@ -494,7 +494,7 @@ class KubernetesBackend(RuntimeBackend):
                 f"Received polling_interval={polling_interval}, timeout={timeout}"
             )
 
-        end_time = time.monotonic() + timeout
+        end = time.monotonic() + timeout
         while True:
             # Check the status after event is generated for the TrainJob's Pods.
             trainjob = self.get_job(name)
@@ -516,7 +516,7 @@ class KubernetesBackend(RuntimeBackend):
             if trainjob.status in status:
                 return trainjob
 
-            remaining = end_time - time.monotonic()
+            remaining = end - time.monotonic()
             if remaining <= 0:
                 break
             time.sleep(min(polling_interval, remaining))
