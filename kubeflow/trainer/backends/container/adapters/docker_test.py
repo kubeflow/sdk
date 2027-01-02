@@ -149,6 +149,11 @@ def test_create_network(
             config={"network_exists": False},
             expected_output={"remove_calls": []},
         ),
+        TestCase(
+            name="removal error is ignored",
+            config={"network_exists": True, "remove_error": Exception("active endpoints")},
+            expected_output={"remove_calls": [call()]},
+        ),
     ],
 )
 def test_delete_network(
