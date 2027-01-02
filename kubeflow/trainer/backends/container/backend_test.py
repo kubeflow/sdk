@@ -963,6 +963,25 @@ def test_get_job_logs(container_backend, test_case):
             expected_error=TimeoutError,
         ),
         TestCase(
+            name="wait timeout with uneven polling interval",
+            expected_status=FAILED,
+            config={
+                "wait_status": constants.TRAINJOB_COMPLETE,
+                "timeout": 5,
+                "polling_interval": 2,
+            },
+            expected_error=TimeoutError,
+        ),
+        TestCase(
+            name="job completes at the deadline",
+            expected_status=SUCCESS,
+            config={
+                "wait_status": constants.TRAINJOB_COMPLETE,
+                "timeout": 5,
+                "polling_interval": 2,
+            },
+        ),
+        TestCase(
             name="job fails",
             expected_status=FAILED,
             config={"wait_status": constants.TRAINJOB_COMPLETE, "container_exit_code": 1},
@@ -980,9 +999,23 @@ def test_get_job_logs(container_backend, test_case):
         ),
     ],
 )
-def test_wait_for_job_status(container_backend, test_case):
+def test_wait_for_job_status(container_backend, monkeypatch, test_case):
     """Test waiting for job status."""
     print("Executing test:", test_case.name)
+
+    # Fake clock, so that the waits are exact and no test case really sleeps.
+    now = 0.0
+
+    def fake_sleep(seconds):
+        nonlocal now
+        now += seconds
+        if test_case.name == "job completes at the deadline" and now >= test_case.config["timeout"]:
+            container_id = container_backend._adapter.containers_created[0]["id"]
+            container_backend._adapter.set_container_status(container_id, "exited", 0)
+
+    monkeypatch.setattr("time.monotonic", lambda: now)
+    monkeypatch.setattr("time.sleep", fake_sleep)
+
     try:
         trainer = types.CustomTrainer(
             func=simple_train_func, num_nodes=test_case.config.get("num_nodes", 1)
@@ -1003,13 +1036,21 @@ def test_wait_for_job_status(container_backend, test_case):
             assert test_case.expected_status == SUCCESS
             assert completed_job.status == constants.TRAINJOB_COMPLETE
 
-        elif test_case.name == "wait timeout":
-            container_backend.wait_for_job_status(
+        elif test_case.name in (
+            "wait timeout",
+            "wait timeout with uneven polling interval",
+            "job completes at the deadline",
+        ):
+            completed_job = container_backend.wait_for_job_status(
                 job_name,
                 status={test_case.config["wait_status"]},
                 timeout=test_case.config["timeout"],
-                polling_interval=1,
+                polling_interval=test_case.config.get("polling_interval", 1),
             )
+
+            assert test_case.expected_status == SUCCESS
+            assert completed_job.status == constants.TRAINJOB_COMPLETE
+            assert now == test_case.config["timeout"]
 
         elif test_case.name == "job fails":
             container_id = container_backend._adapter.containers_created[0]["id"]
@@ -1042,6 +1083,8 @@ def test_wait_for_job_status(container_backend, test_case):
             assert f"TrainJob {job_name} is Failed" in msg
             assert "exit_code=1" in msg
             assert "Last logs:" in msg
+        if test_case.expected_error is TimeoutError:
+            assert now == test_case.config["timeout"]
     print("test execution complete")
 
 
