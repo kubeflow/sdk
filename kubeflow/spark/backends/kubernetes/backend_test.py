@@ -893,7 +893,7 @@ def test_get_connect_url(kubernetes_backend, test_case):
 
 
 @pytest.mark.skipif(not hasattr(os, "fork"), reason="requires os.fork")
-def test_port_forwards_lock_after_fork():
+def test_port_forwards_lock_after_fork() -> None:
     """A forked child can connect even if the lock was held during the fork."""
     print("Executing test: the port-forward lock is usable in a forked child")
     with backend_module._port_forwards_lock:
@@ -902,6 +902,21 @@ def test_port_forwards_lock_after_fork():
             os._exit(0 if backend_module._port_forwards_lock.acquire(timeout=1) else 1)
     _, status = os.waitpid(pid, 0)
     assert status == 0
+    print("test execution complete")
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="requires os.fork")
+def test_port_forwards_not_inherited_after_fork() -> None:
+    """A forked child does not stop the parent's port-forwards when it exits."""
+    print("Executing test: a forked child starts with no port-forwards")
+    parent_proc = MagicMock()
+    with patch.object(backend_module, "_port_forwards", [parent_proc]):
+        pid = os.fork()
+        if pid == 0:
+            os._exit(0 if backend_module._port_forwards == [] else 1)
+        _, status = os.waitpid(pid, 0)
+        assert status == 0
+        assert backend_module._port_forwards == [parent_proc]
     print("test execution complete")
 
 

@@ -101,14 +101,19 @@ def _stop_port_forwards() -> None:
             proc.wait(timeout=5)
 
 
-def _reset_port_forwards_lock() -> None:
-    """Replace the lock in a forked child, where a thread that held it no longer exists."""
+def _reset_port_forwards_in_child() -> None:
+    """Reset the registry in a forked child.
+
+    The lock is replaced because a thread that held it does not exist in the child. The list is
+    cleared because its processes belong to the parent, and the child's exit must not stop them.
+    """
     global _port_forwards_lock
     _port_forwards_lock = threading.Lock()
+    _port_forwards.clear()
 
 
 if hasattr(os, "register_at_fork"):
-    os.register_at_fork(after_in_child=_reset_port_forwards_lock)
+    os.register_at_fork(after_in_child=_reset_port_forwards_in_child)
 
 
 class KubernetesBackend(RuntimeBackend):
