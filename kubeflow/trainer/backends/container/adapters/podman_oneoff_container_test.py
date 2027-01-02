@@ -22,13 +22,15 @@ from kubeflow.trainer.backends.container.adapters.podman import PodmanClientAdap
 
 
 @pytest.fixture
-def adapter():
+def adapter() -> PodmanClientAdapter:
     adapter = PodmanClientAdapter.__new__(PodmanClientAdapter)
     adapter.client = MagicMock()
     return adapter
 
 
-def test_run_oneoff_container_returns_output_and_removes_container(adapter):
+def test_run_oneoff_container_returns_output_and_removes_container(
+    adapter: PodmanClientAdapter,
+) -> None:
     """podman-py returns an iterator of frames from logs() and ignores remove in create()."""
     print("Executing test: output is decoded and the container is removed")
     container = adapter.client.containers.create.return_value
@@ -39,7 +41,7 @@ def test_run_oneoff_container_returns_output_and_removes_container(adapter):
     print("test execution complete")
 
 
-def test_run_oneoff_container_removes_container_on_failure(adapter):
+def test_run_oneoff_container_removes_container_on_failure(adapter: PodmanClientAdapter) -> None:
     """The container is removed even if it can't be started."""
     print("Executing test: the container is removed on failure")
     container = adapter.client.containers.create.return_value
@@ -51,7 +53,7 @@ def test_run_oneoff_container_removes_container_on_failure(adapter):
     print("test execution complete")
 
 
-def test_run_oneoff_container_cleanup_failure_keeps_run_error(adapter):
+def test_run_oneoff_container_cleanup_failure_keeps_run_error(adapter: PodmanClientAdapter) -> None:
     """A failed cleanup does not hide why the run failed."""
     print("Executing test: the run error is reported when cleanup also fails")
     container = adapter.client.containers.create.return_value
@@ -63,7 +65,7 @@ def test_run_oneoff_container_cleanup_failure_keeps_run_error(adapter):
     print("test execution complete")
 
 
-def test_run_oneoff_container_cleanup_failure_keeps_output(adapter):
+def test_run_oneoff_container_cleanup_failure_keeps_output(adapter: PodmanClientAdapter) -> None:
     """A failed cleanup does not discard the output of a successful run."""
     print("Executing test: the output is returned when cleanup fails")
     container = adapter.client.containers.create.return_value
