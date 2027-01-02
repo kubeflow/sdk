@@ -55,6 +55,7 @@ class KubernetesBackend(RuntimeBackend):
         self.core_api = client.CoreV1Api(k8s_client)
 
         self.namespace = cfg.namespace
+        self._missing_runtimes: set[str] = set()
 
         # Perform control-plane version metadata verification.
         self.verify_backend()
@@ -672,7 +673,20 @@ class KubernetesBackend(RuntimeBackend):
         name = trainjob_cr.metadata.name
         namespace = trainjob_cr.metadata.namespace
 
-        runtime = self.get_runtime(trainjob_cr.spec.runtime_ref.name)
+        runtime_name = trainjob_cr.spec.runtime_ref.name
+        try:
+            runtime = self.get_runtime(runtime_name)
+        except RuntimeError as e:
+            # The runtime can be deleted while its TrainJobs still exist.
+            if not (isinstance(e.__cause__, client.ApiException) and e.__cause__.status == 404):
+                raise
+            if runtime_name not in self._missing_runtimes:
+                self._missing_runtimes.add(runtime_name)
+                logger.warning(
+                    f"Runtime {runtime_name} no longer exists. TrainJobs that reference it "
+                    "are returned without a runtime"
+                )
+            runtime = None
 
         # Construct the TrainJob from the CR.
         trainjob = types.TrainJob(
@@ -685,9 +699,19 @@ class KubernetesBackend(RuntimeBackend):
                 trainjob_cr.spec.trainer.num_nodes
                 if trainjob_cr.spec.trainer and trainjob_cr.spec.trainer.num_nodes
                 else runtime.trainer.num_nodes
+                if runtime
+                else None
             ),
             status=constants.TRAINJOB_CREATED,  # The default TrainJob status.
         )
+
+        # The status reports every Job of the TrainJob, including Jobs without Pods.
+        jobs_status = trainjob_cr.status.jobs_status if trainjob_cr.status else None
+        jobs_ready = {
+            job.name: bool(job.ready or job.succeeded)
+            for job in jobs_status or []
+            if job.name in {constants.LAUNCHER, constants.NODE}
+        }
 
         # Add the TrainJob components, e.g. trainer nodes and initializer.
         try:
@@ -710,6 +734,11 @@ class KubernetesBackend(RuntimeBackend):
                     pod.metadata.creation_timestamp if pod.metadata else None,
                 ),
                 reverse=True,
+            )
+            is_mpi = (
+                runtime.trainer.command[0] == "mpirun"
+                if runtime
+                else constants.LAUNCHER in jobs_ready
             )
             seen_step_keys: set[str] = set()
             for pod in sorted_pods:
@@ -749,7 +778,7 @@ class KubernetesBackend(RuntimeBackend):
                             pod.metadata.name,
                             pod.spec,
                             pod.status,
-                            trainjob.runtime,
+                            is_mpi,
                             role,
                             int(pod.metadata.labels[constants.JOB_INDEX_LABEL]),
                         )
@@ -786,7 +815,13 @@ class KubernetesBackend(RuntimeBackend):
                 )
             )
 
-            if trainjob.num_nodes == num_running_nodes:
+            # Without num_nodes, a Job is ready once all of its Pods are ready or succeeded.
+            is_running = (
+                trainjob.num_nodes == num_running_nodes
+                if trainjob.num_nodes
+                else bool(jobs_ready) and all(jobs_ready.values())
+            )
+            if is_running:
                 trainjob.status = constants.TRAINJOB_RUNNING
 
         return trainjob
