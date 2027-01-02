@@ -135,6 +135,20 @@ def test_validate_wait_for_job_status(test_case):
             expected_error=ValueError,
             expected_output="Resource name must identify a single resource",
         ),
+        TestCase(
+            name="slash",
+            expected_status=SUCCESS,
+            config={"name": "/"},
+            expected_error=ValueError,
+            expected_output="Resource name must identify a single resource",
+        ),
+        TestCase(
+            name="name containing a slash",
+            expected_status=SUCCESS,
+            config={"name": "spark-job-1/status"},
+            expected_error=ValueError,
+            expected_output="Resource name must identify a single resource",
+        ),
     ],
 )
 def test_validate_resource_name(test_case):

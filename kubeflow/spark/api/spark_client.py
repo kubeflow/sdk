@@ -155,7 +155,7 @@ class SparkClient:
                 Name of the SparkConnect session to delete.
 
         Raises:
-            ValueError: If the name is empty, "." or "..".
+            ValueError: If the name is empty, "." or "..", or contains "/".
             TimeoutError: If the deletion request times out.
             RuntimeError: If the session is not found or deletion fails.
         """
@@ -269,7 +269,7 @@ class SparkClient:
                 Name of the Spark job to delete.
 
         Raises:
-            ValueError: If the name is empty, "." or "..".
+            ValueError: If the name is empty, "." or "..", or contains "/".
             TimeoutError: If the deletion request times out.
             RuntimeError: If the job is not found or deletion fails.
         """
