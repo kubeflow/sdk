@@ -1869,22 +1869,57 @@ def test_get_job_logs(kubernetes_backend, test_case):
             config={"name": BASIC_TRAIN_JOB_NAME, "timeout": 10, "polling_interval": -1},
             expected_error=ValueError,
         ),
+        TestCase(
+            name="wait timeout with uneven polling interval",
+            expected_status=FAILED,
+            config={
+                "name": BASIC_TRAIN_JOB_NAME,
+                "status": {constants.TRAINJOB_COMPLETE},
+                "timeout": 5,
+                "polling_interval": 2,
+            },
+            expected_error=TimeoutError,
+        ),
+        TestCase(
+            name="job completes at the deadline",
+            expected_status=SUCCESS,
+            config={
+                "name": BASIC_TRAIN_JOB_NAME,
+                "status": {constants.TRAINJOB_COMPLETE},
+                "timeout": 5,
+                "polling_interval": 2,
+            },
+        ),
     ],
 )
-def test_wait_for_job_status(kubernetes_backend, test_case):
+def test_wait_for_job_status(kubernetes_backend, monkeypatch, test_case):
     """Test KubernetesBackend.wait_for_job_status with various scenarios."""
     print("Executing test:", test_case.name)
 
     original_get_job = kubernetes_backend.get_job
+    now = 0.0
+    poll_count = 0
 
-    # TrainJob has unexpected failed status.
+    def fake_sleep(seconds: float) -> None:
+        nonlocal now
+        now += seconds
+
+    # TrainJob has unexpected failed status or completes at deadline.
     def mock_get_job(name):
+        nonlocal poll_count
+        poll_count += 1
         job = original_get_job(name)
         if test_case.config.get("name") == "failed-job":
             job.status = constants.TRAINJOB_FAILED
+        elif test_case.name == "wait timeout with uneven polling interval":
+            job.status = constants.TRAINJOB_RUNNING
+        elif test_case.name == "job completes at the deadline":
+            job.status = constants.TRAINJOB_COMPLETE if now >= 4.5 else constants.TRAINJOB_RUNNING
         return job
 
     kubernetes_backend.get_job = mock_get_job
+    monkeypatch.setattr("time.monotonic", lambda: now)
+    monkeypatch.setattr("time.sleep", fake_sleep)
 
     try:
         job = kubernetes_backend.wait_for_job_status(**test_case.config)
@@ -1893,9 +1928,16 @@ def test_wait_for_job_status(kubernetes_backend, test_case):
         assert isinstance(job, types.TrainJob)
         # Job status should be in the expected set.
         assert job.status in test_case.config.get("status", {constants.TRAINJOB_COMPLETE})
+        if test_case.name == "job completes at the deadline":
+            assert poll_count == 4
+            assert now == test_case.config["timeout"]
 
     except Exception as e:
         assert type(e) is test_case.expected_error
+        if test_case.expected_error is TimeoutError:
+            assert now == test_case.config["timeout"]
+        if test_case.name == "wait timeout with uneven polling interval":
+            assert poll_count == 4
 
     print("test execution complete")
 

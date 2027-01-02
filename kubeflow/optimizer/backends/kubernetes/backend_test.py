@@ -1032,18 +1032,49 @@ def test_get_best_results(optimizer_backend, test_case):
             },
             expected_error=TimeoutError,
         ),
+        TestCase(
+            name="wait timeout with uneven polling interval",
+            expected_status=FAILED,
+            config={
+                "name": BASIC_OPTIMIZATION_JOB_NAME,
+                "status": {constants.OPTIMIZATION_JOB_COMPLETE},
+                "polling_interval": 2,
+                "timeout": 5,
+            },
+            expected_error=TimeoutError,
+        ),
+        TestCase(
+            name="job completes at the deadline",
+            expected_status=SUCCESS,
+            config={
+                "name": BASIC_OPTIMIZATION_JOB_NAME,
+                "status": {constants.OPTIMIZATION_JOB_COMPLETE},
+                "polling_interval": 2,
+                "timeout": 5,
+            },
+        ),
     ],
 )
-def test_wait_for_job_status(optimizer_backend, test_case):
+def test_wait_for_job_status(optimizer_backend, monkeypatch, test_case):
     """Test KubernetesBackend.wait_for_job_status with various scenarios."""
     print("Executing test:", test_case.name)
 
     job_name = test_case.config.get("name", BASIC_OPTIMIZATION_JOB_NAME)
     status_conditions = test_case.config.get("_conditions")
+    now = 0.0
+    poll_count = 0
 
-    experiment = create_experiment_cr(name=job_name, status_conditions=status_conditions)
+    def fake_sleep(seconds: float) -> None:
+        nonlocal now
+        now += seconds
 
     def patched_get(*args, **kwargs):
+        nonlocal poll_count
+        poll_count += 1
+        conditions = status_conditions
+        if test_case.name == "job completes at the deadline" and now >= 4.5:
+            conditions = [{"type": constants.EXPERIMENT_SUCCEEDED, "status": "True"}]
+        experiment = create_experiment_cr(name=job_name, status_conditions=conditions)
         mock_thread = Mock()
         if args[3] == constants.EXPERIMENT_PLURAL:
             mock_thread.get.return_value = normalize_model(experiment, models.V1beta1Experiment)
@@ -1067,14 +1098,20 @@ def test_wait_for_job_status(optimizer_backend, test_case):
     if test_case.config.get("_has_callback"):
         wait_kwargs["callbacks"] = [mock_callback]
 
+    monkeypatch.setattr("time.monotonic", lambda: now)
+    monkeypatch.setattr("time.sleep", fake_sleep)
+
     try:
-        with patch("time.sleep", return_value=None):
-            job = optimizer_backend.wait_for_job_status(**wait_kwargs)
+        job = optimizer_backend.wait_for_job_status(**wait_kwargs)
 
         assert test_case.expected_status == SUCCESS
         assert isinstance(job, OptimizationJob)
         assert job.status in test_case.config.get("status", {constants.OPTIMIZATION_JOB_COMPLETE})
-        assert asdict(job) == asdict(test_case.expected_output)
+        if test_case.name == "job completes at the deadline":
+            assert poll_count == 4
+            assert now == test_case.config["timeout"]
+        else:
+            assert asdict(job) == asdict(test_case.expected_output)
 
         if test_case.config.get("_has_callback"):
             mock_callback.assert_called()
@@ -1084,6 +1121,10 @@ def test_wait_for_job_status(optimizer_backend, test_case):
     except Exception as e:
         assert test_case.expected_status != SUCCESS
         assert type(e) is test_case.expected_error
+        if test_case.expected_error is TimeoutError:
+            assert now == test_case.config["timeout"]
+        if test_case.name == "wait timeout with uneven polling interval":
+            assert poll_count == 4
 
     print("test execution complete")
 

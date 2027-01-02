@@ -462,13 +462,72 @@ def test_get_job_logs(local_backend, test_case):
             config={"name": BASIC_TRAIN_JOB_NAME, "timeout": 10, "polling_interval": -1},
             expected_error=ValueError,
         ),
+        TestCase(
+            name="wait timeout with uneven polling interval",
+            expected_status=FAILED,
+            config={
+                "name": BASIC_TRAIN_JOB_NAME,
+                "status": {constants.TRAINJOB_COMPLETE},
+                "timeout": 5,
+                "polling_interval": 2,
+            },
+            expected_error=TimeoutError,
+        ),
+        TestCase(
+            name="job completes at the deadline",
+            expected_status=SUCCESS,
+            config={
+                "name": BASIC_TRAIN_JOB_NAME,
+                "status": {constants.TRAINJOB_COMPLETE},
+                "timeout": 5,
+                "polling_interval": 2,
+            },
+        ),
     ],
 )
-def test_wait_for_job_status(local_backend, test_case):
+def test_wait_for_job_status(local_backend, monkeypatch, test_case):
     """Test LocalProcessBackend.wait_for_job_status()."""
+    now = 0.0
+    poll_count = 0
+
+    def fake_sleep(seconds: float) -> None:
+        nonlocal now
+        now += seconds
+
+    if test_case.name in (
+        "wait timeout with uneven polling interval",
+        "job completes at the deadline",
+    ):
+        stub_job = Mock()
+        stub_job.name = BASIC_TRAIN_JOB_NAME
+        local_backend._LocalProcessBackend__local_jobs.append(stub_job)
+
+        def mock_get_job(name: str) -> Mock:
+            nonlocal poll_count
+            poll_count += 1
+            job = Mock(spec=types.TrainJob)
+            if test_case.name == "job completes at the deadline" and now >= 4.5:
+                job.status = constants.TRAINJOB_COMPLETE
+            else:
+                job.status = constants.TRAINJOB_RUNNING
+            return job
+
+        local_backend.get_job = mock_get_job
+
+    monkeypatch.setattr("time.monotonic", lambda: now)
+    monkeypatch.setattr("time.sleep", fake_sleep)
+
     if test_case.expected_status == FAILED:
         with pytest.raises(test_case.expected_error):
             local_backend.wait_for_job_status(**test_case.config)
+        if test_case.expected_error is TimeoutError:
+            assert now == test_case.config["timeout"]
+            assert poll_count == 4
+    else:
+        job = local_backend.wait_for_job_status(**test_case.config)
+        assert job.status == constants.TRAINJOB_COMPLETE
+        assert poll_count == 4
+        assert now == test_case.config["timeout"]
 
 
 @pytest.mark.parametrize(
